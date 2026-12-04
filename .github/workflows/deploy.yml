@@ -213,7 +213,7 @@ jobs:
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       # 장중 보류된 실행도 이 prod 태그는 올린다 — 서버는 배포 단계에서만 받으므로(pull) 그날 백엔드와 어긋나지 않고,
       # 16:27 실행이 main 끝으로 다시 빌드해 덮는다(2026-11-10 결정: 그대로 둔다). 단 main 에서만 올린다 — 다른 브랜치를 수동 실행해도
@@ -336,7 +336,7 @@ jobs:
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Build and Push Docker image
         uses: docker/build-push-action@v5
