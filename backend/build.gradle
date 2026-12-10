@@ -31,7 +31,7 @@ dependencies {
     // JWT 의존성은 jwt-redis 모듈에서 제공
 
     // MariaDB Driver
-    runtimeOnly 'org.mariadb.jdbc:mariadb-java-client:3.3.1'
+    runtimeOnly 'org.mariadb.jdbc:mariadb-java-client'
 
     // Flyway Database Migration
     // Spring Boot 4.0 부터 Flyway autoconfig 가 starter 로 분리 — 이 의존성을 빼면
@@ -51,13 +51,13 @@ dependencies {
     implementation 'com.rometools:rome:2.1.0'
 
     // Excel export (Apache POI)
-    implementation 'org.apache.poi:poi-ooxml:5.2.5'
+    implementation 'org.apache.poi:poi-ooxml:5.5.1'
 
     // Technical Analysis Library (ta4j)
     implementation 'org.ta4j:ta4j-core:0.15'
 
     // Web Scraping (Jsoup)
-    implementation 'org.jsoup:jsoup:1.17.2'
+    implementation 'org.jsoup:jsoup:1.24.1'
 
     // Anthropic Java SDK — 관제실 AI 크루 전용(읽기 전용 레이어).
     // Gemini 와 분리한 이유: GeminiService 는 전역 4.5초 rate 직렬화 + 일 500회 상한을 재료 분류와
