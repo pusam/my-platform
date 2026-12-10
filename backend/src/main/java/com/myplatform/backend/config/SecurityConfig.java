@@ -164,6 +164,8 @@ public class SecurityConfig {
                         // QuantTaController 의 @PreAuthorize 는 무효다(@EnableMethodSecurity 없음) — 여기가 실제 게이트
                         .requestMatchers(HttpMethod.POST, "/api/quant-ta/collect-history", "/api/quant-ta/backfill-names")
                                 .hasRole("ADMIN")
+                        // 뉴스 수동 수집 — RSS 를 새로 읽어 저장한다(2026-12-10). 목록 조회(GET)는 로그인 사용자 그대로
+                        .requestMatchers(HttpMethod.POST, "/api/news/fetch").hasRole("ADMIN")
 
                         // 자동매매 봇 + 실전투자 API - ADMIN만 허용
                         // V59 교정 평가 실행·비교표 — KIS 호출·DB 쓰기라 ADMIN 한정(2026-09-17)

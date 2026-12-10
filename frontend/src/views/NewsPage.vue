@@ -6,7 +6,7 @@
         <BackButton />
         <h1>경제 뉴스</h1>
         <div class="header-actions">
-          <button @click="fetchNews" class="btn btn-refresh" :disabled="fetchingNews">
+          <button @click="refreshNews" class="btn btn-refresh" :disabled="fetchingNews">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" :class="{ spinning: fetchingNews }">
               <path d="M21 12a9 9 0 11-9-9"/>
               <polyline points="21 3 21 9 15 9"/>
@@ -75,7 +75,7 @@
         <div class="empty-icon">📰</div>
         <h3>아직 수집된 뉴스가 없습니다</h3>
         <p>평일 07:30부터 자동으로 수집되거나, 위 버튼을 눌러 수동으로 가져올 수 있습니다.</p>
-        <button @click="fetchNews" :disabled="fetchingNews" class="btn-fetch">
+        <button v-if="isAdmin" @click="fetchNews" :disabled="fetchingNews" class="btn-fetch">
           {{ fetchingNews ? '수집 중...' : '뉴스 가져오기' }}
         </button>
       </div>
@@ -168,6 +168,11 @@ const loadNews = async () => {
     loading.value = false;
   }
 };
+
+// 수동 수집(POST /news/fetch)은 서버가 관리자만 받는다(2026-12-10) — 일반 계정의 새로고침은 저장된 목록만 다시 읽는다
+// (수집은 평일 15분마다 서버가 한다).
+const isAdmin = localStorage.getItem('role') === 'ADMIN';
+const refreshNews = () => (isAdmin ? fetchNews() : loadNews());
 
 const fetchNews = async () => {
   fetchingNews.value = true;

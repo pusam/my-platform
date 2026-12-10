@@ -32,3 +32,20 @@ describe('실적 스크리너 — 관리자 탭(원버튼 전체 수집)', () =>
     expect(security).toMatch(/HttpMethod\.POST, "\/api\/screener\/\*\*"\)\.hasRole\("ADMIN"\)/)
   })
 })
+
+// 2026-12-10: 뉴스 수동 수집(POST /api/news/fetch)은 RSS 를 새로 읽어 저장하는 수집인데 로그인만 하면 누구나 부를 수 있었다.
+describe('경제 뉴스 — 수동 수집', () => {
+  const page = read('src/views/NewsPage.vue')
+  it('수집 버튼(뉴스 가져오기)은 관리자 계정에만 보인다', () => {
+    expect(page).toMatch(/<button v-if="isAdmin" @click="fetchNews"/)
+    expect(page).toMatch(/const isAdmin = localStorage\.getItem\('role'\) === 'ADMIN'/)
+  })
+  it('일반 계정의 새로고침은 저장된 목록만 다시 읽는다(수집 주소를 부르지 않는다)', () => {
+    expect(page).toMatch(/const refreshNews = \(\) => \(isAdmin \? fetchNews\(\) : loadNews\(\)\)/)
+    expect(page).toMatch(/<button @click="refreshNews" class="btn btn-refresh"/)
+    expect(page).not.toMatch(/<button @click="fetchNews"/)
+  })
+  it('서버도 수집 주소는 관리자만 받는다', () => {
+    expect(security).toMatch(/HttpMethod\.POST, "\/api\/news\/fetch"\)\.hasRole\("ADMIN"\)/)
+  })
+})
