@@ -107,7 +107,7 @@
 
             <div class="form-group">
               <label>새 비밀번호</label>
-              <input type="password" v-model="passwordForm.newPassword" placeholder="새 비밀번호 (4자 이상)" />
+              <input type="password" v-model="passwordForm.newPassword" placeholder="새 비밀번호 (12자 이상 · 대소문자·숫자·특수문자)" />
             </div>
 
             <div class="form-group">
@@ -689,8 +689,9 @@ const changePassword = async () => {
     return
   }
 
-  if (!passwordForm.newPassword || passwordForm.newPassword.length < 4) {
-    passwordError.value = '새 비밀번호는 4자 이상이어야 합니다.'
+  // 규칙은 서버가 판정한다(가입·재설정과 같은 PasswordPolicy — 12자 이상·대소문자·숫자·특수문자). 여기선 길이만 미리 본다.
+  if (!passwordForm.newPassword || passwordForm.newPassword.length < 12) {
+    passwordError.value = '새 비밀번호는 12자 이상이어야 합니다.'
     return
   }
 

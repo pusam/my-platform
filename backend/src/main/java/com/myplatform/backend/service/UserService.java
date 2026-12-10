@@ -149,9 +149,12 @@ public class UserService {
             throw new RuntimeException("현재 비밀번호가 일치하지 않습니다.");
         }
 
-        // 새 비밀번호 유효성 검사
-        if (request.getNewPassword() == null || request.getNewPassword().length() < 4) {
-            throw new RuntimeException("새 비밀번호는 4자 이상이어야 합니다.");
+        // 새 비밀번호 유효성 검사 — 가입·재설정과 같은 규칙(2026-12-10). 예전엔 이 경로만 '4자 이상'이라
+        // 12자 규칙으로 만든 계정을 4자 비밀번호로 낮출 수 있었다.
+        String pwError = com.myplatform.backend.util.PasswordPolicy.validate(
+                request.getNewPassword(), user.getUsername(), user.getEmail());
+        if (pwError != null) {
+            throw new RuntimeException(pwError);
         }
 
         // 비밀번호 변경
