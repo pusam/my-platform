@@ -95,20 +95,17 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 클라이언트 IP 추출.
-     * X-Forwarded-For 첫 값을 그대로 신뢰하면 클라이언트가 헤더 spoofing 으로 IP 우회 가능.
-     * 표준 nginx 설정($proxy_add_x_forwarded_for)에서 마지막 값이 nginx가 추가한 실제 직전 클라이언트 IP.
-     * → 마지막 값 사용 + X-Real-IP fallback.
+     * 누가 보냈나 — nginx 가 붙인 {@code X-Real-IP}, 없으면(서버 안에서 직접 부른 요청) 연결 주소.
+     *
+     * <p>{@code X-Forwarded-For} 는 읽지 않는다(2026-12-10). 운영은 {@code forward-headers-strategy: native} 라
+     * Tomcat 이 nginx 가 덧붙인 마지막 값을 떼어 연결 주소로 옮기고 헤더에는 보낸 쪽이 적은 값만 남긴다 — 그 '마지막 값'을
+     * 세면 요청마다 다른 값을 적어 보내는 것만으로 칸이 새로 생긴다. {@code X-Real-IP} 는 nginx 가 백엔드로 넘기는 모든
+     * location 에서 덮어쓰므로 밖에서 바꿀 수 없다({@link InternalCaller} 와 같은 근거 · 회귀 {@code RateLimitFilterTest}).
      */
     private String getClientIp(HttpServletRequest request) {
-        String xForwardedFor = request.getHeader("X-Forwarded-For");
-        if (xForwardedFor != null && !xForwardedFor.isEmpty()) {
-            String[] ips = xForwardedFor.split(",");
-            return ips[ips.length - 1].trim();
-        }
         String xRealIp = request.getHeader("X-Real-IP");
-        if (xRealIp != null && !xRealIp.isEmpty()) {
-            return xRealIp;
+        if (xRealIp != null && !xRealIp.isBlank()) {
+            return xRealIp.trim();
         }
         return request.getRemoteAddr();
     }
