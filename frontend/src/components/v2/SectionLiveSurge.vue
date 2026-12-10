@@ -242,23 +242,24 @@ export default {
         this.loading = false
       }
     },
+    // 타이머는 카드가 보이는 동안 장 밖에서도 살려 두고, 갱신할지는 주기마다 판단한다(2026-12-10).
+    // 예전엔 '여는 순간 장이 열려 있을 때만' 타이머를 만들었다 — 이 카드는 08:00 부터 보이는데(active 는 그 뒤로 바뀌지 않는다)
+    // 08시대에 열어 둔 화면은 09:00 을 넘겨도 갱신이 시작되지 않아, 하루 종일 직전 거래일 목록과 '장중 수집 전' 안내가 남았다.
     startAutoRefresh() {
       this.stopAutoRefresh()
-      if (!this.isMarketOpen()) {
-        this.isAutoRefresh = false
-        return
-      }
-      this.isAutoRefresh = true
+      this.isAutoRefresh = this.isMarketOpen()
       this.nextRefresh = 30
       this._countdownTimer = setInterval(() => {
+        if (!this.isAutoRefresh) return
         this.nextRefresh--
         if (this.nextRefresh <= 0) this.nextRefresh = 30
       }, 1000)
       this._autoTimer = setInterval(async () => {
         if (!this.isMarketOpen()) {
-          this.stopAutoRefresh()
+          this.isAutoRefresh = false
           return
         }
+        this.isAutoRefresh = true
         await this.fetchSurge()
         this.nextRefresh = 30
       }, REFRESH_MS)

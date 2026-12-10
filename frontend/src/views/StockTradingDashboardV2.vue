@@ -55,7 +55,7 @@
                   </div>
                 </div>
               </div>
-              <div v-else class="empty-signal">{{ marketPhase.empty }}</div>
+              <div v-else class="empty-signal">{{ phaseEmptyText }}</div>
             </div>
             <SectionLiveSurge v-if="currentPhaseKey === 'during'" :active="currentPhaseKey === 'during'" :preview-count="6" />
           </template>
@@ -696,7 +696,9 @@ function transformMarketData(d) {
       kospiIndex: Number(d.kospi.indexClose).toLocaleString('ko-KR', { minimumFractionDigits: 2 }),
       // 등락률을 모르면 null 그대로 — 0 으로 바꾸면 '+0.00%'(보합)로 읽힌다(2026-10-19, §4c)
       kospiChangeRate: d.kospi.indexChangeRate != null ? Number(d.kospi.indexChangeRate) : null,
-      kosdaqIndex: d.kosdaq ? Number(d.kosdaq.indexClose).toLocaleString('ko-KR', { minimumFractionDigits: 2 }) : '-',
+      // 코스닥 행이 없거나 지수를 못 받은 날 서버는 빈 객체를 준다(indexClose=null) — Number(null) = 0 이라 '0.00' 으로 보였다(2026-12-10, §4c)
+      kosdaqIndex: d.kosdaq && d.kosdaq.indexClose != null
+        ? Number(d.kosdaq.indexClose).toLocaleString('ko-KR', { minimumFractionDigits: 2 }) : '-',
       kosdaqChangeRate: d.kosdaq && d.kosdaq.indexChangeRate != null ? Number(d.kosdaq.indexChangeRate) : null,
       // 지수 값의 세션 날짜 — 장 전·휴장일은 직전 거래일(2026-10-19). 오늘이 아니면 화면이 그 날짜를 붙인다
       indexAsOf: (d.kospi && d.kospi.indexAsOf) || (d.kosdaq && d.kosdaq.indexAsOf) || null,
@@ -851,6 +853,7 @@ export default {
       supplyPanelData: null,
       // 시간대별 신호
       phaseLoading: false,
+      phaseFailed: false,   // 장 전·장 후 신호의 수급 조회 실패 — '신호 없음'과 구분한다(2026-12-10)
       preMarketData: [],   // 장 전
       postMarketData: [],  // 장 후
       phaseQuotes: {},     // 시간대 카드 등락률 — 시세 단일 경로(/api/stock/{code}) 값만(2026-10-03)
@@ -1023,11 +1026,16 @@ export default {
     },
     marketPhase() {
       const phases = {
-        pre: { icon: '🌅', title: '오늘 장 준비', label: '장 전', class: 'phase-pre', empty: '장 전 데이터를 로딩 중입니다' },
+        // empty = 다 읽고도 보여 줄 신호가 없을 때의 문구다 — '로딩 중'이라고 쓰면 실패·없음이 다음 국면까지 불러오는 중으로 보인다(2026-12-10)
+        pre: { icon: '🌅', title: '오늘 장 준비', label: '장 전', class: 'phase-pre', empty: '장 전 신호가 아직 없습니다' },
         during: { icon: '📈', title: '실시간 신호', label: '장 진행 중', class: 'phase-during', empty: '오늘 감지된 신호가 없습니다' },
-        post: { icon: '📊', title: '오늘 결산', label: '장 마감', class: 'phase-post', empty: '결산 데이터를 로딩 중입니다' }
+        post: { icon: '📊', title: '오늘 결산', label: '장 마감', class: 'phase-post', empty: '오늘 결산 신호가 없습니다' }
       }
       return phases[this.currentPhaseKey]
+    },
+    // 조회 실패는 '신호 없음'이 아니다(§4c)
+    phaseEmptyText() {
+      return this.phaseFailed ? '신호 데이터를 불러오지 못했습니다' : this.marketPhase.empty
     },
     rawPhaseSignals() {
       // 장중(during)엔 today-signals 카드 자체가 v-if로 숨김 — phaseSignals 호출 안 됨
@@ -1546,7 +1554,11 @@ export default {
       try {
         const res = await investorAPI.getTopTrades('FOREIGN', 'BUY', 5)
         this.investorTop5 = this.extractData(res) || []
-      } catch { this.investorTop5 = [] }
+        this.phaseFailed = false
+      } catch {
+        this.investorTop5 = []
+        this.phaseFailed = true
+      }
 
       const phase = this.currentPhaseKey
       if (phase === 'post') {

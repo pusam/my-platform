@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import TodayBriefingTab from './TodayBriefingTab.vue'
 import { todayKstIso } from '../../utils/stockFormat'
@@ -304,20 +304,80 @@ describe('TodayBriefingTab — 오늘의 결론 홈', () => {
   })
 
   it('재료 배지 — 2일 초과 경과 재료는 생략, 1일 전은 경과일 표기', async () => {
-    const oldDate = new Date(Date.now() - 5 * 86400000).toISOString().slice(0, 10)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-10T03:00:00Z'))     // 한국 12/10 12:00 — 날짜는 한국 날짜로 센다(시각 고정)
+    const oldDate = '2026-12-05'
     stubAll({ catalyst: { data: { success: true, data: {
       catalystType: 'ORDER_WIN', typeLabel: '수주', direction: 'POSITIVE', catalystDate: oldDate
     } } } })
     let w = await mountTab()
     expect(w.find('.cc-catalyst').exists()).toBe(false)
 
-    const yesterday = new Date(Date.now() - 1 * 86400000).toISOString().slice(0, 10)
+    const yesterday = '2026-12-09'
     stubAll({ catalyst: { data: { success: true, data: {
       catalystType: 'ORDER_WIN', typeLabel: '수주', direction: 'POSITIVE', catalystDate: yesterday
     } } } })
     w = await mountTab()
     expect(w.find('.cc-catalyst').exists()).toBe(true)
     expect(w.find('.cc-catalyst').text()).toContain('1일 전')
+    vi.useRealTimers()
+  })
+
+  // 2026-12-10: 재료의 날짜는 한국 날짜다. 'YYYY-MM-DD' 를 시각으로 읽으면 한국 09:00 이라 그 전엔 하루가 덜 세어졌고,
+  // 화면을 밤새 열어 두면 어제 받은 배지가 오늘 조회에 재료가 없어도 그대로 남았다(조회는 오늘 날짜의 재료만 준다).
+  describe('재료 배지 — 날짜가 바뀐 뒤', () => {
+    const catalystOn = (date) => ({ data: { success: true, data: {
+      catalystType: 'ORDER_WIN', typeLabel: '수주', direction: 'POSITIVE', catalystDate: date
+    } } })
+    afterEach(() => { vi.useRealTimers() })
+
+    it('재현: 한국 09:00 전에도 어제 재료는 "1일 전"이라고 적는다', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-09T23:00:00Z'))   // 한국 12/10 08:00
+      stubAll({ catalyst: catalystOn('2026-12-09') })
+      const w = await mountTab()
+      expect(w.find('.cc-catalyst').text()).toContain('1일 전')
+    })
+
+    it('오늘 재료에는 경과일을 붙이지 않는다 — 한국 자정 직후에도', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-09T15:30:00Z'))   // 한국 12/10 00:30
+      stubAll({ catalyst: catalystOn('2026-12-10') })
+      const w = await mountTab()
+      expect(w.find('.cc-catalyst').exists()).toBe(true)
+      expect(w.find('.cc-catalyst').text()).not.toContain('일 전')
+    })
+
+    it('재현: 밤새 열어 둔 화면 — 오늘 조회에 재료가 없으면 어제 배지를 지운다', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-09T08:00:00Z'))   // 한국 12/09 17:00
+      stubAll({ catalyst: catalystOn('2026-12-09') })
+      const w = await mountTab()
+      expect(w.find('.cc-catalyst').exists()).toBe(true)
+
+      vi.setSystemTime(new Date('2026-12-09T23:00:00Z'))   // 다음 날 08:00 — 오늘 재료는 아직 없다
+      stubAll({ catalyst: { data: { success: true, data: null } } })
+      await w.vm.refresh()
+      await flushPromises()
+      expect(w.find('.cc-catalyst').exists()).toBe(false)
+    })
+
+    it('조회가 실패한 종목은 받아 둔 배지를 그대로 둔다 — 실패는 "재료 없음"이 아니다', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-10T01:00:00Z'))   // 한국 12/10 10:00
+      stubAll({ catalyst: catalystOn('2026-12-10') })
+      const w = await mountTab()
+      expect(w.find('.cc-catalyst').exists()).toBe(true)
+
+      vi.setSystemTime(new Date('2026-12-10T01:02:00Z'))
+      stubAll()
+      apiClient.get.mockImplementation((url) => url.includes('/catalyst')
+        ? Promise.reject(new Error('500'))
+        : Promise.resolve({ data: { success: false } }))
+      await w.vm.refresh()
+      await flushPromises()
+      expect(w.find('.cc-catalyst').exists()).toBe(true)
+    })
   })
 
   it('⚠ 경고 태그는 잘리지 않고 우선 표시', async () => {
@@ -428,6 +488,9 @@ describe('TodayBriefingTab — 오늘의 결론 홈', () => {
     expect(failed.text()).toContain('불러오지 못했습니다')
     expect(w.find('.ts-state.empty').exists()).toBe(false)   // '관망' 결론으로 위장 금지
     expect(w.text()).not.toContain('관망이 결론입니다')
+    // 2026-12-10: 못 불러온 화면엔 스냅샷이 없다 — '마지막 계산 스냅샷' 배지를 달지 않는다
+    expect(w.find('.ts-stale').exists()).toBe(false)
+    expect(w.text()).not.toContain('마지막 계산 스냅샷')
   })
 
   it('컷 통과 0건은 조회 실패와 구분해 관망으로 표시한다', async () => {

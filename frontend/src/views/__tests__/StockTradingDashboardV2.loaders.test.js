@@ -109,4 +109,54 @@ describe('시장 한 줄 — 지수 기준일·모르는 등락률', () => {
     expect(h.marketData.kospiChangeRate).toBeNull()
     expect(h.marketData.kosdaqChangeRate).toBe(-1.1)
   })
+
+  // 2026-12-10: 코스닥 행이 없거나 지수를 못 받은 날 서버는 빈 kosdaq 객체를 준다(indexClose=null).
+  // 객체가 있는지만 보고 Number(null) 을 찍어 'KOSDAQ 0.00' 으로 보였다 — 코스피 쪽은 이미 null 을 가렸다.
+  it('재현: 코스닥 지수를 모르면 0.00 이 아니라 \'-\'', async () => {
+    marketAPI.getStatus.mockResolvedValue(ok({
+      kospi: { indexClose: 2500, indexChangeRate: 0.5, indexAsOf: '2026-12-09' },
+      kosdaq: { indexClose: null, indexChangeRate: null },
+      combinedAdr: null, diagnosis: '진단'
+    }))
+    const h = hub()
+    await M.loadMarketLine.call(h)
+    expect(h.marketData.kosdaqIndex).toBe('-')
+    expect(h.marketData.kosdaqChangeRate).toBeNull()
+    expect(h.marketData.kospiIndex).toBe('2,500.00')
+  })
+})
+
+// 2026-12-10: 장 전·장 후 신호 카드는 다 읽고도 보여 줄 것이 없으면 '로딩 중입니다'라고 적었다 — 조회가 실패했거나(배포 중 등)
+// 정말 신호가 없는 것인데 화면은 다음 국면(08:00·20:00)까지 계속 불러오는 중이라고 말했다.
+describe('장 전·장 후 신호 카드 — 다 읽은 뒤의 문구', () => {
+  const phaseHub = (phase) => ({
+    ...hub(), currentPhaseKey: phase, phaseQuotes: {}, investorTop5: [], postMarketData: [], phaseFailed: false,
+    phaseSignalCodes: [], loadPhaseQuotes: () => {}
+  })
+  it('재현: 수급 조회가 실패하면 실패했다고 기억한다', async () => {
+    investorAPI.getTopTrades.mockRejectedValue(new Error('502'))
+    const ctx = phaseHub('pre')
+    await M.loadPhaseData.call(ctx)
+    expect(ctx.phaseFailed).toBe(true)
+    expect(ctx.investorTop5).toEqual([])
+  })
+  it('받았으면(빈 목록이어도) 실패가 아니다 — 다시 읽어 성공하면 실패 표시를 지운다', async () => {
+    const ctx = phaseHub('pre')
+    investorAPI.getTopTrades.mockRejectedValue(new Error('502'))
+    await M.loadPhaseData.call(ctx)
+    investorAPI.getTopTrades.mockResolvedValue(ok([]))
+    await M.loadPhaseData.call(ctx)
+    expect(ctx.phaseFailed).toBe(false)
+  })
+  it('재현: 빈 카드 문구가 "로딩 중"이 아니다', () => {
+    for (const phase of ['pre', 'post']) {
+      const text = Comp.computed.marketPhase.call({ currentPhaseKey: phase }).empty
+      expect(text).not.toContain('로딩')
+      expect(text).toContain('없습니다')
+    }
+    expect(Comp.computed.phaseEmptyText.call({ phaseFailed: true, marketPhase: { empty: 'x' } }))
+      .toContain('불러오지 못했습니다')
+    expect(Comp.computed.phaseEmptyText.call({ phaseFailed: false, marketPhase: { empty: '장 전 신호가 아직 없습니다' } }))
+      .toBe('장 전 신호가 아직 없습니다')
+  })
 })

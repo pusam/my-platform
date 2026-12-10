@@ -44,7 +44,7 @@
              컷 통과 수(100건이 넘기도 한다)는 '후보 수'가 아니다 — 후보는 점수 상위 10건(목록)이고 컷 통과 수는 따로 말한다(2026-11-12) -->
         <span v-if="candidateTotalNote" class="ts-hint ts-total">{{ candidateTotalNote }}</span>
         <span v-if="recDataTime" class="ts-asof">{{ recDataTime }}</span>
-        <span v-if="!recRealtime" class="ts-stale">실시간 아님 · 마지막 계산 스냅샷</span>
+        <span v-if="!recRealtime && !candidatesFailed" class="ts-stale">실시간 아님 · 마지막 계산 스냅샷</span>
       </div>
 
       <!-- 신뢰도(실측) — 후보 바로 위에서 "이 점수를 얼마나 믿어도 되나"를 먼저 보여준다.
@@ -396,12 +396,16 @@ const loadCandidates = async () => {
   }
 };
 
-/** 재료 경과일 — catalystDate 없으면 null(미상). */
+/**
+ * 재료 경과일 — catalystDate 없으면 null(미상). 한국 날짜끼리 뺀다(2026-12-10):
+ * 'YYYY-MM-DD' 를 시각으로 읽으면 한국 09:00 이라, 그 전에는 어제 재료가 0일(오늘 것)로 세어졌다.
+ */
 const catalystAgeDays = (cat) => {
   if (!cat?.catalystDate) return null;
-  const d = new Date(cat.catalystDate);
-  if (Number.isNaN(d.getTime())) return null;
-  return Math.floor((Date.now() - d.getTime()) / 86400000);
+  const day = Date.parse(`${String(cat.catalystDate).slice(0, 10)}T00:00:00Z`);
+  const today = Date.parse(`${todayKstIso()}T00:00:00Z`);
+  if (Number.isNaN(day) || Number.isNaN(today)) return null;
+  return Math.round((today - day) / 86400000);
 };
 const catalystAgeLabel = (cat) => {
   const age = catalystAgeDays(cat);
@@ -417,12 +421,17 @@ const loadCatalysts = async () => {
     try {
       const { data } = await apiClient.get(`/stock/${c.stockCode}/catalyst`);
       const cat = data?.data;
-      if (cat && cat.catalystType !== 'NONE') {
-        const age = catalystAgeDays(cat);
-        if (age != null && age > 2) continue;
+      const age = cat ? catalystAgeDays(cat) : null;
+      if (cat && cat.catalystType !== 'NONE' && !(age != null && age > 2)) {
         catalysts.value = { ...catalysts.value, [c.stockCode]: cat };
+      } else if (catalysts.value[c.stockCode]) {
+        // 조회는 오늘 날짜의 재료만 준다 — 오늘 것이 없으면 전에 받아 둔 배지를 지운다(2026-12-10).
+        // 예전엔 더하기만 해서, 화면을 밤새 열어 두면 어제 재료가 오늘 후보 카드에 그대로 남았다.
+        const rest = { ...catalysts.value };
+        delete rest[c.stockCode];
+        catalysts.value = rest;
       }
-    } catch (e) { /* 배지 생략 */ }
+    } catch (e) { /* 조회 실패 — 받아 둔 배지는 그대로 둔다(실패는 '재료 없음'이 아니다) */ }
   }
 };
 
