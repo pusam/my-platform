@@ -8,6 +8,8 @@ import com.myplatform.backend.repository.PasswordResetTokenRepository;
 import com.myplatform.backend.repository.UserRepository;
 import com.myplatform.backend.util.PasswordPolicy;
 import com.myplatform.core.exception.ErrorMessages;
+import com.myplatform.jwtredis.service.RedisTokenService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,15 +35,27 @@ public class PasswordResetService {
             .maximumSize(10_000)
             .build();
 
+    /** 같은 계정으로 한 시간에 보내는 인증번호 수 — 번호를 새로 받을 때마다 틀린 횟수를 다시 세므로 발송도 센다. */
+    private static final int MAX_SENDS_PER_HOUR = 5;
+    private final Cache<String, AtomicInteger> sendCounts = Caffeine.newBuilder()
+            .expireAfterWrite(Duration.ofHours(1))
+            .maximumSize(10_000)
+            .build();
+
+    /** 로그인 토큰 저장소 — Redis 없는 구성에선 null({@code AuthService} 와 같은 선택 주입). */
+    private final RedisTokenService redisTokenService;
+
     public PasswordResetService(
             UserRepository userRepository,
             PasswordResetTokenRepository tokenRepository,
             EmailService emailService,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            @Autowired(required = false) RedisTokenService redisTokenService) {
         this.userRepository = userRepository;
         this.tokenRepository = tokenRepository;
         this.emailService = emailService;
         this.passwordEncoder = passwordEncoder;
+        this.redisTokenService = redisTokenService;
     }
 
     /**
@@ -56,8 +70,13 @@ public class PasswordResetService {
             throw new RuntimeException("아이디와 이메일이 일치하지 않습니다.");
         }
 
-        // 기존 토큰 삭제
+        if (sendCounts.get(email, k -> new AtomicInteger(0)).incrementAndGet() > MAX_SENDS_PER_HOUR) {
+            throw new RuntimeException("인증번호 요청이 너무 많습니다. 1시간 뒤에 다시 시도해주세요.");
+        }
+
+        // 기존 토큰 삭제 — 새 번호이므로 틀린 횟수도 처음부터 센다
         tokenRepository.deleteByEmail(email);
+        verifyAttempts.invalidate(email);
 
         // 6자리 인증번호 생성
         String token = generateToken();
@@ -75,19 +94,19 @@ public class PasswordResetService {
     }
 
     /**
-     * 인증번호 확인 — 5회 실패 시 토큰 자체 invalidate (1M 조합 brute force 차단)
+     * 인증번호 확인 — 5회 실패 시 토큰 자체 invalidate (1M 조합 brute force 차단).
+     * 틀린 횟수는 확정 단계({@link #resetPassword})와 같이 센다 — 5번을 채운 뒤에는 새 번호를 받기 전까지 맞는 번호도 받지 않는다.
      */
     public boolean verifyToken(String email, String token) {
-        boolean valid = tokenRepository.findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(
-                email, token, LocalDateTime.now()
-        ).isPresent();
+        if (attemptsExhausted(email)) {
+            return false;
+        }
+        boolean valid = findUsableToken(email, token).isPresent();
 
         if (!valid) {
-            AtomicInteger count = verifyAttempts.get(email, k -> new AtomicInteger(0));
-            if (count.incrementAndGet() >= MAX_VERIFY_ATTEMPTS) {
-                // N회 연속 실패 → 해당 이메일의 모든 토큰 사용 처리하여 강제 invalidate
+            if (recordFailure(email) >= MAX_VERIFY_ATTEMPTS) {
+                // N회 연속 실패 → 해당 이메일의 모든 토큰을 지워 강제 invalidate (횟수는 남겨 확정 단계도 막는다)
                 tokenRepository.deleteByEmail(email);
-                verifyAttempts.invalidate(email);
             }
         } else {
             verifyAttempts.invalidate(email);
@@ -96,15 +115,61 @@ public class PasswordResetService {
     }
 
     /**
+     * 쓸 수 있는 인증번호 행 — 저장된 주소·번호와 글자가 정확히 같을 때만.
+     * DB 비교는 대소문자·악센트를 가리지 않아 변형 주소로도 같은 행이 나오는데, 틀린 횟수는 받은 주소 문자열로 세므로
+     * 변형 주소를 맞는 것으로 치면 주소만 바꿔 가며 횟수를 새로 셀 수 있다.
+     */
+    private java.util.Optional<PasswordResetToken> findUsableToken(String email, String token) {
+        if (email == null || token == null) {
+            return java.util.Optional.empty();
+        }
+        return tokenRepository
+                .findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(email, token, LocalDateTime.now())
+                .filter(t -> email.equals(t.getEmail()) && token.equals(t.getToken()));
+    }
+
+    private void revokeSessions(String username) {
+        if (redisTokenService == null) {
+            return;
+        }
+        try {
+            redisTokenService.deleteToken(username);
+            redisTokenService.deleteAllRefreshTokens(username);
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(PasswordResetService.class)
+                    .warn("[비밀번호 재설정] 기존 로그인 무효화 실패 — 비밀번호는 바뀌었다: {}", e.getMessage());
+        }
+    }
+
+    private boolean attemptsExhausted(String email) {
+        if (email == null) {
+            return false;
+        }
+        AtomicInteger count = verifyAttempts.getIfPresent(email);
+        return count != null && count.get() >= MAX_VERIFY_ATTEMPTS;
+    }
+
+    private int recordFailure(String email) {
+        if (email == null) {
+            return 0;
+        }
+        return verifyAttempts.get(email, k -> new AtomicInteger(0)).incrementAndGet();
+    }
+
+    /**
      * 비밀번호 재설정
      */
     public void resetPassword(String username, String email, String token, String newPassword) {
-        // 토큰 확인
-        PasswordResetToken resetToken = tokenRepository
-                .findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(
-                        email, token, LocalDateTime.now()
-                )
-                .orElseThrow(() -> new RuntimeException(ErrorMessages.INVALID_TOKEN));
+        // 토큰 확인 — 틀린 번호는 확인 단계와 같은 횟수로 센다(확인 단계를 건너뛰고 여기로 바로 번호를 넣어도 5번까지).
+        // 실패는 예외로 끝나 이 트랜잭션이 되돌려지므로 횟수는 메모리에만 두고, 5번을 채우면 새 번호를 받기 전까지 전부 거절한다.
+        if (attemptsExhausted(email)) {
+            throw new RuntimeException(ErrorMessages.INVALID_TOKEN);
+        }
+        PasswordResetToken resetToken = findUsableToken(email, token).orElse(null);
+        if (resetToken == null) {
+            recordFailure(email);
+            throw new RuntimeException(ErrorMessages.INVALID_TOKEN);
+        }
 
         // 사용자 확인 (아이디 + 이메일)
         User user = userRepository.findByUsername(username)
@@ -136,6 +201,11 @@ public class PasswordResetService {
         // 토큰 사용 처리
         resetToken.setUsed(true);
         tokenRepository.save(resetToken);
+        verifyAttempts.invalidate(email);
+
+        // 그 계정으로 로그인해 있던 기기를 모두 끊는다(2026-12-10) — 재설정 뒤에도 예전 로그인(리프레시 토큰 7일)이
+        // 살아 있으면 계정을 되찾아도 이미 들어와 있는 쪽은 남는다. 저장소 실패는 재설정을 되돌리지 않는다.
+        revokeSessions(username);
     }
 
     /**

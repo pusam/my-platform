@@ -4,6 +4,7 @@ import com.myplatform.backend.entity.PasswordResetToken;
 import com.myplatform.backend.entity.User;
 import com.myplatform.backend.repository.PasswordResetTokenRepository;
 import com.myplatform.backend.repository.UserRepository;
+import com.myplatform.jwtredis.service.RedisTokenService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -41,6 +42,7 @@ class PasswordResetServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private PasswordResetTokenRepository tokenRepository;
     @Mock private EmailService emailService;
+    @Mock private RedisTokenService redisTokenService;
 
     private PasswordEncoder passwordEncoder;
     private PasswordResetService service;
@@ -48,7 +50,17 @@ class PasswordResetServiceTest {
     @BeforeEach
     void setUp() {
         passwordEncoder = new BCryptPasswordEncoder();
-        service = new PasswordResetService(userRepository, tokenRepository, emailService, passwordEncoder);
+        service = new PasswordResetService(userRepository, tokenRepository, emailService, passwordEncoder,
+                redisTokenService);
+    }
+
+    /** 저장된 인증번호 행 — 실제 행은 언제나 주소·번호를 갖는다(서비스는 글자가 정확히 같은 행만 맞는 번호로 친다). */
+    private PasswordResetToken tokenOf(String email, String code) {
+        PasswordResetToken token = new PasswordResetToken();
+        token.setEmail(email);
+        token.setToken(code);
+        token.setUsed(false);
+        return token;
     }
 
     private User makeUser(String username, String email, String rawPassword) {
@@ -114,7 +126,7 @@ class PasswordResetServiceTest {
         void valid() {
             when(tokenRepository.findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(
                     eq("a@b.com"), eq("123456"), any(LocalDateTime.class)))
-                    .thenReturn(Optional.of(new PasswordResetToken()));
+                    .thenReturn(Optional.of(tokenOf("a@b.com", "123456")));
 
             assertThat(service.verifyToken("a@b.com", "123456")).isTrue();
         }
@@ -156,7 +168,7 @@ class PasswordResetServiceTest {
             // 성공 1회 → 카운터 리셋
             when(tokenRepository.findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(
                     eq("a@b.com"), eq("GOOD12"), any(LocalDateTime.class)))
-                    .thenReturn(Optional.of(new PasswordResetToken()));
+                    .thenReturn(Optional.of(tokenOf("a@b.com", "GOOD12")));
             service.verifyToken("a@b.com", "GOOD12");
 
             // 이어서 또 실패 4번 — 누적 7회지만 리셋 됐으니 invalidate 발동 안 함
@@ -210,8 +222,7 @@ class PasswordResetServiceTest {
             // 정책 통과하는 동일 비밀번호 (12자+대소문자+숫자+특수문자, username/email 미포함)
             String samePw = "SameStrong!234";
             User user = makeUser("bob", "bob@example.com", samePw);
-            PasswordResetToken token = new PasswordResetToken();
-            token.setUsed(false);
+            PasswordResetToken token = tokenOf("bob@example.com", "123456");
 
             when(tokenRepository.findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(
                     any(), any(), any(LocalDateTime.class)))
@@ -222,6 +233,194 @@ class PasswordResetServiceTest {
                     service.resetPassword("bob", "bob@example.com", "123456", samePw))
                     .isInstanceOf(RuntimeException.class)
                     .hasMessageContaining("이전 비밀번호");
+        }
+    }
+
+    // ---------------------------------------------------------------
+    /**
+     * 틀린 횟수는 확인 단계와 확정 단계가 같이 센다 (2026-12-10).
+     * 재현: 5번 제한이 확인 단계(verifyToken)에만 있어, 확인 단계를 건너뛰고 확정 단계(resetPassword)로 바로
+     * 번호를 넣으면 몇 번을 틀려도 세지 않았다.
+     */
+    @Nested
+    @DisplayName("틀린 횟수 제한 — 확인·확정 공통")
+    class AttemptLimit {
+
+        private void stubBob(PasswordResetToken token) {
+            User user = makeUser("bob", "bob@example.com", "OldStrong!234");
+            when(userRepository.findByUsername("bob")).thenReturn(Optional.of(user));
+            when(tokenRepository.findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(
+                    eq("bob@example.com"), any(), any(LocalDateTime.class)))
+                    .thenReturn(Optional.empty());
+            when(tokenRepository.findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(
+                    eq("bob@example.com"), eq("123456"), any(LocalDateTime.class)))
+                    .thenReturn(Optional.of(token));
+        }
+
+        @Test
+        @DisplayName("확정 단계에서 5번 틀리면 그 뒤에는 맞는 번호도 받지 않는다")
+        void confirmCountsWrongCodes() {
+            stubBob(tokenOf("bob@example.com", "123456"));
+
+            for (int i = 0; i < 5; i++) {
+                String guess = String.format("%06d", i);
+                assertThatThrownBy(() -> service.resetPassword("bob", "bob@example.com", guess, "NewStrong!234"))
+                        .hasMessageContaining("유효하지 않");
+            }
+
+            assertThatThrownBy(() -> service.resetPassword("bob", "bob@example.com", "123456", "NewStrong!234"))
+                    .hasMessageContaining("유효하지 않");
+            assertThat(service.verifyToken("bob@example.com", "123456")).isFalse();
+            verify(userRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("확인 단계 3번 + 확정 단계 2번 = 5번 — 두 단계가 같은 횟수를 센다")
+        void bothStepsShareTheCount() {
+            stubBob(tokenOf("bob@example.com", "123456"));
+
+            for (int i = 0; i < 3; i++) service.verifyToken("bob@example.com", "00000" + i);
+            for (int i = 3; i < 5; i++) {
+                String guess = "00000" + i;
+                assertThatThrownBy(() -> service.resetPassword("bob", "bob@example.com", guess, "NewStrong!234"))
+                        .hasMessageContaining("유효하지 않");
+            }
+
+            assertThatThrownBy(() -> service.resetPassword("bob", "bob@example.com", "123456", "NewStrong!234"))
+                    .hasMessageContaining("유효하지 않");
+            verify(userRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("4번까지 틀린 뒤 맞는 번호는 받는다")
+        void fourWrongThenRightIsAccepted() {
+            PasswordResetToken token = tokenOf("bob@example.com", "123456");
+            stubBob(token);
+
+            for (int i = 0; i < 4; i++) {
+                String guess = String.format("%06d", i);
+                assertThatThrownBy(() -> service.resetPassword("bob", "bob@example.com", guess, "NewStrong!234"))
+                        .hasMessageContaining("유효하지 않");
+            }
+            service.resetPassword("bob", "bob@example.com", "123456", "NewStrong!234");
+
+            assertThat(token.getUsed()).isTrue();
+        }
+
+        @Test
+        @DisplayName("새 번호를 받으면 틀린 횟수를 처음부터 다시 센다")
+        void newCodeStartsTheCountAgain() {
+            PasswordResetToken token = tokenOf("bob@example.com", "123456");
+            stubBob(token);
+            for (int i = 0; i < 5; i++) service.verifyToken("bob@example.com", "00000" + i);
+            assertThat(service.verifyToken("bob@example.com", "123456")).isFalse();
+
+            service.sendResetToken("bob", "bob@example.com");
+
+            assertThat(service.verifyToken("bob@example.com", "123456")).isTrue();
+        }
+
+        @Test
+        @DisplayName("주소의 대소문자만 바꿔서는 새로 셀 수 없다 — 저장된 주소와 글자가 같아야 맞는 번호다")
+        void addressVariantsNeverMatch() {
+            // DB 비교는 대소문자·악센트를 가리지 않아 'BOB@example.com' 으로도 같은 행이 나온다
+            PasswordResetToken token = tokenOf("bob@example.com", "123456");
+            when(tokenRepository.findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(
+                    any(), eq("123456"), any(LocalDateTime.class)))
+                    .thenReturn(Optional.of(token));
+
+            assertThat(service.verifyToken("BOB@example.com", "123456")).isFalse();
+            assertThat(service.verifyToken("bób@example.com", "123456")).isFalse();
+            assertThat(service.verifyToken("bob@example.com", "123456")).isTrue();
+        }
+
+        @Test
+        @DisplayName("같은 계정으로 인증번호는 한 시간에 5번까지만 보낸다")
+        void sendIsCappedPerHour() {
+            User user = makeUser("bob", "bob@example.com", "OldStrong!234");
+            when(userRepository.findByUsername("bob")).thenReturn(Optional.of(user));
+
+            for (int i = 0; i < 5; i++) service.sendResetToken("bob", "bob@example.com");
+
+            assertThatThrownBy(() -> service.sendResetToken("bob", "bob@example.com"))
+                    .isInstanceOf(RuntimeException.class)
+                    .hasMessageContaining("너무 많");
+            verify(emailService, times(5)).sendPasswordResetEmail(eq("bob@example.com"), any());
+        }
+    }
+
+    // ---------------------------------------------------------------
+    /**
+     * 비밀번호를 재설정하면 그 계정으로 로그인해 있던 기기를 모두 끊는다 (2026-12-10).
+     * 재현: 재설정 뒤에도 예전에 발급된 로그인(리프레시 토큰, 7일)이 그대로 살아 있었다 — 계정을 되찾으려고
+     * 비밀번호를 바꿔도 이미 들어와 있는 쪽은 쫓겨나지 않았다.
+     */
+    @Nested
+    @DisplayName("재설정 뒤 기존 로그인 무효화")
+    class RevokeSessions {
+
+        @Test
+        @DisplayName("재설정에 성공하면 그 계정의 토큰을 전 기기에서 지운다")
+        void successRevokesEverySession() {
+            User user = makeUser("bob", "bob@example.com", "OldStrong!234");
+            when(userRepository.findByUsername("bob")).thenReturn(Optional.of(user));
+            when(tokenRepository.findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(
+                    eq("bob@example.com"), eq("123456"), any(LocalDateTime.class)))
+                    .thenReturn(Optional.of(tokenOf("bob@example.com", "123456")));
+
+            service.resetPassword("bob", "bob@example.com", "123456", "NewStrong!234");
+
+            verify(redisTokenService).deleteToken("bob");
+            verify(redisTokenService).deleteAllRefreshTokens("bob");
+        }
+
+        @Test
+        @DisplayName("틀린 번호로는 아무 로그인도 끊지 않는다 — 남의 계정을 로그아웃시키는 수단이 되면 안 된다")
+        void failureRevokesNothing() {
+            User user = makeUser("bob", "bob@example.com", "OldStrong!234");
+            when(userRepository.findByUsername("bob")).thenReturn(Optional.of(user));
+            when(tokenRepository.findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(
+                    eq("bob@example.com"), any(), any(LocalDateTime.class)))
+                    .thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.resetPassword("bob", "bob@example.com", "000000", "NewStrong!234"))
+                    .isInstanceOf(RuntimeException.class);
+
+            verifyNoInteractions(redisTokenService);
+        }
+
+        @Test
+        @DisplayName("토큰 저장소가 없는 구성(Redis 없음)에서도 재설정은 된다")
+        void worksWithoutTokenStore() {
+            PasswordResetService noRedis =
+                    new PasswordResetService(userRepository, tokenRepository, emailService, passwordEncoder, null);
+            User user = makeUser("bob", "bob@example.com", "OldStrong!234");
+            PasswordResetToken token = tokenOf("bob@example.com", "123456");
+            when(userRepository.findByUsername("bob")).thenReturn(Optional.of(user));
+            when(tokenRepository.findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(
+                    eq("bob@example.com"), eq("123456"), any(LocalDateTime.class)))
+                    .thenReturn(Optional.of(token));
+
+            noRedis.resetPassword("bob", "bob@example.com", "123456", "NewStrong!234");
+
+            assertThat(token.getUsed()).isTrue();
+        }
+
+        @Test
+        @DisplayName("토큰 저장소가 실패해도 재설정은 끝난다 — 비밀번호는 이미 바뀌었다")
+        void tokenStoreFailureDoesNotUndoTheReset() {
+            User user = makeUser("bob", "bob@example.com", "OldStrong!234");
+            PasswordResetToken token = tokenOf("bob@example.com", "123456");
+            when(userRepository.findByUsername("bob")).thenReturn(Optional.of(user));
+            when(tokenRepository.findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(
+                    eq("bob@example.com"), eq("123456"), any(LocalDateTime.class)))
+                    .thenReturn(Optional.of(token));
+            doThrow(new RuntimeException("redis down")).when(redisTokenService).deleteAllRefreshTokens("bob");
+
+            service.resetPassword("bob", "bob@example.com", "123456", "NewStrong!234");
+
+            assertThat(token.getUsed()).isTrue();
+            assertThat(passwordEncoder.matches("NewStrong!234", user.getPassword())).isTrue();
         }
     }
 }
