@@ -119,6 +119,43 @@ class PasswordResetServiceTest {
 
     // ---------------------------------------------------------------
     @Nested
+    @DisplayName("이메일을 비운 계정 — 빈 주소끼리 '일치'로 통과하지 않는다 (2026-12-11)")
+    class BlankEmailAccount {
+        @org.junit.jupiter.params.ParameterizedTest
+        @org.junit.jupiter.params.provider.ValueSource(strings = {"", "   "})
+        @DisplayName("빈 주소로는 인증번호를 만들지도 보내지도 않는다")
+        void sendIsRefused(String blank) {
+            User user = makeUser("alice", blank, "oldpw1234");
+            when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
+
+            assertThatThrownBy(() -> service.sendResetToken("alice", blank))
+                    .isInstanceOf(RuntimeException.class)
+                    .hasMessageContaining("일치하지 않");
+
+            verify(tokenRepository, never()).save(any());
+            verify(emailService, never()).sendPasswordResetEmail(any(), any());
+        }
+
+        @Test
+        @DisplayName("빈 주소로 남은 인증번호가 있어도 비밀번호를 바꾸지 않는다")
+        void confirmIsRefused() {
+            User user = makeUser("alice", "", "oldpw1234");
+            String before = user.getPassword();
+            when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
+            when(tokenRepository.findByEmailAndTokenAndUsedFalseAndExpiresAtAfter(
+                    eq(""), eq("123456"), any(LocalDateTime.class)))
+                    .thenReturn(Optional.of(tokenOf("", "123456")));
+
+            assertThatThrownBy(() -> service.resetPassword("alice", "", "123456", "NewStrong!2345"))
+                    .isInstanceOf(RuntimeException.class);
+
+            assertThat(user.getPassword()).isEqualTo(before);
+            verify(userRepository, never()).save(any());
+        }
+    }
+
+    // ---------------------------------------------------------------
+    @Nested
     @DisplayName("verifyToken - 인증번호 확인")
     class VerifyToken {
         @Test

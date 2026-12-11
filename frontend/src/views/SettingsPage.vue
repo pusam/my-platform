@@ -650,6 +650,12 @@ const updateProfile = async () => {
   profileMessage.value = ''
   profileError.value = ''
 
+  // 프로필을 받지 못한 화면의 빈칸은 '지움'이 아니다 — 빈 이메일은 그대로 저장되므로 여기서 막는다
+  if (!profile.value?.username) {
+    profileError.value = '프로필을 불러오지 못했습니다. 새로고침한 뒤 다시 저장해주세요.'
+    return
+  }
+
   if (!profileForm.name || profileForm.name.trim() === '') {
     profileError.value = '이름을 입력해주세요.'
     return

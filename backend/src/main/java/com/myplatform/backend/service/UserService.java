@@ -52,14 +52,19 @@ public class UserService {
             user.setName(request.getName());
         }
 
-        if (request.getEmail() != null && !request.getEmail().isBlank()) {
+        if (request.getEmail() != null) {
+            // 빈칸은 '이메일 없음'으로 저장한다 — 종전엔 건너뛰고도 '저장되었습니다' 라고 답했다(2026-12-11).
+            // 칸이 비어 있을 수 없고 계정끼리 같을 수도 없어(NOT NULL·UNIQUE) 빈 글자로 두고, 한 계정만 비울 수 있다.
+            String email = request.getEmail().isBlank() ? "" : request.getEmail();
             // 다른 사용자가 같은 이메일을 사용하는지 확인
-            userRepository.findByEmail(request.getEmail())
+            userRepository.findByEmail(email)
                     .filter(u -> !u.getId().equals(user.getId()))
                     .ifPresent(u -> {
-                        throw new RuntimeException(com.myplatform.core.exception.ErrorMessages.EMAIL_ALREADY_USED);
+                        throw new RuntimeException(email.isEmpty()
+                                ? "이메일을 비워 둔 계정이 이미 있어 이 계정은 비울 수 없습니다."
+                                : ErrorMessages.EMAIL_ALREADY_USED);
                     });
-            user.setEmail(request.getEmail());
+            user.setEmail(email);
         }
 
         if (request.getPhone() != null && !request.getPhone().isBlank()) {

@@ -66,7 +66,7 @@ public class PasswordResetService {
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new RuntimeException("존재하지 않는 아이디입니다."));
 
-        if (!email.equals(user.getEmail())) {
+        if (!ownsEmail(user, email)) {
             throw new RuntimeException("아이디와 이메일이 일치하지 않습니다.");
         }
 
@@ -128,6 +128,11 @@ public class PasswordResetService {
                 .filter(t -> email.equals(t.getEmail()) && token.equals(t.getToken()));
     }
 
+    /** 이메일을 비운 계정은 재설정할 수 없다 — 빈 주소끼리 '일치'로 통과하지 않게 한다(2026-12-11). */
+    private static boolean ownsEmail(User user, String email) {
+        return email != null && !email.isBlank() && email.equals(user.getEmail());
+    }
+
     private void revokeSessions(String username) {
         if (redisTokenService == null) {
             return;
@@ -175,7 +180,7 @@ public class PasswordResetService {
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new RuntimeException("존재하지 않는 아이디입니다."));
 
-        if (!email.equals(user.getEmail())) {
+        if (!ownsEmail(user, email)) {
             throw new RuntimeException("아이디와 이메일이 일치하지 않습니다.");
         }
 
