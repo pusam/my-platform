@@ -1023,7 +1023,28 @@ public class MarketTimingService {
      */
     @Transactional
     public void collectAndNotify() {
-        collectMarketData();
+        collectAndNotify(java.time.LocalTime.now(KST));
+    }
+
+    /**
+     * 시각을 받는 본체 — 테스트하려고 분리.
+     *
+     * <p>재수집이 실패해도 16:30 회차가 오늘 두 시장을 이미 저장했으면 그 값으로 알린다 — 2026-12-11 코스피 −5.36% 인 날
+     * 16:45 의 KIS 시간 초과 한 번이 폭락 알림을 통째로 막았다. 오늘 값이 한 시장이라도 없으면 종전처럼 실패다(지난 값으로 오늘을 말하지 않는다).
+     */
+    void collectAndNotify(java.time.LocalTime now) {
+        try {
+            collectMarketData(now);
+        } catch (IllegalStateException e) {
+            if (!hasTodayCounts("KOSPI") || !hasTodayCounts("KOSDAQ")) throw e;
+            log.warn("[시장 폭] 알림 전 재수집 실패({}) — 앞 회차가 저장한 오늘 값으로 알림을 판정한다", e.getMessage());
+        }
         sendMarketStatusAlert(true);  // 극단적 상황만 알림
+    }
+
+    /** 오늘 날짜 행에 실제 등락 수가 있나(0/0/0 은 '모름'). */
+    private boolean hasTodayCounts(String marketType) {
+        return marketDailyStatusRepository.findByMarketTypeAndTradeDate(marketType, LocalDate.now(KST))
+                .filter(MarketBreadth::hasCounts).isPresent();
     }
 }
