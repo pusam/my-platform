@@ -346,6 +346,71 @@ class DataAnomalyRulesTest {
         void unknownBootIsSilent() {
             assertThat(DataAnomalyRules.stockStatusStale(null, null, NOW)).isNull();
         }
+
+        @Test
+        @DisplayName("2026-12-14 재현 — 동기화는 평일 08:30 만 돈다. 주말엔 놓친 실행이 없으니 시간만으로 울리지 않는다")
+        void weekendGapIsSilent() {
+            // 금 17:35 배포 → 부팅 동기화 17:36:59 성공 → 월 08:01 관제실에 '62시간째' CRITICAL 이 떴다
+            LocalDateTime fridayBootSync = LocalDateTime.of(2026, 12, 11, 17, 36, 59);
+            LocalDateTime booted = LocalDateTime.of(2026, 12, 11, 17, 35);
+            assertThat(DataAnomalyRules.stockStatusStale(
+                    fridayBootSync, booted, LocalDateTime.of(2026, 12, 14, 8, 1, 44))).isNull();
+
+            // 금 08:30 크론 성공이 마지막이어도 일요일 낮(51시간)엔 조용하다 — 다음 실행은 월 08:30
+            LocalDateTime fridayCronSync = LocalDateTime.of(2026, 12, 11, 8, 30, 2);
+            assertThat(DataAnomalyRules.stockStatusStale(
+                    fridayCronSync, booted.minusDays(3), LocalDateTime.of(2026, 12, 13, 12, 0))).isNull();
+        }
+
+        @Test
+        @DisplayName("월요일 08:30 동기화가 실패하면 그때부터 울린다 — 실패를 주말 탓으로 숨기지 않는다")
+        void mondayFailureStillFires() {
+            LocalDateTime fridayBootSync = LocalDateTime.of(2026, 12, 11, 17, 36, 59);
+            // 08:30 실행이 도는 몇 초 동안은 아직 결과가 없다 — 그때 울리면 성공해도 잠깐 빨갛게 보인다
+            assertThat(DataAnomalyRules.stockStatusStale(
+                    fridayBootSync, null, LocalDateTime.of(2026, 12, 14, 8, 30, 5))).isNull();
+
+            DataAnomalyRules.Anomaly a = DataAnomalyRules.stockStatusStale(
+                    fridayBootSync, null, LocalDateTime.of(2026, 12, 14, 9, 0));
+            assertThat(a).isNotNull();
+            assertThat(a.key()).isEqualTo("stock-status-stale");
+            assertThat(a.severity()).isEqualTo(DataAnomalyRules.CRITICAL);
+        }
+
+        @Test
+        @DisplayName("평일 기준은 그대로 — 하루 실패는 조용하고 이틀 연속 실패면 울린다")
+        void weekdayToleranceUnchanged() {
+            LocalDateTime mondaySync = LocalDateTime.of(2026, 12, 7, 8, 30, 2);
+            // 화 08:30 실패 — 24시간대라 아직
+            assertThat(DataAnomalyRules.stockStatusStale(
+                    mondaySync, null, LocalDateTime.of(2026, 12, 8, 10, 0))).isNull();
+            // 수 08:30 도 실패 — 48시간을 넘은 09:31 에 울린다
+            assertThat(DataAnomalyRules.stockStatusStale(
+                    mondaySync, null, LocalDateTime.of(2026, 12, 9, 9, 31))).isNotNull();
+        }
+
+        @Test
+        @DisplayName("기동 후 0회여도 그 뒤 예정된 08:30 이 아직 없었으면(주말) 고장으로 단정하지 않는다")
+        void neverSyncedOverWeekendWaitsForTheNextRun() {
+            LocalDateTime booted = LocalDateTime.of(2026, 12, 11, 17, 35);   // 금요일 배포, 부팅 동기화 실패
+            // 토 18:00 — 24시간은 지났지만 08:30 크론이 다시 시도한 적이 없다
+            assertThat(DataAnomalyRules.stockStatusStale(
+                    null, booted, LocalDateTime.of(2026, 12, 12, 18, 0))).isNull();
+            // 월 08:30 도 실패 — 이제는 고장이다
+            assertThat(DataAnomalyRules.stockStatusStale(
+                    null, booted, LocalDateTime.of(2026, 12, 14, 9, 0))).isNotNull();
+        }
+
+        @Test
+        @DisplayName("판정이 보는 예정 시각은 실제 동기화 크론 그대로다 — 크론을 바꾸면 판정도 따라간다")
+        void scheduleIsTheRealCron() throws NoSuchMethodException {
+            org.springframework.scheduling.annotation.Scheduled s =
+                    com.myplatform.backend.service.StockStatusService.class.getMethod("scheduledSync")
+                            .getAnnotation(org.springframework.scheduling.annotation.Scheduled.class);
+            assertThat(s.cron()).isEqualTo(com.myplatform.backend.service.StockStatusService.SYNC_CRON);
+            // 판정은 서울 시각(LocalDateTime)으로 비교한다 — 크론 시간대가 다르면 어긋난다
+            assertThat(s.zone()).isEqualTo("Asia/Seoul");
+        }
     }
 
     @Nested

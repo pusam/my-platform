@@ -1,5 +1,8 @@
 package com.myplatform.backend.controlroom;
 
+import com.myplatform.backend.service.StockStatusService;
+import org.springframework.scheduling.support.CronExpression;
+
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -264,6 +267,18 @@ public final class DataAnomalyRules {
     /** 마지막 동기화가 이보다 오래면 게이트가 옛 목록으로 도는 것으로 본다(StockStatusService 와 동일). */
     static final long STOCK_STATUS_STALE_HOURS = 48;
 
+    /** 동기화가 예정된 시각 — 실제 크론({@link StockStatusService#SYNC_CRON}, 평일 08:30)을 그대로 읽는다. */
+    private static final CronExpression STOCK_STATUS_SYNC_SCHEDULE = CronExpression.parse(StockStatusService.SYNC_CRON);
+
+    /** 예정 실행이 끝날 여유 — 실행은 보통 2초인데, 그 사이에 판정하면 성공해도 잠깐 빨갛게 보인다. */
+    private static final java.time.Duration STOCK_STATUS_SYNC_GRACE = java.time.Duration.ofMinutes(10);
+
+    /** {@code since} 뒤에 예정된 동기화가 (여유까지) 지났는가 — 아니면 아직 다시 시도할 기회가 없었다. */
+    private static boolean missedScheduledSync(java.time.LocalDateTime since, java.time.LocalDateTime now) {
+        java.time.LocalDateTime next = STOCK_STATUS_SYNC_SCHEDULE.next(since);
+        return next != null && !now.isBefore(next.plus(STOCK_STATUS_SYNC_GRACE));
+    }
+
     /**
      * 거래정지/상폐 제외 게이트의 원천이 노후인지 — <b>2026-08-31 실사고</b>.
      *
@@ -278,6 +293,10 @@ public final class DataAnomalyRules {
      * 배포가 잦으면 "부팅 후 성공 0회"가 계속 나와 <b>언제부터 깨졌는지 알 수 없다</b> —
      * 그래서 detail 에 "재기동 이력을 같이 볼 것"을 적는다.
      *
+     * <p><b>시간만으로는 울리지 않는다(2026-12-14)</b>: 동기화는 평일 08:30 만 돈다. 시간만 보던 판정은
+     * 주말마다 울렸다 — 금요일 동기화 뒤 일요일이면 48시간이 넘는데 다음 실행은 월요일 08:30 이다.
+     * 그래서 그 뒤 <b>예정된 실행을 놓쳤을 때만</b> 노후로 본다. 실제 실패(월요일 08:30 실패 등)는 종전대로 울린다.
+     *
      * @param lastSyncTime null = 이 프로세스에서 한 번도 성공 못 함(고장일 수도, 아직 크론 전일 수도)
      * @param bootedAt     프로세스 기동 시각 — null 이면 "한 번도 성공"의 의미를 판정하지 않는다
      */
@@ -288,7 +307,9 @@ public final class DataAnomalyRules {
 
         if (lastSyncTime == null) {
             // 기동 직후면 아직 08:30 크론을 못 만난 것일 수 있다 — 고장으로 단정하지 않는다(§4c).
-            if (bootedAt == null || java.time.Duration.between(bootedAt, now).toHours() < 24) return null;
+            // 24시간이 지났어도 그 사이 예정된 08:30 이 없었으면(주말) 마찬가지다.
+            if (bootedAt == null || java.time.Duration.between(bootedAt, now).toHours() < 24
+                    || !missedScheduledSync(bootedAt, now)) return null;
             return new Anomaly(CRITICAL, "stock-status-never-synced",
                     "상장종목 목록 동기화가 기동 후 한 번도 성공하지 못했다",
                     "거래정지·상폐 제외 게이트(추천·발굴·봇)가 옛 목록으로 돌고 있다. "
@@ -301,7 +322,8 @@ public final class DataAnomalyRules {
         }
 
         long hours = java.time.Duration.between(lastSyncTime, now).toHours();
-        if (hours <= STOCK_STATUS_STALE_HOURS) return null;
+        // 시간만 보면 주말마다 운다 — 그 뒤 예정된 동기화를 놓쳤을 때만 노후로 본다.
+        if (hours <= STOCK_STATUS_STALE_HOURS || !missedScheduledSync(lastSyncTime, now)) return null;
         return new Anomaly(CRITICAL, "stock-status-stale",
                 "상장종목 목록이 " + hours + "시간째 갱신되지 않았다",
                 "거래정지·상폐 제외 게이트가 " + hours + "시간 전 목록으로 돌고 있다. "

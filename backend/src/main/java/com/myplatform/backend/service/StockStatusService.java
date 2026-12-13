@@ -352,7 +352,10 @@ public class StockStatusService {
     /** 동기화 노후 경보 임계 — 이보다 오래면 게이트 데이터가 죽은 것으로 보고 경보. */
     private static final java.time.Duration SYNC_STALE_ALERT = java.time.Duration.ofHours(48);
 
-    @Scheduled(scheduler = "batchScheduler", cron = "0 30 8 * * MON-FRI", zone = "Asia/Seoul")
+    /** 동기화 크론(평일 08:30) — 관제실 노후 판정(DataAnomalyRules.stockStatusStale)이 '예정된 실행을 놓쳤는가'를 이 값으로 본다. */
+    public static final String SYNC_CRON = "0 30 8 * * MON-FRI";
+
+    @Scheduled(scheduler = "batchScheduler", cron = SYNC_CRON, zone = "Asia/Seoul")
     public void scheduledSync() {
         syncListedStocks();
         // 경보 조건은 isEmpty 가 아니라 lastSyncTime 노후(2026-08-21 리뷰 B-6) — syncListedStocks 는 실패 시
