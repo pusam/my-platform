@@ -219,7 +219,7 @@ jobs:
       # 16:27 실행이 main 끝으로 다시 빌드해 덮는다(2026-11-10 결정: 그대로 둔다). 단 main 에서만 올린다 — 다른 브랜치를 수동 실행해도
       # prod 태그를 덮지 않게(compose 가 pull_policy: always 라 서버에서 손으로 compose up 하면 그 태그를 받는다).
       - name: Build and Push Python image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: ./python-backend
           push: ${{ github.ref == 'refs/heads/main' }}
@@ -339,7 +339,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build and Push Docker image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true
