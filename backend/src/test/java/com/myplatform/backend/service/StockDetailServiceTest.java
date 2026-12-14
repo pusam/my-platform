@@ -642,6 +642,32 @@ class StockDetailServiceTest {
             assertThat(stockDetailService.generateRiskTags(balanceSheet)).isNull();
         }
 
+        /**
+         * 재현(운영 12/14 11:00 TPC로보틱스 048770): 직전 결산 EPS 가 -163원이라 PER 이 -25.09 인데 프롬프트에
+         * "PER: -25.09" 가 숫자 그대로 실려 AI 가 "PER -25.09: 현재 이익 대비 고평가 상태"라고 썼다(음수 PER 은 적자다).
+         * 0 은 파싱 실패라 모름이다(§4c.38 — AiStockAnalysisService 는 이미 PER·PBR 을 0 초과일 때만 싣는다).
+         */
+        @Test
+        @DisplayName("재현(12/14): 결산 EPS 가 음수면 PER 숫자(-25.09) 대신 '적자'로 준다 — AI 가 '고평가'라고 썼다 · 0 은 N/A")
+        void negativeOrZeroPerIsNotPassedAsANumber() {
+            var dto = dtoWith("실시간", new BigDecimal("100"));
+            dto.setFinancial(com.myplatform.backend.dto.StockDetailDto.FinancialInfo.builder()
+                    .per(new BigDecimal("-25.09")).pbr(new BigDecimal("1.77"))
+                    .bps(new BigDecimal("2317")).marketCap(642L).build());
+
+            assertThat(stockDetailService.buildGeminiPrompt(dto))
+                    .contains("PER: 적자(직전 결산 EPS 음수 — PER 산출 불가), PBR: 1.77, BPS: 2317, 시가총액: 642억원")
+                    .doesNotContain("-25.09");
+
+            dto.setFinancial(com.myplatform.backend.dto.StockDetailDto.FinancialInfo.builder()
+                    .per(BigDecimal.ZERO).pbr(new BigDecimal("0.00")).build());
+            assertThat(stockDetailService.buildGeminiPrompt(dto)).contains("PER: N/A, PBR: N/A, BPS: N/A");
+
+            dto.setFinancial(com.myplatform.backend.dto.StockDetailDto.FinancialInfo.builder()
+                    .per(new BigDecimal("65.50")).pbr(new BigDecimal("5.30")).build());
+            assertThat(stockDetailService.buildGeminiPrompt(dto)).contains("PER: 65.50, PBR: 5.30");
+        }
+
         @Test
         @DisplayName("Fix4: 가짜 뉴스 문구가 프롬프트에 주입되지 않음")
         void noFabricatedNews() {

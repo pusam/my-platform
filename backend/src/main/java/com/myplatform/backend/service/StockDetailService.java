@@ -1748,6 +1748,21 @@ public class StockDetailService {
      * 현재가가 각 이평선 위인지 아래인지 — 순수(2026-11-09). 모르는 이평선(null·0 이하)은 빼고,
      * 현재가를 모르거나 이평선을 하나도 모르면 null(줄을 만들지 않는다, §4c).
      */
+    /**
+     * 프롬프트의 PER 칸 — 순수(2026-12-14). 0 은 파싱 실패라 모름(N/A, §4c.38), 음수는 직전 결산 적자라 숫자로 주지 않는다
+     * (운영 12/14 TPC로보틱스 'PER: -25.09' → AI 가 '고평가'라고 썼다). 양수는 종전 그대로.
+     */
+    static String promptPer(BigDecimal per) {
+        if (per == null || per.signum() == 0) return "N/A";
+        if (per.signum() < 0) return "적자(직전 결산 EPS 음수 — PER 산출 불가)";
+        return per.toString();
+    }
+
+    /** 프롬프트의 PBR 칸 — 0 이하는 모름(N/A, §4c.38 · 자본잠식이면 PBR 은 원래 null). 양수는 종전 그대로. */
+    static String promptPbr(BigDecimal pbr) {
+        return pbr == null || pbr.signum() <= 0 ? "N/A" : pbr.toString();
+    }
+
     static String maPositionLine(BigDecimal current, BigDecimal ma5, BigDecimal ma20, BigDecimal ma60) {
         if (current == null || current.signum() <= 0) return null;
         List<String> parts = new ArrayList<>();
@@ -1797,8 +1812,8 @@ public class StockDetailService {
         if (dto.getFinancial() != null) {
             FinancialInfo f = dto.getFinancial();
             sb.append(String.format("PER: %s, PBR: %s, BPS: %s, 시가총액: %s억원\n",
-                    f.getPer() != null ? f.getPer() : "N/A",
-                    f.getPbr() != null ? f.getPbr() : "N/A",
+                    promptPer(f.getPer()),
+                    promptPbr(f.getPbr()),
                     f.getBps() != null ? f.getBps() : "N/A",
                     f.getMarketCap() != null ? f.getMarketCap() : "N/A"));
         }
