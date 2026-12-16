@@ -13,7 +13,7 @@
 기존 스크립트 두 개도 함께 고쳤다(배포되면 바로 적용 — 크론 줄은 그대로):
 
 - `scripts/backup-db.sh`(03:00): `pipefail` + 덤프 마지막 줄 `-- Dump completed` 확인. **동작이 바뀐다** — 예전엔 덤프가 중간에 죽어도 1MB 만 넘으면 '성공'으로 남고 그날 30일 지난 백업 정리까지 돌았다. 이제 그런 덤프는 실패(종료코드 1, 파일 삭제)이고 정리도 건너뛴다. 09:00 점검의 '백업 신선도'가 다음 날 그 공백을 알린다.
-- `scripts/server-health-check.sh`(09:00): '5분 감시가 돌고 있나' 한 줄(§2 감시를 감시하기).
+- `scripts/server-health-check.sh`(09:00): '5분 감시가 돌고 있나' 한 줄(§2 감시를 감시하기). **`sudo` 를 쓰지 않는다(2026-12-16)** — 크론에는 비밀번호를 물을 곳이 없어 매번 거절되고, 그 빈 값이 '인증서 만료 D-0'·'차단 0' 으로 나갔다. 인증서는 지금 서비스 중인 것(443)을 보고, 못 읽은 값은 0 이 아니라 '못 읽음' 경고다. 5xx 는 상태 코드 칸만 센다(응답 크기 칸까지 세어 오류가 없는 날에도 경고가 나갔다).
 
 > ⚠ **배포는 스크립트를 서버에 복사만 한다.** `scripts/*.sh`(한 단계 아래 파일만)는 배포 때마다 서버의 `scripts/` 로 복사되지만, **복사됐다고 돌지는 않는다** — 아래 §1 의 크론 줄을 사용자가 서버의 `crontab -e` 로 직접 등록해야 시작된다. 테스트(`scripts/tests/`)는 와일드카드가 한 단계만 보므로 서버로 복사되지 않는다(서버에서 돌릴 필요가 없다 — 저장소에서 돌린다, §5).
 >
@@ -239,6 +239,7 @@ bash scripts/tests/watch-backend.test.sh         # 가짜 curl·docker, 시각 �
 bash scripts/tests/restore-drill.test.sh         # 가짜 docker — 필터·정리·판정
 bash scripts/tests/restore-drill.test.sh --real  # 진짜 docker — 테스트용 작은 덤프를 만들어 실제 복원 (약 30초 + 이미지 받기)
 bash scripts/tests/backup-db.test.sh             # 가짜 docker — 중간에 죽은 덤프·끝맺음 없는 덤프가 실패로 남는가
+bash scripts/tests/server-health-check.test.sh   # 가짜 sudo(늘 거절)·openssl·docker — 정상인 날 거짓 경고가 없고, 못 읽은 값을 0 이라 하지 않는가
 ```
 
 - `watch-backend.test.sh`: 죽음 1회 · 계속 죽어 있을 때 60분 간격 재알림 · 복구 1회 · 정상일 때 무발송 · 순간 실패 무발송 · 09:00 창 보류 · 기동 유예 · 스스로 재시작 · 발송 실패 뒤 재시도 · 텔레그램 미설정 · 깨진 상태 파일 · 토큰이 인자·출력·상태 파일에 없음.

@@ -5,7 +5,12 @@
 # - fail2ban 차단 현황
 # - 인증서 만료일
 # - DB 백업 신선도
-# - 의심 SSH/HTTP 시도 카운트
+# - SSH 실패 시도 · 사이트 오류 응답(5xx) 수
+#
+# ⚠ `sudo` 를 쓰지 말 것 (2026-12-16). 크론에는 비밀번호를 물을 곳이 없어 매번 거절되고, 오류를 버리면 빈 값이 된다 —
+#   멀쩡한 인증서에 '만료 D-0' 경고가 매일 나갔고(`date -d ""` 는 오늘 0시다), 차단·SSH 실패는 못 읽었는데 0 으로 나갔다.
+#   아래 값은 전부 sudo 없이 읽힌다. 못 읽은 값은 0 이 아니라 '못 읽음' 경고로 낸다.
+#   회귀: scripts/tests/server-health-check.test.sh
 #
 # 권장: cron 매일 09:00
 #   0 9 * * * cd /home/dev/my-platform && set -a && . ./.env && set +a && bash scripts/server-health-check.sh >> /var/log/myplatform-health-check.log 2>&1
@@ -26,7 +31,7 @@ TOKEN="${TELEGRAM_BOT_TOKEN_RISK:-${TELEGRAM_BOT_TOKEN:-}}"
 CHAT="${TELEGRAM_CHAT_ID_RISK:-${TELEGRAM_CHAT_ID:-}}"
 DOMAIN="${WEBAUTHN_RP_ID:-dhkim-lab.duckdns.org}"
 BACKUP_DIR="${BACKUP_DIR:-$HOME/backups}"
-SSL_CERT="./nginx/ssl/live/${DOMAIN}/cert.pem"
+F2B_LOG="${F2B_LOG:-/var/log/fail2ban.log}"
 
 ALERTS=()
 INFO=()
@@ -73,18 +78,30 @@ else
 fi
 
 # ---- fail2ban ----
+# 차단 수는 기록 파일에서 센다 — fail2ban-client 는 root 만 쓸 수 있다. 기록은 주 1회 갈리므로 직전 파일(.1)까지 본다.
+# 멈춘 fail2ban 은 기록도 안 남겨 '0건'처럼 보인다 — 그래서 도는지부터 본다.
 if command -v fail2ban-client >/dev/null 2>&1; then
-  BANNED=$(sudo fail2ban-client status sshd 2>/dev/null | grep "Currently banned" | awk -F: '{print $2}' | tr -d ' \t')
-  TOTAL_BAN=$(sudo fail2ban-client status sshd 2>/dev/null | grep "Total banned" | awk -F: '{print $2}' | tr -d ' \t')
-  INFO+=("🛡 fail2ban: 현재차단 ${BANNED:-0}, 누적 ${TOTAL_BAN:-0}")
+  if ! systemctl is-active --quiet fail2ban; then
+    ALERTS+=("⚠️ fail2ban 이 돌고 있지 않다 — systemctl status fail2ban 확인")
+  elif [ ! -r "$F2B_LOG" ]; then
+    ALERTS+=("⚠️ fail2ban 차단 기록을 못 읽음($F2B_LOG) — '0건'이 아니라 '모름'")
+  else
+    F2B_BANS=$(cat "$F2B_LOG.1" "$F2B_LOG" 2>/dev/null \
+                | awk -v since="$(date -d '24 hours ago' '+%F %T')" '($1 " " $2) >= since && /\[sshd\] Ban / {n++} END {print n+0}')
+    INFO+=("🛡 fail2ban: SSH 차단 ${F2B_BANS}건(24h)")
+  fi
 fi
 
 # ---- 인증서 만료일 ----
-if [ -f "$SSL_CERT" ]; then
-  END=$(sudo openssl x509 -in "$SSL_CERT" -noout -enddate 2>/dev/null | cut -d= -f2)
-  END_TS=$(date -d "$END" +%s 2>/dev/null)
-  NOW_TS=$(date +%s)
-  DAYS=$(( (END_TS - NOW_TS) / 86400 ))
+# 파일이 아니라 nginx 가 지금 내주는 인증서를 본다 — 갱신됐는데 nginx 가 옛 것을 들고 있으면 파일만 봐서는 모른다.
+CERT_END=$(timeout 15 openssl s_client -connect 127.0.0.1:443 -servername "$DOMAIN" </dev/null 2>/dev/null \
+            | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
+CERT_END_TS=""
+[ -n "$CERT_END" ] && CERT_END_TS=$(date -d "$CERT_END" +%s 2>/dev/null)
+if [ -z "$CERT_END_TS" ]; then
+  ALERTS+=("⚠️ 인증서 만료일을 못 읽음(${DOMAIN} 443 응답 확인) — '정상'이 아니라 '모름'")
+else
+  DAYS=$(( (CERT_END_TS - $(date +%s)) / 86400 ))
   INFO+=("🔒 인증서 만료까지 D-${DAYS}")
   if [ "$DAYS" -lt 14 ]; then
     ALERTS+=("⚠️ 인증서 만료 D-${DAYS} — certbot 갱신 확인 필요")
@@ -128,14 +145,24 @@ if [ -n "$WATCH_NEWEST" ]; then
 fi
 
 # ---- SSH 의심 시도 (지난 24h) ----
-SSH_FAIL=$(sudo journalctl -u ssh --since "24 hours ago" 2>/dev/null \
-            | grep -ciE "failed|invalid" || true)
-INFO+=("👀 SSH 실패 시도(24h): ${SSH_FAIL}")
+# 권한이 없으면 journalctl 은 종료코드 0 으로 '-- No entries --' 만 주고 이유를 표준오류로 말한다 — 그때 0 이라고 쓰지 않는다.
+if SSH_ERR=$(journalctl -u ssh --since "24 hours ago" --no-pager 2>&1 >/dev/null) && [ -z "$SSH_ERR" ]; then
+  SSH_FAIL=$(journalctl -u ssh --since "24 hours ago" --no-pager 2>/dev/null \
+              | grep -ciE "failed|invalid" || true)
+  INFO+=("👀 SSH 실패 시도(24h): ${SSH_FAIL}")
+else
+  ALERTS+=("⚠️ SSH 접속 기록을 못 읽음(journalctl) — '0건'이 아니라 '모름'")
+fi
 
-# ---- HTTP 4xx/5xx 폭증 (지난 24h) ----
-HTTP_5XX=$(docker compose logs --since 24h nginx 2>/dev/null \
-            | grep -cE ' 5[0-9]{2} ' || true)
-[ "$HTTP_5XX" -gt 50 ] && ALERTS+=("⚠️ nginx 5xx 응답 24h 동안 ${HTTP_5XX}회")
+# ---- HTTP 5xx 폭증 (지난 24h) ----
+# 상태 코드는 요청을 닫는 따옴표 바로 뒤 칸이다(`"GET / HTTP/2.0" 502 157`). 따옴표 없이 ` 5[0-9]{2} ` 로 세면 그다음 칸인
+# 응답 크기(`200 560`)까지 걸린다 — 실제 오류 0건인 날에 '5xx 252회' 경고가 나갔다(2026-12-16).
+if HTTP_5XX=$(docker compose logs --since 24h nginx 2>/dev/null | grep -cE '" 5[0-9]{2} '; exit "${PIPESTATUS[0]}"); then
+  INFO+=("🌐 사이트 오류 응답(5xx, 24h): ${HTTP_5XX}")
+  [ "$HTTP_5XX" -gt 50 ] && ALERTS+=("⚠️ nginx 5xx 응답 24h 동안 ${HTTP_5XX}회")
+else
+  ALERTS+=("⚠️ nginx 접속 기록을 못 읽음(docker compose logs) — 오류 응답 '0건'이 아니라 '모름'")
+fi
 
 # ---- 텔레그램 전송 ----
 if [ -z "$TOKEN" ] || [ -z "$CHAT" ]; then
