@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -98,5 +99,26 @@ class RecommendationClosingSnapshotRecordTest {
 
         verify(snapshots).saveAll(anyList());
         verify(outcomes, never()).record(anyString(), anyString(), anyString(), any(), any(), any(), any(), any(), any());
+    }
+
+    /** 실패한 회차를 삼키고 끝내면 배치 모니터가 '성공'으로 적는다(2026-12-16) — 스케줄러까지 올려 FAILED 로 남긴다. */
+    @Test
+    void failedIntradaySnapshotIsNotSwallowed() {
+        doThrow(new IllegalStateException("DB 연결 실패")).when(service).calculate();
+
+        assertThatThrownBy(() -> service.saveIntradaySnapshot()).hasMessageContaining("DB 연결 실패");
+
+        verify(snapshots, never()).saveAll(anyList());
+    }
+
+    /** 마감 스냅샷도 같다. 저장에 실패해도 7일 지난 스냅샷 정리는 예전처럼 그대로 돈다. */
+    @Test
+    void failedClosingSnapshotIsNotSwallowedAndOldRowsAreStillCleaned() {
+        when(prices.getStockPricesFromCacheOnly(anyList())).thenReturn(Map.of());
+        when(snapshots.saveAll(anyList())).thenThrow(new IllegalStateException("DB 연결 실패"));
+
+        assertThatThrownBy(() -> service.saveClosingSnapshot()).hasMessageContaining("DB 연결 실패");
+
+        verify(snapshots).deleteOlderThan(any());
     }
 }

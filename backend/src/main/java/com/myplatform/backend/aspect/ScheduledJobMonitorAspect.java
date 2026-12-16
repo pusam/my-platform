@@ -23,7 +23,14 @@ public class ScheduledJobMonitorAspect {
         this.repository = repository;
     }
 
-    @Around("@annotation(org.springframework.scheduling.annotation.Scheduled)")
+    /**
+     * 실행 시각이 둘 이상인 메서드도 잡는다(2026-12-16) — {@code @Scheduled} 를 둘 이상 붙이면 컴파일러가 묶음 {@code @Schedules} 하나로
+     * 바꿔 넣어 {@code @annotation(Scheduled)} 에 걸리지 않는다. 장중 추천 스냅샷·주도주 목록·금·은 시세가 그래서 기록에 없었다.
+     *
+     * <p>성공·실패는 <b>예외가 나왔는가</b>로만 가른다 — 작업이 실패를 안에서 삼키면 '성공'으로 적힌다. 실패는 로그만 남기지 말고 던질 것.
+     */
+    @Around("@annotation(org.springframework.scheduling.annotation.Scheduled)"
+            + " || @annotation(org.springframework.scheduling.annotation.Schedules)")
     public Object monitorScheduledJob(ProceedingJoinPoint joinPoint) throws Throwable {
         String methodName = joinPoint.getSignature().getName();
         String className = joinPoint.getTarget().getClass().getSimpleName();

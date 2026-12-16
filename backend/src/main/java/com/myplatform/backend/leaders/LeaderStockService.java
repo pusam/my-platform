@@ -132,7 +132,7 @@ public class LeaderStockService {
             log.debug("[주도주] 꺼져 있음 — 건너뜀");
             return;
         }
-        refreshIfMissing("CRON");
+        throwIfNotPublished(refreshIfMissing("CRON"));
     }
 
     /**
@@ -148,10 +148,20 @@ public class LeaderStockService {
     @Scheduled(scheduler = "batchScheduler", initialDelay = BOOT_RETRY_MINUTES, timeUnit = TimeUnit.MINUTES)
     public void catchUpOnStartup() {
         if (!enabled) return;
-        refreshIfMissing("BOOT");
+        throwIfNotPublished(refreshIfMissing("BOOT"));
     }
 
-    /** 기준일(값이 굳은 마지막 거래일) 목록이 없을 때만 계산한다. 예외는 삼키고 결과로 말한다 — 크론·부팅을 죽이지 않는다. */
+    /**
+     * 목록을 내지 못한 회차는 던진다(2026-12-16) — 조용히 끝나면 배치 모니터({@code ScheduledJobMonitorAspect})가 '성공'으로 적는다.
+     * 스케줄러가 받아 로그로 남기므로 크론·부팅은 죽지 않고, 다음 회차·따라잡기가 다시 시도한다.
+     */
+    private static void throwIfNotPublished(Outcome outcome) {
+        if (outcome == Outcome.FAILED || outcome == Outcome.NOT_PUBLISHED) {
+            throw new IllegalStateException("주도주 목록을 내지 못했다 — 직전 목록을 그대로 둔다(사유는 바로 앞 [주도주] 로그)");
+        }
+    }
+
+    /** 기준일(값이 굳은 마지막 거래일) 목록이 없을 때만 계산한다. 예외는 삼키고 결과로 말한다 — 실패로 알리는 건 {@link #throwIfNotPublished}. */
     Outcome refreshIfMissing(String trigger) {
         if (!running.compareAndSet(false, true)) {
             log.info("[주도주] 이미 도는 중 — {} 실행 건너뜀", trigger);

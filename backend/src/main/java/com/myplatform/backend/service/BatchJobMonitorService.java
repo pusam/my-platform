@@ -106,7 +106,9 @@ public class BatchJobMonitorService {
                 String errorSnippet = job.getErrorMessage() != null
                         ? job.getErrorMessage().substring(0, Math.min(80, job.getErrorMessage().length()))
                         : "에러 메시지 없음";
-                sb.append(String.format("  • <b>%s</b> (%s)\n    → %s\n", job.getJobName(), time, errorSnippet));
+                // 사유에 '<'·'&' 가 섞이면(외부 서버의 오류 페이지) 텔레그램이 보고를 통째로 거절한다 — 자른 뒤에 바꾼다(2026-12-16)
+                sb.append(String.format("  • <b>%s</b> (%s)\n    → %s\n", job.getJobName(), time,
+                        TelegramNotificationService.escapeHtml(errorSnippet)));
             }
         }
 
@@ -136,7 +138,7 @@ public class BatchJobMonitorService {
     public void alertFailure(String jobName, String error) {
         try {
             String msg = String.format("🚨 <b>배치 실패</b>\n• %s\n• %s\n• %s",
-                    jobName, error.length() > 100 ? error.substring(0, 100) : error,
+                    jobName, TelegramNotificationService.escapeHtml(error.length() > 100 ? error.substring(0, 100) : error),
                     LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")));
             telegramService.sendMessage(msg);
 

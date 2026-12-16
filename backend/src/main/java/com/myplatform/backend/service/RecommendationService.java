@@ -510,8 +510,11 @@ public class RecommendationService {
     public void saveClosingSnapshot() {
         if (marketCalendar.isMarketClosed()) { log.debug("[종합추천] 휴장일 — 마감 스냅샷 스킵"); return; }
         log.info("[종합추천] 마감 스냅샷 저장 시작");
-        saveSnapshotInternal(false);
-        snapshotRepository.deleteOlderThan(LocalDateTime.now().minusDays(7));
+        try {
+            saveSnapshotInternal(false);
+        } finally {
+            snapshotRepository.deleteOlderThan(LocalDateTime.now().minusDays(7));   // 저장이 실패한 날에도 정리는 한다
+        }
     }
 
     /**
@@ -874,6 +877,7 @@ public class RecommendationService {
                     recordSignals ? "" : " — 마감 스냅샷이라 시그널 기록 안 함(다음 거래일 장중 스냅샷이 같은 일봉으로 다시 채점·기록)");
         } catch (Exception e) {
             log.error("[종합추천] 스냅샷 실패: {}", e.getMessage());
+            throw e;   // 삼키면 배치 모니터가 실패한 회차를 '성공'으로 적는다(2026-12-16). 크론은 스케줄러가 받아 다음 회차가 그대로 돈다
         }
     }
 

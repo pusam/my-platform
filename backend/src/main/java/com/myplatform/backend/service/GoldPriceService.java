@@ -86,16 +86,20 @@ public class GoldPriceService {
     @Scheduled(scheduler = "batchScheduler", cron = "0 30 15 * * MON-FRI", zone = "Asia/Seoul")
     public void scheduledFetchGoldPrice() {
         log.info("스케줄 작업: 금 시세 갱신 시작");
-        fetchAndCacheGoldPrice();
+        // 실패한 회차는 던진다(2026-12-16) — 삼키면 배치 모니터가 '성공'으로 적는다. 화면은 직전 시세를 그대로 쓰고, 다음 회차가 다시 받는다.
+        String failure = fetchAndCacheGoldPrice();
+        if (failure != null) throw new IllegalStateException("금 시세를 받지 못했다 — " + failure);
     }
 
     /**
      * GoldAPI.io API 호출 및 캐시/DB 저장
+     *
+     * @return 받지 못한 사유, 받았으면 null. 던지지 않는다 — 부팅 때 첫 수집과 화면 조회도 이 메서드를 쓴다
      */
-    private void fetchAndCacheGoldPrice() {
+    private String fetchAndCacheGoldPrice() {
         if (apiKey == null || apiKey.isBlank()) {
             log.warn("금 시세 API 키가 설정되지 않았습니다. GOLD_API_KEY 환경변수를 설정하세요.");
-            return;
+            return "API 키가 없다(GOLD_API_KEY)";
         }
 
         try {
@@ -121,12 +125,15 @@ public class GoldPriceService {
 
                 log.info("금 시세 갱신 완료: 1돈 = {}원, 1g = {}원 (기준: {})",
                         dto.getPricePerDon(), dto.getPricePerGram(), dto.getBaseDate());
+                return null;
             } else {
                 String errorMsg = response != null ? response.getError() : "응답 없음";
                 log.warn("금 시세 API 응답 오류: {}", errorMsg);
+                return "응답 오류: " + errorMsg;
             }
         } catch (Exception e) {
             log.error("금 시세 조회 실패", e);
+            return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
         }
     }
 

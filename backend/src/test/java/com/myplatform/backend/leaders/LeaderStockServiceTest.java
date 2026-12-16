@@ -26,6 +26,8 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -231,6 +233,33 @@ class LeaderStockServiceTest {
         assertThat(service(true, NOW).refreshIfMissing("CRON")).isEqualTo(LeaderStockService.Outcome.FAILED);
 
         verify(store, never()).replace(any(), any());
+    }
+
+    @Test
+    @DisplayName("재현: 목록을 내지 못한 크론·부팅 회차는 던진다 — 조용히 끝나면 배치 모니터가 '성공'으로 적는다(2026-12-16)")
+    void scheduledRunsThrowWhenTheListWasNotPublished() {
+        universe(10);     // 대상이 너무 적어 목록을 내지 않는 회차(NOT_PUBLISHED)
+        when(kis.getDailyOhlcvRange(anyString(), any(LocalDate.class), any(LocalDate.class))).thenReturn(bars(5));
+        assertThatThrownBy(() -> service(true, NOW).scheduledRefresh()).hasMessageContaining("주도주 목록을 내지 못했다");
+        assertThatThrownBy(() -> service(true, NOW).catchUpOnStartup()).hasMessageContaining("주도주 목록을 내지 못했다");
+
+        when(financials.findLatestMarketCapPerStockSince(any(LocalDate.class))).thenThrow(new IllegalStateException("db down"));
+        assertThatThrownBy(() -> service(true, NOW).scheduledRefresh()).hasMessageContaining("주도주 목록을 내지 못했다");
+        assertThatThrownBy(() -> service(true, NOW).catchUpOnStartup()).hasMessageContaining("주도주 목록을 내지 못했다");
+    }
+
+    @Test
+    @DisplayName("목록을 냈거나 · 이미 있거나 · 다른 회차가 도는 중이라 건너뛴 회차는 실패가 아니다")
+    void scheduledRunsDoNotThrowWhenNothingIsWrong() {
+        universe(60);
+        when(kis.getDailyOhlcvRange(anyString(), any(LocalDate.class), any(LocalDate.class))).thenReturn(bars(5));
+        assertThatCode(() -> service(true, NOW).scheduledRefresh()).doesNotThrowAnyException();       // PUBLISHED
+
+        when(lock.tryLock(anyString(), any(Duration.class))).thenReturn(false);
+        assertThatCode(() -> service(true, NOW).catchUpOnStartup()).doesNotThrowAnyException();       // SKIPPED
+
+        when(repository.existsByBasisDate(BASIS)).thenReturn(true);
+        assertThatCode(() -> service(true, NOW).scheduledRefresh()).doesNotThrowAnyException();       // ALREADY_DONE
     }
 
     // ==================== 잠금·부팅 따라잡기 ====================
