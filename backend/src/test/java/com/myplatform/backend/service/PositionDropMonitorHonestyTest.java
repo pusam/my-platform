@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRuns;
 import com.myplatform.backend.dto.NewsSummaryDto;
 import com.myplatform.backend.dto.PaperTradingDto.PortfolioItemDto;
 import com.myplatform.backend.dto.StockPriceDto;
@@ -111,5 +112,15 @@ class PositionDropMonitorHonestyTest {
 
         verify(realTrade, never()).tryGetPortfolio();
         verify(telegram, never()).sendRisk(anyString());
+    }
+
+    @Test
+    @DisplayName("배치 기록: 잔고를 못 읽은 회차는 '실패' — 보유 종목이 없는 것과 다르다(2026-12-17)")
+    void batchRecordTellsUnreadableBalanceFromNoHoldings() throws Exception {
+        when(realTrade.tryGetPortfolio()).thenReturn(Optional.empty());
+        assertThat(ScheduledJobRuns.failureOf(monitor::checkDrops)).contains("KIS 실잔고 조회 실패");
+
+        when(realTrade.tryGetPortfolio()).thenReturn(Optional.of(List.of()));
+        assertThat(ScheduledJobRuns.failureOf(monitor::checkDrops)).isNull();
     }
 }

@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.entity.MacroTiltSnapshot;
 import com.myplatform.backend.repository.MacroTiltSnapshotRepository;
 import com.myplatform.backend.service.GlobalFuturesService.FuturesQuote;
@@ -221,6 +222,7 @@ public class MacroTiltService {
             }
         } catch (Exception e) {
             log.warn("[매크로tilt] VKOSPI(0503) 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("매크로 스냅샷 — VKOSPI", e);
         }
 
         // ② 국고3년 — ECOS. 키 미발급/실패/시계열 부족 → null.
@@ -237,6 +239,7 @@ public class MacroTiltService {
             }
         } catch (Exception e) {
             log.warn("[매크로tilt] ECOS 국고3년 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("매크로 스냅샷 — 국고 3년", e);
         }
 
         // ③ SOX — live 레벨(기존 Yahoo 수집 재사용) + 자체 스냅샷 대비 추세(신규 소스 없음).
@@ -250,6 +253,7 @@ public class MacroTiltService {
             soxTrend = computeSoxTrend(soxLevel, snapshotRepo.findTop8ByOrderBySnapshotDateDesc(), LocalDate.now());
         } catch (Exception e) {
             log.warn("[매크로tilt] SOX 추세 산출 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("매크로 스냅샷 — SOX", e);
         }
 
         return new MacroInputs(vkospi, vkospiDate, ktb3y, rateDate, rateTrendBp,

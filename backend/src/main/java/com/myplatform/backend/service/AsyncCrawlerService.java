@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.core.util.DateTimeUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -118,6 +119,7 @@ public class AsyncCrawlerService {
                     .sorted().reduce((a, b) -> a + "," + b).orElse("없음");
             log.error("[Async] 원버튼 수집 실패 - 완료한 단계: {}", reached, e);
             batchMonitor.alertFailure("재무데이터_올인원", "완료 단계 [" + reached + "] 이후 실패: " + e.getMessage());
+            ScheduledJobRun.markFailed("재무 데이터 수집(완료한 단계: " + reached + ")", e);
             result.put("success", false);
             result.put("message", "수집 중 오류 발생: " + e.getMessage());
             sseEmitterService.sendError(taskType, "수집 중 오류 발생: " + e.getMessage());
@@ -137,6 +139,7 @@ public class AsyncCrawlerService {
             earningSurpriseService.refreshCache();
         } catch (Exception e) {
             log.warn("[재무 수집] 실적 서프라이즈 캐시 비우기 실패 — 다음 거래일 판정까지 이전 판정을 쓴다: {}", e.getMessage());
+            ScheduledJobRun.markFailed("실적 서프라이즈 캐시 비우기", e);
         }
     }
 

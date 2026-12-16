@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRuns;
 import com.myplatform.backend.config.SectorStockConfig;
 import com.myplatform.backend.repository.StockPriceHistoryRepository;
 import com.myplatform.backend.repository.StockPriceRepository;
@@ -221,5 +222,17 @@ class StockStatusMasterHaltTest {
         assertThat(StockStatusService.plausibleHaltShare(0, 3963)).isTrue();
         assertThat(StockStatusService.plausibleHaltShare(1000, 3963)).isFalse();
         assertThat(StockStatusService.plausibleHaltShare(1, 0)).isFalse();
+    }
+
+    @Test
+    @DisplayName("배치 기록: 한 시장을 못 받아 목록을 바꾸지 않은 날은 '실패'다(2026-12-17)")
+    void batchRecordFailsWhenOneMarketIsMissing() throws Exception {
+        stubMasters(60, 1);
+        assertThat(ScheduledJobRuns.failureOf(service::syncListedStocks)).as("시험 파일엔 우선주가 없다")
+                .isEqualTo("종목마스터 우선주 칸 — 0개 회사라 쓰지 않았다");
+
+        stubMaster("kosdaq", 300_000, 0, 0, KOSDAQ_NORMAL, KOSDAQ_HALTED);
+        assertThat(ScheduledJobRuns.failureOf(service::syncListedStocks)).contains("한 시장을 받지 못했다");
+        assertThat(service.isActive("300001")).as("이전 목록 유지").isTrue();
     }
 }

@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.entity.SignalOutcome;
 import com.myplatform.backend.entity.StockPriceHistory;
 import com.myplatform.backend.repository.SignalOutcomeRepository;
@@ -181,6 +182,7 @@ public class SignalD3EvaluationService {
             if (heartbeat != null) heartbeat.recordSuccess(BatchHeartbeatService.JOB_D3_EVALUATION);
         } catch (Exception e) {
             log.error("[D3평가] {} 배치 실패: {}", label, e.getMessage(), e);
+            ScheduledJobRun.markFailed("D+3 평가", e);
         }
     }
 
@@ -243,6 +245,7 @@ public class SignalD3EvaluationService {
             // 종목 봉도 받지 않는다(KIS 호출 낭비 없음). OK 행(force 재평가)은 덮지 않는다.
             int marked = markFailed(due, "지수 일봉 조회 실패 — " + String.join(" · ", notes), now);
             log.warn("[D3평가] 지수 일봉을 못 받아 이번 실행은 평가하지 않는다 — {}행 수집 실패로 기록(다음 날 재시도)", marked);
+            ScheduledJobRun.markFailed("D+3 평가 — 지수 일봉을 못 받아 평가하지 않았다(" + marked + "행)");
             return new Report(false, today, settled, candidates.size(), notDue, due.size(), byStock.size(),
                     coverage, 0, 0, marked, 0, 0, Map.of(), notes);
         }
@@ -309,6 +312,7 @@ public class SignalD3EvaluationService {
                 byStatus.merge(r.status().name(), 1, Integer::sum);
             }
         }
+        ScheduledJobRun.markFailedIfMost("D+3 평가 일봉 수집", fetchFailed, fetched + fetchFailed);
         if (keptOk > 0) {
             notes.add("force: OK 행 " + keptOk + "건은 재평가가 OK 아님(지수·봉 응답 밖 등)이라 덮지 않았다");
             log.warn("[D3평가] force 재평가 — OK 행 {}건은 다시 잰 결과가 OK 아님이라 그대로 둔다(덮으면 표본에서 영구히 빠진다)", keptOk);

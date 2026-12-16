@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.repository.StockFinancialDataRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -168,6 +169,7 @@ public class StockFinancialDataService {
         if (totalCount == 0) {
             result.put("success", false);
             result.put("message", "수집할 종목이 없습니다. 먼저 기본 재무 데이터를 수집하세요.");
+            ScheduledJobRun.markFailed("재무 데이터 수집 — 수집할 종목이 없다");
             return result;
         }
 
@@ -205,12 +207,15 @@ public class StockFinancialDataService {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 log.error("수집 중단됨");
+                ScheduledJobRun.markFailed("재무 데이터 수집 — " + totalCount + "종목 중 " + i + "종목까지 받고 중단됐다");
                 break;
             } catch (Exception e) {
                 log.error("종목 {} 수집 실패: {}", stockCode, e.getMessage());
                 failCount++;
             }
         }
+        // 종목을 '받았다'에는 KIS 재무 호출만 실패한 종목도 든다(직전 값을 이어 쓴다 — CLAUDE.md §4c.64) — 그 장애는 관제실이 말한다
+        ScheduledJobRun.markFailedIfMost("재무 데이터 수집", failCount, totalCount);
 
         long elapsedTime = System.currentTimeMillis() - startTime;
         log.info("========== 전 종목 재무 데이터 수집 완료 ==========");

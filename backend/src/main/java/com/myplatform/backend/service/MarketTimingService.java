@@ -3,6 +3,7 @@ package com.myplatform.backend.service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.MarketTimingDto;
 import com.myplatform.backend.dto.MarketTimingDto.*;
 import com.myplatform.backend.entity.MarketDailyStatus;
@@ -428,6 +429,7 @@ public class MarketTimingService {
             log.info("=== ADR 시장 지표 자동 수집 완료 ===");
         } catch (Exception e) {
             log.error("ADR 시장 지표 자동 수집 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("시장 지표 수집", e);
         }
     }
 
@@ -567,6 +569,7 @@ public class MarketTimingService {
 
         } catch (Exception e) {
             log.warn("{} 지수 정보 크롤링 실패: {}", marketType, e.getMessage());
+            ScheduledJobRun.markFailed(marketType + " 지수 종가", e);
         }
 
         return result;

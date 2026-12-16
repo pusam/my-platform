@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.util.SecretRedaction;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -136,7 +137,13 @@ public class TelegramNotificationService {
             log.info("텔레그램 메시지 발송 완료");
         } catch (Exception e) {
             log.error("텔레그램 메시지 발송 실패: {}", e.getMessage());
+            undelivered("브리핑", e);
         }
+    }
+
+    /** 보내지 못한 알림 — 그 알림을 낸 예약 작업의 배치 기록을 '실패'로 남긴다(예약 작업이 아니면 아무 일도 하지 않는다). */
+    private static void undelivered(String channelName, Exception cause) {
+        ScheduledJobRun.markFailed("텔레그램 " + channelName + " 채널 발송", cause);
     }
 
     /** 주식 매수 알림 → 시그널 채널 */
@@ -435,6 +442,7 @@ public class TelegramNotificationService {
                     doSendMessage(token, targetChatId, stripHtml(message), null);
                 } catch (Exception e2) {
                     log.error("텔레그램 {} 평문 폴백도 실패: {}", channelName, e2.getMessage());
+                    undelivered(channelName, e2);
                 }
                 return;
             } catch (org.springframework.web.client.HttpClientErrorException.TooManyRequests e) {
@@ -444,6 +452,7 @@ public class TelegramNotificationService {
                     // 한도 회복까지 5초+ 면 재시도 의미 없음 (다른 thread/채널도 동시 폭주 가능) → drop.
                     log.warn("텔레그램 {} 채널 429 (retry_after {}s) — 즉시 drop (다음 사이클 대기)",
                             channelName, retryAfterSec);
+                    undelivered(channelName, e);
                     return;
                 }
                 if (attempt < 3) {
@@ -473,6 +482,7 @@ public class TelegramNotificationService {
         }
         log.error("텔레그램 {} 채널 발송 최종 실패 (3회 시도): {}",
                 channelName, last == null ? "unknown" : last.getMessage(), last);
+        undelivered(channelName, last);
     }
 
     private void doSendMessage(String token, String targetChatId, String text, String parseMode) {

@@ -1,5 +1,6 @@
 package com.myplatform.backend.scheduler;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.repository.InvestorDailyTradeRepository;
 import com.myplatform.backend.service.InvestorDailyConfirmation;
 import com.myplatform.backend.service.InvestorTradeService;
@@ -70,6 +71,7 @@ public class InvestorTradeScheduler {
             logCollectionResult(result);
         } catch (Exception e) {
             log.error("[배치] 장 마감 후 수집 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("투자자 매매 수집", e);
         }
     }
 
@@ -106,6 +108,7 @@ public class InvestorTradeScheduler {
             log.info("=== [배치] 18:00 투자자 매매 데이터 보완 수집 완료: 총 {}건 ===", total);
         } catch (Exception e) {
             log.error("[배치] 저녁 보완 수집 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("투자자 매매 보완 수집", e);
         }
     }
 

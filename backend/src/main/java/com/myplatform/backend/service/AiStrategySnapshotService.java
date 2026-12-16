@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.AiStrategySnapshotDto;
 import com.myplatform.backend.dto.ConsecutiveBuyDto;
 import com.myplatform.backend.dto.EarningSurpriseDto;
@@ -189,6 +190,7 @@ public class AiStrategySnapshotService {
             log.info("[Scheduler] SCALPING Strategy updated.");
         } catch (Exception e) {
             log.error("[Scheduler] SCALPING update failed: {}", e.getMessage());
+            ScheduledJobRun.markFailed("AI 전략 SCALPING", e);
         }
     }
 
@@ -219,6 +221,7 @@ public class AiStrategySnapshotService {
                         Thread.sleep(3000); // Gemini Rate Limit 방지
                     } catch (Exception e) {
                         log.error("[Scheduler] 09:00 {} 수집 실패: {}", type.name(), e.getMessage());
+                        ScheduledJobRun.markFailed("AI 전략 " + type.name(), e);
                     }
                 }
             }
@@ -237,6 +240,7 @@ public class AiStrategySnapshotService {
             log.info("[Scheduler] {} Strategy updated.", target.name());
         } catch (Exception e) {
             log.error("[Scheduler] {} Strategy failed: {}", target.name(), e.getMessage());
+            ScheduledJobRun.markFailed("AI 전략 " + target.name(), e);
         }
     }
 
@@ -267,6 +271,7 @@ public class AiStrategySnapshotService {
                 Thread.sleep(500); // API Rate Limit 방지
             } catch (Exception e) {
                 log.error("[Closing Batch] {} 전략 업데이트 실패: {}", type.name(), e.getMessage());
+                ScheduledJobRun.markFailed("AI 전략 종가 보정 " + type.name(), e);
             }
         }
 

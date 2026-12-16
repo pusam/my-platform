@@ -1,5 +1,6 @@
 package com.myplatform.backend.scheduler;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.PaperTradingDto.AccountSummaryDto;
 import com.myplatform.backend.dto.PaperTradingDto.PortfolioItemDto;
 import com.myplatform.backend.entity.AiStrategySnapshot;
@@ -65,6 +66,7 @@ public class DailyReportScheduler {
             log.info("=== 일일 포트폴리오 리포트 발송 완료 ===");
         } catch (Exception e) {
             log.error("일일 포트폴리오 리포트 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("일일 리포트", e);
         }
     }
 
@@ -114,6 +116,7 @@ public class DailyReportScheduler {
             }
         } catch (Exception e) {
             log.warn("포트폴리오 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("일일 리포트 — 포트폴리오", e);
             sb.append("💰 포트폴리오 조회 실패\n\n");
         }
 
@@ -138,6 +141,7 @@ public class DailyReportScheduler {
             }
         } catch (Exception e) {
             log.warn("AI 전략 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("일일 리포트 — AI 전략", e);
         }
 
         sb.append("\n━━━━━━━━━━━━━━━━\n");

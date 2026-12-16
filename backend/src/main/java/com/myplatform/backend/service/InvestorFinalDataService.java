@@ -1,6 +1,7 @@
 package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.entity.InvestorDailyTrade;
 import com.myplatform.backend.entity.InvestorStockDaily;
 import com.myplatform.backend.repository.InvestorDailyTradeRepository;
@@ -121,6 +122,7 @@ public class InvestorFinalDataService {
         }
         if (!koreaInvestmentService.isConfigured()) {
             log.warn("[수급 확정치] {} KIS 키가 없어 받지 않는다 — 수급은 가집계로 남는다", label);
+            ScheduledJobRun.markFailed("수급 확정치 — KIS 키가 없다");
             return;
         }
         if (!schedulerLockService.tryLock("investor-final.collect", Duration.ofMinutes(40))) {
@@ -134,6 +136,9 @@ public class InvestorFinalDataService {
                 s.abortReason() == null ? "" : " · 중단: " + s.abortReason());
         if (s.abortReason() == null && s.todayRows() >= MIN_STOCKS_FOR_RANKING) {
             heartbeat.recordSuccess(BatchHeartbeatService.JOB_INVESTOR_FINAL);
+        } else {
+            ScheduledJobRun.markFailed("수급 확정치 — " + (s.abortReason() != null ? "중단: " + s.abortReason()
+                    : "오늘 행을 " + s.todayRows() + "종목만 받아 순위를 만들지 못했다"));
         }
     }
 
@@ -293,6 +298,7 @@ public class InvestorFinalDataService {
             return rs == null ? Set.of() : new LinkedHashSet<>(rs.categoryScoreSnapshot().keySet());
         } catch (Exception e) {
             log.warn("[수급 확정치] 종합추천 후보 풀 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("수급 확정치 — 추천 후보 조회", e);
             return Set.of();
         }
     }

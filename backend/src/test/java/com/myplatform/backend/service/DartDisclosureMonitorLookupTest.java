@@ -1,6 +1,8 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRuns;
 import com.myplatform.backend.dto.RiskAnalysisDto.DartDisclosure;
+import com.myplatform.backend.entity.StockWatchlist;
 import com.myplatform.backend.repository.BotTradingPositionRepository;
 import com.myplatform.backend.repository.StockWatchlistRepository;
 import org.junit.jupiter.api.DisplayName;
@@ -9,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -52,5 +55,32 @@ class DartDisclosureMonitorLookupTest {
         when(dart.searchDisclosuresOrNull("123456", "모르는회사")).thenReturn(null);
         assertThat(monitor.processStock("모르는회사", "123456")).isEqualTo(-1);
         verify(telegram, never()).sendRisk(anyString());
+    }
+
+    @Test
+    @DisplayName("배치 기록: DART 에 없는 종목(ETF)만 못 본 회차는 '성공', DART 가 답하지 않은 회차는 '실패'다(2026-12-17)")
+    void batchRecordIgnoresStocksDartDoesNotKnow() throws Exception {
+        SchedulerLockService lock = mock(SchedulerLockService.class);
+        when(lock.tryLock(anyString(), any())).thenReturn(true);
+        StockWatchlistRepository watchlist = mock(StockWatchlistRepository.class);
+        DartDisclosureMonitorService m = new DartDisclosureMonitorService(dart, mock(RealTradeService.class),
+                mock(KoreaInvestmentService.class), telegram, redis, lock, watchlist, mock(BotTradingPositionRepository.class));
+        when(dart.isAvailable()).thenReturn(true);
+        when(dart.isCorpCodeLoaded()).thenReturn(true);
+        when(dart.getCorpCodeByStockCode("005930")).thenReturn("00126380");
+        when(dart.searchDisclosuresOrNull(anyString(), anyString())).thenReturn(null);
+
+        when(watchlist.findByIsActiveTrue()).thenReturn(List.of(watching("069500", "KODEX 200")));
+        assertThat(ScheduledJobRuns.failureOf(m::checkIntraday)).isNull();
+
+        when(watchlist.findByIsActiveTrue()).thenReturn(List.of(watching("069500", "KODEX 200"), watching("005930", "삼성전자")));
+        assertThat(ScheduledJobRuns.failureOf(m::checkIntraday)).isEqualTo("공시 조회 — 1건 중 1건 실패");
+    }
+
+    private static StockWatchlist watching(String code, String name) {
+        StockWatchlist w = new StockWatchlist();
+        w.setStockCode(code);
+        w.setStockName(name);
+        return w;
     }
 }

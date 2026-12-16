@@ -1,6 +1,9 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
+import com.myplatform.backend.aspect.ScheduledJobRuns;
 import com.myplatform.backend.service.RecommendationService.RecommendationDto;
+import com.myplatform.backend.util.SingleFlight;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -12,6 +15,7 @@ import java.util.concurrent.CompletableFuture;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -66,6 +70,19 @@ class RecommendationHolidayGateTest {
         service.checkRecommendationPriceTargets();
 
         verify(service, never()).getTop5();
+    }
+
+    @Test
+    @DisplayName("배치 기록: 09:00 작업이 시작한 계산(다른 스레드)에서 점수 한 축을 못 읽으면 그 회차가 '실패'다(2026-12-17)")
+    void failureInTheCalculationThreadIsReported() throws Exception {
+        RecommendationService service = serviceOn(false);
+        ReflectionTestUtils.setField(service, "calcFlight", new SingleFlight<List<RecommendationDto>>());
+        doAnswer(inv -> {
+            ScheduledJobRun.markFailed("종합추천 실적 점수", new IllegalStateException("DB 끊김"));
+            return List.<RecommendationDto>of();
+        }).when(service).calculate();
+
+        assertThat(ScheduledJobRuns.failureOf(service::detectAndAlertNewStrongBuys)).isEqualTo("종합추천 실적 점수 — DB 끊김");
     }
 
     @Test

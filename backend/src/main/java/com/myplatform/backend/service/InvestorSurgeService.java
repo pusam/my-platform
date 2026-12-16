@@ -2,6 +2,7 @@ package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.InvestorSurgeDto;
 import com.myplatform.backend.dto.StockPriceDto;
 import com.myplatform.backend.entity.AlertHistory;
@@ -134,6 +135,7 @@ public class InvestorSurgeService {
             recordSurgeOutcomes(institutionSnapshots);
         } catch (Exception e) {
             log.error("장중 스냅샷 수집 실패", e);
+            ScheduledJobRun.markFailed("장중 수급 스냅샷", e);
         }
     }
 
@@ -159,7 +161,9 @@ public class InvestorSurgeService {
                 }
                 outcomeService.record(signalType, snap.getStockCode(), snap.getStockName(),
                         netBuy.intValue(), price);
-            } catch (Exception ignore) { /* best-effort */ }
+            } catch (Exception e) {
+                ScheduledJobRun.markFailed("수급 급증 시그널 기록", e);   // 알림·수집은 그대로(best-effort)
+            }
         }
     }
 
@@ -219,6 +223,7 @@ public class InvestorSurgeService {
 
             // 수집 결과가 0건이면 기존 데이터 보존 (장 초반 기관 데이터 미제공 대응)
             if (snapshots.isEmpty()) {
+                // 배치 기록의 실패가 아니다 — KIS 는 09:30 무렵까지 빈 목록을 준다(받지 못한 회차는 fetchCurrentRanking 이 실패로 남긴다)
                 log.warn("스냅샷 수집 결과 0건 — 기존 데이터 보존: {}", investorType);
             } else {
                 // 중복 방지: 동일 시간대 기존 데이터 삭제 후 저장
@@ -229,6 +234,7 @@ public class InvestorSurgeService {
 
         } catch (Exception e) {
             log.error("스냅샷 수집 실패: {}", investorType, e);
+            ScheduledJobRun.markFailed("장중 수급 스냅샷 " + investorType, e);
         }
         return snapshots;
     }
@@ -251,12 +257,14 @@ public class InvestorSurgeService {
 
             if (response == null) {
                 log.error("스냅샷 수집 API 응답이 null입니다: {}", investorType);
+                ScheduledJobRun.markFailed("장중 수급 스냅샷 " + investorType + " — KIS 응답 없음");
                 return snapshots;
             }
 
             String rtCd = response.has("rt_cd") ? response.get("rt_cd").asText() : "";
             if (!"0".equals(rtCd)) {
                 log.warn("API 오류: {} - {}", rtCd, response.has("msg1") ? response.get("msg1").asText() : "");
+                ScheduledJobRun.markFailed("장중 수급 스냅샷 " + investorType + " — KIS 오류 응답 " + rtCd);
                 return snapshots;
             }
 
@@ -323,6 +331,7 @@ public class InvestorSurgeService {
             }
         } catch (Exception e) {
             log.error("스냅샷 순위 조회 실패: {}", investorType, e);
+            ScheduledJobRun.markFailed("장중 수급 스냅샷 " + investorType, e);
         }
 
         return snapshots;

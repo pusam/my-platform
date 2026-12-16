@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.repository.StockPriceHistoryRepository;
 import com.myplatform.core.util.DateTimeUtil;
 import lombok.RequiredArgsConstructor;
@@ -81,6 +82,7 @@ public class DailyBarRefreshService {
             log.info("[일봉갱신] 완료 — {}종목 받음", refreshed);
         } catch (Exception e) {
             log.error("[일봉갱신] 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("일봉 갱신", e);
         }
     }
 
@@ -112,6 +114,7 @@ public class DailyBarRefreshService {
             }
         } catch (Exception e) {
             log.error("[일봉갱신] 아침 갱신 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("일봉 아침 갱신", e);
         }
     }
 
@@ -140,6 +143,7 @@ public class DailyBarRefreshService {
         List<String> codes = refreshTargets(pool, withBar);
         if (codes.isEmpty()) {
             log.info("[일봉갱신] 대상 없음 — 종합추천 후보 풀도, {} 봉을 가진 종목도 없다", tradeDate);
+            ScheduledJobRun.markFailed("일봉 갱신 — 받을 종목이 없다(후보 풀도 " + tradeDate + " 봉을 가진 종목도 없다)");
             return 0;
         }
         log.info("[일봉갱신] 대상 {}종목 — {} {} · {} 봉을 가진 종목 {}", codes.size(), poolLabel, pool.size(), tradeDate, withBar.size());
@@ -173,6 +177,7 @@ public class DailyBarRefreshService {
                     tradeDate, limit, failed.size(), firstFailures, failed.size(),
                     failed.subList(0, Math.min(10, failed.size())));
         }
+        ScheduledJobRun.markFailedIfMost("일봉 갱신 " + tradeDate, failed.size(), limit);
         return done;
     }
 
@@ -240,6 +245,7 @@ public class DailyBarRefreshService {
             return marketCalendar.minusTradingDays(day, 1);
         } catch (Exception e) {
             log.warn("[일봉갱신] 거래일 달력 조회 실패 — 후보 풀 대신 목록 없이 진행: {}", e.getMessage());
+            ScheduledJobRun.markFailed("일봉 갱신 — 거래일 달력", e);
             return null;
         }
     }
@@ -252,6 +258,7 @@ public class DailyBarRefreshService {
             return new java.util.LinkedHashSet<>(rs.categoryScoreSnapshot().keySet());
         } catch (Exception e) {
             log.warn("[일봉갱신] 종합추천 후보 풀 조회 실패 — 그날 봉을 가진 종목만 갱신: {}", e.getMessage());
+            ScheduledJobRun.markFailed("일봉 갱신 — 추천 후보 조회", e);
             return java.util.Set.of();
         }
     }

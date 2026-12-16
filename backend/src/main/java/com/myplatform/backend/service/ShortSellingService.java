@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.entity.ShortSellingBalance;
 import com.myplatform.backend.repository.ShortSellingBalanceRepository;
 import lombok.RequiredArgsConstructor;
@@ -105,6 +106,7 @@ public class ShortSellingService {
 
         } catch (Exception e) {
             log.warn("공매도 잔고 알림 발송 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("공매도 잔고 알림", e);
         }
     }
 

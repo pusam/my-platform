@@ -2,6 +2,7 @@ package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.StockPriceDto;
 import com.myplatform.backend.entity.StockPrice;
 import com.myplatform.backend.repository.StockPriceRepository;
@@ -302,6 +303,7 @@ public class StockPriceService {
 
             long elapsed = System.currentTimeMillis() - startTime;
             log.info("Batch 시세 조회 완료 - 소스: {}, 성공: {}/{}, 소요: {}ms", apiSource, successCount, missingCodes.size(), elapsed);
+            ScheduledJobRun.markFailedIfMost("시세 일괄 조회", missingCodes.size() - successCount, missingCodes.size());
         }
 
         return result;

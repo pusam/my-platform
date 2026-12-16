@@ -2,6 +2,7 @@ package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.OilPriceDto;
 import com.myplatform.backend.entity.OilPrice;
 import com.myplatform.backend.repository.OilPriceRepository;
@@ -90,6 +91,7 @@ public class OilPriceService {
 
             if (response.getStatusCode() != HttpStatus.OK || response.getBody() == null) {
                 log.warn("WTI 원유 시세 조회 실패: HTTP {}", response.getStatusCode());
+                ScheduledJobRun.markFailed("원유 시세 — HTTP " + response.getStatusCode().value());
                 return;
             }
 
@@ -98,6 +100,7 @@ public class OilPriceService {
 
             if (result == null) {
                 log.warn("WTI 원유 시세 조회 실패: Yahoo Finance 결과 없음");
+                ScheduledJobRun.markFailed("원유 시세 — 응답에 결과가 없다");
                 return;
             }
 
@@ -107,6 +110,7 @@ public class OilPriceService {
 
             if (currentPrice == null) {
                 log.warn("WTI 원유 시세 조회 실패: 현재가 없음");
+                ScheduledJobRun.markFailed("원유 시세 — 응답에 현재가가 없다");
                 return;
             }
 
@@ -195,6 +199,7 @@ public class OilPriceService {
 
         } catch (Exception e) {
             log.error("원유 시세 조회 실패", e);
+            ScheduledJobRun.markFailed("원유 시세", e);
         }
     }
 

@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRuns;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -7,6 +8,7 @@ import org.mockito.InOrder;
 
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -51,5 +53,14 @@ class AsyncCrawlerSurpriseCacheRefreshTest {
         InOrder order = inOrder(data, surprise);
         order.verify(data).collectAllStocksFinancialData();
         order.verify(surprise).refreshCache();
+    }
+
+    @Test
+    @DisplayName("배치 기록: 재무 수집은 크론이 끝난 뒤에도 다른 풀에서 돈다 — 도중에 실패하면 어디까지 했는지와 함께 '실패'다(2026-12-17)")
+    void batchRecordSaysWhereTheCollectionStopped() throws Exception {
+        assertThat(ScheduledJobRuns.failureOf(crawler::collectAllInOneAsync)).isNull();
+
+        when(data.collectAllStocksFinancialData()).thenThrow(new IllegalStateException("DB 연결 끊김"));
+        assertThat(ScheduledJobRuns.failureOf(crawler::collectAllInOneAsync)).contains("완료한 단계: 없음").contains("DB 연결 끊김");
     }
 }

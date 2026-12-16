@@ -1,5 +1,6 @@
 package com.myplatform.backend.scheduler;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.service.MacroTiltService;
 import com.myplatform.backend.service.MarketCalendarService;
 import com.myplatform.backend.service.SchedulerLockService;
@@ -43,6 +44,7 @@ public class MacroTiltScheduler {
             macroTiltService.snapshotToday();
         } catch (Exception e) {
             log.error("[매크로tilt] 일일 스냅샷 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("매크로 스냅샷", e);
         }
     }
 }

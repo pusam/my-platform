@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRuns;
 import com.myplatform.backend.config.SectorStockConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -115,5 +116,12 @@ class SectorSnapshotLateSessionTest {
 
         collectAt(DAY_BEFORE, LocalTime.of(9, 30));
         verify(stockPriceService).getStockPrices(anyList());
+    }
+
+    @Test
+    @DisplayName("배치 기록: 수집은 다른 스레드에서 돈다 — 거기서 시세를 하나도 못 받으면 그 회차가 '실패'다(2026-12-17)")
+    void batchRecordFollowsTheCollectionThread() throws Exception {
+        assertThat(ScheduledJobRuns.failureOf(() -> collectAt(DAY_BEFORE, LocalTime.of(9, 30)))).contains("시세를 하나도 못 받았다");
+        assertThat(ScheduledJobRuns.failureOf(() -> collectAt(DAY_BEFORE, LocalTime.of(16, 0)))).as("장이 끝난 회차").isNull();
     }
 }

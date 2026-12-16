@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.util.SecretRedaction;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -126,6 +127,7 @@ public class DartService {
     public synchronized void loadCorpCodes() {
         if (dartApiKey == null || dartApiKey.isEmpty()) {
             log.warn("[DART] API Key 없음 — corpCode 캐시 로드 스킵");
+            ScheduledJobRun.markFailed("DART 회사코드 — DART 키가 없다");
             return;
         }
         long startMs = System.currentTimeMillis();
@@ -135,6 +137,7 @@ public class DartService {
             byte[] zipBytes = SecretRedaction.redactingErrors(() -> corpCodeRestTemplate.getForObject(url, byte[].class));
             if (zipBytes == null || zipBytes.length == 0) {
                 log.error("[DART] corpCode.xml 다운로드 응답 없음");
+                ScheduledJobRun.markFailed("DART 회사코드 — 내려받은 파일이 비었다");
                 return;
             }
             log.info("[DART] corpCode.xml 다운로드 완료 — {}KB, 파싱 시작", zipBytes.length / 1024);
@@ -181,6 +184,7 @@ public class DartService {
                     stockMap.size(), nameMap.size(), System.currentTimeMillis() - startMs);
         } catch (Exception e) {
             log.error("[DART] corpCode 캐시 로드 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("DART 회사코드", e);
         }
     }
 

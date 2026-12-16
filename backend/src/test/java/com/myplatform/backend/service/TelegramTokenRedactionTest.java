@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRuns;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.IThrowableProxy;
@@ -132,5 +133,21 @@ class TelegramTokenRedactionTest {
 
         verify(rt, times(2)).exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(String.class));
         assertThat(appender.list).noneMatch(e -> allText(e).contains(TOKEN));
+    }
+
+    @Test
+    @DisplayName("배치 기록: 알림을 못 보낸 작업은 '실패'다 — 사유에도 봇 토큰이 없다(2026-12-17)")
+    void batchRecordSaysTheMessageWasNotDelivered() throws Exception {
+        RestTemplate rt = mock(RestTemplate.class);
+        when(rt.exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(String.class)))
+                .thenThrow(badRequestWithUrl());
+        assertThat(ScheduledJobRuns.failureOf(() -> serviceWith(rt).sendBriefing("<b>장 마감 알림")))
+                .contains("텔레그램").contains("can't parse entities").doesNotContain(TOKEN);
+
+        RestTemplate ok = mock(RestTemplate.class);
+        when(ok.exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(String.class)))
+                .thenThrow(badRequestWithUrl())
+                .thenReturn(ResponseEntity.ok("{\"ok\":true}"));
+        assertThat(ScheduledJobRuns.failureOf(() -> serviceWith(ok).sendBriefing("<b>장 마감 알림"))).as("평문으로 다시 보내 도착했다").isNull();
     }
 }

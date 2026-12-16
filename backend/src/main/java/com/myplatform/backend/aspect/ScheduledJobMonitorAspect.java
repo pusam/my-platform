@@ -7,11 +7,19 @@ import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 
+/**
+ * 예약 작업의 실행 기록(배치 화면·23:30 헬스체크가 읽는다).
+ *
+ * <p>{@code @Order(0)} — 작업의 트랜잭션({@code @Transactional})보다 바깥에서 돈다(2026-12-17). 순서가 없을 땐 트랜잭션이 바깥이라
+ * 작업이 되돌려지면 배치 기록도 같이 되돌려져, 실패한 작업이 '기록 없음'이 됐다. 커밋이 거절된 것도 여기서 실패로 보인다.
+ */
 @Aspect
+@Order(0)
 @Component
 public class ScheduledJobMonitorAspect {
 
@@ -27,7 +35,8 @@ public class ScheduledJobMonitorAspect {
      * 실행 시각이 둘 이상인 메서드도 잡는다(2026-12-16) — {@code @Scheduled} 를 둘 이상 붙이면 컴파일러가 묶음 {@code @Schedules} 하나로
      * 바꿔 넣어 {@code @annotation(Scheduled)} 에 걸리지 않는다. 장중 추천 스냅샷·주도주 목록·금·은 시세가 그래서 기록에 없었다.
      *
-     * <p>성공·실패는 <b>예외가 나왔는가</b>로만 가른다 — 작업이 실패를 안에서 삼키면 '성공'으로 적힌다. 실패는 로그만 남기지 말고 던질 것.
+     * <p>실패 = 예외가 나왔거나, 작업이 실패를 잡은 자리에서 {@link ScheduledJobRun#markFailed} 를 불렀다(2026-12-17). 로그만 남기고
+     * 끝내면 '성공'으로 적힌다 — {@code ScheduledJobFailureReportTest} 가 그런 자리를 막는다.
      */
     @Around("@annotation(org.springframework.scheduling.annotation.Scheduled)"
             + " || @annotation(org.springframework.scheduling.annotation.Schedules)")
@@ -61,34 +70,36 @@ public class ScheduledJobMonitorAspect {
                 .status("RUNNING")
                 .build();
 
+        BatchJobExecution started;
         try {
-            execution = repository.save(execution);
+            started = repository.save(execution);
         } catch (Exception e) {
             log.warn("배치 모니터링 기록 실패 (시작): {}", e.getMessage());
             return joinPoint.proceed();
         }
 
         long start = System.currentTimeMillis();
+        ScheduledJobRun run = ScheduledJobRun.open();
         try {
-            Object result = joinPoint.proceed();
-            long duration = System.currentTimeMillis() - start;
-
-            execution.setFinishedAt(LocalDateTime.now());
-            execution.setDurationMs(duration);
-            execution.setStatus("SUCCESS");
-            repository.save(execution);
-
-            return result;
+            return joinPoint.proceed();
         } catch (Throwable ex) {
-            long duration = System.currentTimeMillis() - start;
-
-            execution.setFinishedAt(LocalDateTime.now());
-            execution.setDurationMs(duration);
-            execution.setStatus("FAILED");
-            execution.setErrorMessage(truncate(ex.getMessage(), 2000));
-            repository.save(execution);
-
+            run.add(ScheduledJobRun.describe(ex));
             throw ex;
+        } finally {
+            started.setFinishedAt(LocalDateTime.now());
+            started.setDurationMs(System.currentTimeMillis() - start);
+            run.finish(failure -> record(started, failure));
+        }
+    }
+
+    /** 끝난 회차를 적는다 — {@code failure} 가 null 이면 성공. 기록을 못 남긴 것이 작업의 실패로 보이지 않게 던지지 않는다. */
+    private void record(BatchJobExecution execution, String failure) {
+        execution.setStatus(failure == null ? "SUCCESS" : "FAILED");
+        execution.setErrorMessage(truncate(failure, 2000));
+        try {
+            repository.save(execution);
+        } catch (Exception e) {
+            log.warn("배치 모니터링 기록 실패 (끝): {} — {}", execution.getJobName(), e.getMessage());
         }
     }
 

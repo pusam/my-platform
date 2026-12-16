@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRuns;
 import com.myplatform.backend.entity.SignalOutcome;
 import com.myplatform.backend.entity.StockPriceHistory;
 import com.myplatform.backend.repository.SignalOutcomeRepository;
@@ -459,5 +460,16 @@ class SignalD3EvaluationServiceTest {
 
         assertThat(g.pending().getD3Close()).isEqualByComparingTo("10300");
         verify(g.repo()).save(g.pending());
+    }
+
+    @Test
+    @DisplayName("배치 기록: 지수를 못 받아 평가하지 않은 밤은 '실패', 평가할 행이 없던 밤은 '성공'이다(2026-12-17)")
+    void batchRecordSaysWhetherTheNightEvaluated() throws Exception {
+        Rig g = rig();
+        when(g.kis().getIndexDailyOhlcv(any(), anyInt(), any())).thenReturn(List.of());
+        assertThat(ScheduledJobRuns.failureOf(g.svc()::nightly)).contains("지수 일봉");
+
+        when(g.repo().findD3Pending(any(), any(), any(), any(), any(), any(), any())).thenReturn(List.of());
+        assertThat(ScheduledJobRuns.failureOf(g.svc()::nightly)).isNull();
     }
 }

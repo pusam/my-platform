@@ -2,6 +2,7 @@ package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.entity.InvestorDailyTrade;
 import com.myplatform.backend.repository.InvestorDailyTradeRepository;
 import lombok.RequiredArgsConstructor;
@@ -99,6 +100,7 @@ public class KisInvestorDataCollector {
             result.put("KOSPI_FOREIGN_BUY", foreignBuy);
         } catch (Exception e) {
             log.error("외국인 순매수 수집 실패: {}", e.getMessage());
+            notCollected("FOREIGN", "BUY", e);
             result.put("KOSPI_FOREIGN_BUY", 0);
         }
 
@@ -108,6 +110,7 @@ public class KisInvestorDataCollector {
             result.put("KOSPI_FOREIGN_SELL", foreignSell);
         } catch (Exception e) {
             log.error("외국인 순매도 수집 실패: {}", e.getMessage());
+            notCollected("FOREIGN", "SELL", e);
             result.put("KOSPI_FOREIGN_SELL", 0);
         }
 
@@ -117,6 +120,7 @@ public class KisInvestorDataCollector {
             result.put("KOSPI_INSTITUTION_BUY", institutionBuy);
         } catch (Exception e) {
             log.error("기관 순매수 수집 실패: {}", e.getMessage());
+            notCollected("INSTITUTION", "BUY", e);
             result.put("KOSPI_INSTITUTION_BUY", 0);
         }
 
@@ -126,6 +130,7 @@ public class KisInvestorDataCollector {
             result.put("KOSPI_INSTITUTION_SELL", institutionSell);
         } catch (Exception e) {
             log.error("기관 순매도 수집 실패: {}", e.getMessage());
+            notCollected("INSTITUTION", "SELL", e);
             result.put("KOSPI_INSTITUTION_SELL", 0);
         }
 
@@ -135,6 +140,7 @@ public class KisInvestorDataCollector {
             result.put("KOSPI_PENSION_BUY", pensionBuy);
         } catch (Exception e) {
             log.error("연기금 순매수 수집 실패: {}", e.getMessage());
+            notCollected("PENSION", "BUY", e);
             result.put("KOSPI_PENSION_BUY", 0);
         }
 
@@ -144,12 +150,22 @@ public class KisInvestorDataCollector {
             result.put("KOSPI_PENSION_SELL", pensionSell);
         } catch (Exception e) {
             log.error("연기금 순매도 수집 실패: {}", e.getMessage());
+            notCollected("PENSION", "SELL", e);
             result.put("KOSPI_PENSION_SELL", 0);
         }
 
         log.info("투자자별 매매 데이터 수집 완료: {}", result);
 
         return result;
+    }
+
+    /** 받지 못한 목록 — 이 수집을 부른 예약 작업의 배치 기록을 '실패'로 남긴다. 연기금 0건은 실패가 아니다(KIS 가 그렇게 답한 날이 있다). */
+    private static void notCollected(String investorType, String tradeType, String why) {
+        ScheduledJobRun.markFailed("투자자 매매 수집(" + investorType + " " + tradeType + ") — " + why);
+    }
+
+    private static void notCollected(String investorType, String tradeType, Exception cause) {
+        ScheduledJobRun.markFailed("투자자 매매 수집(" + investorType + " " + tradeType + ")", cause);
     }
 
     /**
@@ -169,6 +185,7 @@ public class KisInvestorDataCollector {
 
         if (!koreaInvestmentService.isConfigured()) {
             log.warn("한국투자증권 API 키가 설정되지 않았습니다. 수집을 건너뜁니다.");
+            notCollected(investorType, tradeType, "KIS 키가 없다");
             return 0;
         }
 
@@ -186,6 +203,7 @@ public class KisInvestorDataCollector {
 
             if (response == null) {
                 log.error("API 응답이 null입니다: {} {} {}", market, investorType, tradeType);
+                notCollected(investorType, tradeType, "KIS 응답 없음");
                 return 0;
             }
 
@@ -198,6 +216,7 @@ public class KisInvestorDataCollector {
 
         } catch (Exception e) {
             log.error("순위 데이터 수집 실패: {} {} {} - {}", market, investorType, tradeType, e.getMessage(), e);
+            notCollected(investorType, tradeType, e);
         }
 
         return 0;
@@ -214,6 +233,7 @@ public class KisInvestorDataCollector {
             String rtCd = response.has("rt_cd") ? response.get("rt_cd").asText() : "";
             if (!"0".equals(rtCd)) {
                 log.error("API 오류: {} - {}", rtCd, response.has("msg1") ? response.get("msg1").asText() : "");
+                notCollected(investorType, tradeType, "KIS 오류 응답 " + rtCd);
                 return 0;
             }
 
@@ -222,6 +242,7 @@ public class KisInvestorDataCollector {
             if (output == null || !output.isArray() || output.size() == 0) {
                 log.warn("응답 데이터가 비어있습니다: {} {} {} (output size: {})",
                     market, investorType, tradeType, output != null ? output.size() : 0);
+                notCollected(investorType, tradeType, "KIS 가 빈 목록을 줬다");
                 return 0;
             }
 
@@ -302,10 +323,12 @@ public class KisInvestorDataCollector {
                 return trades.size();
             } else {
                 log.warn("파싱된 데이터가 없습니다: {} {} {}", market, investorType, tradeType);
+                notCollected(investorType, tradeType, "읽을 수 있는 행이 없다");
             }
 
         } catch (Exception e) {
             log.error("응답 파싱 실패", e);
+            notCollected(investorType, tradeType, e);
         }
 
         return 0;
@@ -318,6 +341,7 @@ public class KisInvestorDataCollector {
     private int collectPensionRanking(String market, String tradeType, String dateStr, int limit) {
         if (!koreaInvestmentService.isConfigured()) {
             log.warn("한국투자증권 API 키가 설정되지 않았습니다. 연기금 수집을 건너뜁니다.");
+            notCollected("PENSION", tradeType, "KIS 키가 없다");
             return 0;
         }
 
@@ -332,6 +356,7 @@ public class KisInvestorDataCollector {
 
             if (response == null) {
                 log.error("연기금 API 응답이 null입니다: {} {}", market, tradeType);
+                notCollected("PENSION", tradeType, "KIS 응답 없음");
                 return 0;
             }
 
@@ -340,6 +365,7 @@ public class KisInvestorDataCollector {
 
         } catch (Exception e) {
             log.error("연기금 데이터 수집 실패: {} {} - {}", market, tradeType, e.getMessage(), e);
+            notCollected("PENSION", tradeType, e);
         }
 
         return 0;
@@ -359,12 +385,14 @@ public class KisInvestorDataCollector {
             String rtCd = response.has("rt_cd") ? response.get("rt_cd").asText() : "";
             if (!"0".equals(rtCd)) {
                 log.error("연기금 API 오류: {} - {}", rtCd, response.has("msg1") ? response.get("msg1").asText() : "");
+                notCollected("PENSION", tradeType, "KIS 오류 응답 " + rtCd);
                 return 0;
             }
 
             JsonNode output = response.get("output");
             if (output == null || !output.isArray() || output.size() == 0) {
                 log.warn("연기금 응답 데이터가 비어있습니다: {} {}", market, tradeType);
+                notCollected("PENSION", tradeType, "KIS 가 빈 목록을 줬다");
                 return 0;
             }
 
@@ -461,6 +489,7 @@ public class KisInvestorDataCollector {
 
         } catch (Exception e) {
             log.error("연기금 응답 파싱 실패", e);
+            notCollected("PENSION", tradeType, e);
         }
 
         return 0;

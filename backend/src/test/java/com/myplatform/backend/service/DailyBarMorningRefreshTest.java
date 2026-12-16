@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRuns;
 import com.myplatform.backend.repository.StockPriceHistoryRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -105,5 +106,16 @@ class DailyBarMorningRefreshTest {
         assertThat(DailyBarRefreshService.tooFewCorrected(650, 3)).isTrue();
         assertThat(DailyBarRefreshService.tooFewCorrected(650, 500)).isFalse();
         assertThat(DailyBarRefreshService.tooFewCorrected(0, 0)).as("대상이 없으면 경고할 일도 없다").isFalse();
+    }
+
+    @Test
+    @DisplayName("배치 기록: 절반 넘게 못 받은 아침만 '실패'다 — 두 종목 중 하나는 '실패'가 아니다(2026-12-17)")
+    void batchRecordFailsOnlyWhenMostStocksFailed() throws Exception {
+        Rig g = rig(false, true);
+        when(g.analysis().tryCollectPriceHistory("005930")).thenReturn(false);
+        assertThat(ScheduledJobRuns.failureOf(g.svc()::refreshBarsBeforeOpen)).isNull();
+
+        when(g.analysis().tryCollectPriceHistory("000660")).thenReturn(false);
+        assertThat(ScheduledJobRuns.failureOf(g.svc()::refreshBarsBeforeOpen)).contains("2건 중 2건 실패");
     }
 }

@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.PaperTradingDto.PortfolioItemDto;
 import com.myplatform.backend.dto.RiskAnalysisDto.DartDisclosure;
 import com.myplatform.backend.entity.BotTradingPosition;
@@ -111,6 +112,12 @@ public class DartDisclosureMonitorService {
                 int sent = processStock(name, codeByName.get(name));
                 if (sent < 0) unchecked.add(name); else newCount += sent;
             }
+            // ETF 처럼 DART 에 회사코드가 없는 종목은 매 회차 '미확인'이다 — 작업 실패로 세지 않는다(회사코드표를 못 받았으면 다 센다)
+            boolean codesLoaded = dartService.isCorpCodeLoaded();
+            java.util.function.Predicate<String> onDart = name ->
+                    !codesLoaded || dartService.getCorpCodeByStockCode(codeByName.get(name)) != null;
+            ScheduledJobRun.markFailedIfMost("공시 조회", (int) unchecked.stream().filter(onDart).count(),
+                    (int) stockNames.stream().filter(onDart).count());
             if (newCount > 0) {
                 log.info("[DART monitor:{}] 대상 {}개 중 신규 공시 {}건 알림",
                         mode, stockNames.size(), newCount);
@@ -123,6 +130,7 @@ public class DartDisclosureMonitorService {
             }
         } catch (Exception e) {
             log.warn("[DART monitor:{}] 실패: {}", mode, e.getMessage());
+            ScheduledJobRun.markFailed("공시 감시", e);
         }
     }
 
@@ -146,6 +154,7 @@ public class DartDisclosureMonitorService {
                 List<PortfolioItemDto> portfolio = realTradeService.tryGetPortfolio().orElse(null);
                 if (portfolio == null) {
                     log.warn("[DART monitor] KIS 실잔고 조회 실패 — 이번 회차는 실계좌 보유 종목 없이 진행(보유 0 아님)");
+                    ScheduledJobRun.markFailed("공시 감시 — KIS 실잔고를 못 읽어 보유 종목이 빠졌다");
                 } else {
                     for (PortfolioItemDto p : portfolio) {
                         if (p.getStockName() != null && !p.getStockName().isBlank()) {
@@ -157,6 +166,7 @@ public class DartDisclosureMonitorService {
             }
         } catch (Exception e) {
             log.debug("[DART monitor] 실전 포트폴리오 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("공시 감시 — 보유 종목 조회", e);
         }
 
         List<String> positionNames = new ArrayList<>();
@@ -169,6 +179,7 @@ public class DartDisclosureMonitorService {
             }
         } catch (Exception e) {
             log.debug("[DART monitor] 봇 포지션 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("공시 감시 — 봇 포지션 조회", e);
         }
 
         List<String> watchNames = new ArrayList<>();
@@ -181,6 +192,7 @@ public class DartDisclosureMonitorService {
             }
         } catch (Exception e) {
             log.debug("[DART monitor] 관심종목 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("공시 감시 — 관심종목 조회", e);
         }
 
         Set<String> merged = mergeTargetNames(kisNames, positionNames, watchNames, TARGET_MAX_NAMES);

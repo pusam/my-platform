@@ -1,5 +1,6 @@
 package com.myplatform.backend.dartfinancial;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.util.SecretRedaction;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -177,6 +178,7 @@ public class DartControllingFinancialService {
     private Summary doCollect() {
         if (dartApiKey == null || dartApiKey.isBlank()) {
             log.warn("[DART 지배주주] DART_API_KEY 가 없어 수집하지 않는다 — PER·PBR 은 종전 정의(연결 순이익)로 남는다");
+            ScheduledJobRun.markFailed("DART 재무 — DART 키가 없다");
             return new Summary(0, 0, 0, 0, 0, 0, "NO_KEY", 0, 0);
         }
         LocalDate today = LocalDate.now(clock);
@@ -233,6 +235,7 @@ public class DartControllingFinancialService {
         if (run.abortReason != null && !"CALL_BUDGET".equals(run.abortReason)) {
             log.warn("[DART 지배주주] 수집 중단 — {} (종목 {} · 호출 {} · 저장 {} · 데이터 없음 {} · 실패 {})",
                     run.abortReason, s.stocks(), s.calls(), s.ok(), s.noData(), s.failed());
+            ScheduledJobRun.markFailed("DART 재무 — 수집이 중단됐다(" + run.abortReason + ")");
         } else {
             log.info("[DART 지배주주] 수집 {} — 종목 {} · 호출 {} · 저장 {} · 데이터 없음 {} · 실패 {} · 기업코드 없음 {}",
                     run.abortReason == null ? "완료" : "예산 소진(다음 회차가 잇는다)",

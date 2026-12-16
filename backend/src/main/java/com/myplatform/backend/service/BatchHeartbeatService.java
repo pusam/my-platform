@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -112,6 +113,7 @@ public class BatchHeartbeatService {
             } catch (Exception e) {
                 // 감시 시스템 자신의 장애(Redis 다운) — 배치 사망으로 위장 금지(§4c), 경고 안 보냄.
                 log.warn("[배치심박] {} 심박 조회 실패(UNKNOWN): {}", job.key(), e.getMessage());
+                ScheduledJobRun.markFailed("배치 심박 조회", e);
                 continue;
             }
             Instant last = parseInstant(job.key(), raw);
@@ -201,6 +203,7 @@ public class BatchHeartbeatService {
                 telegram.sendRisk(msg);
             } catch (Exception e) {
                 log.warn("[배치심박] 텔레그램 발송 실패: {}", e.getMessage());
+                ScheduledJobRun.markFailed("배치 사망감지 알림", e);
             }
         }
     }

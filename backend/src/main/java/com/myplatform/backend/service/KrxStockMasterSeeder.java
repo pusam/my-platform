@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
@@ -128,6 +129,7 @@ public class KrxStockMasterSeeder {
             seedAll();
         } catch (Exception e) {
             log.warn("KRX 일일 갱신 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("KRX 종목 목록", e);
         }
     }
 
@@ -147,6 +149,7 @@ public class KrxStockMasterSeeder {
             }
         } catch (Exception e) {
             log.warn("KRX 시드 재시도 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("KRX 종목 목록 재시도", e);
         }
     }
 
@@ -159,6 +162,8 @@ public class KrxStockMasterSeeder {
             java.util.Set<String> seen = new java.util.HashSet<>();
             int kospi = seedMarket("stockMkt", "KOSPI", seen);
             int kosdaq = seedMarket("kosdaqMkt", "KOSDAQ", seen);
+            if (kospi == 0) ScheduledJobRun.markFailed("KRX 종목 목록 — KOSPI 를 받지 못했다");
+            if (kosdaq == 0) ScheduledJobRun.markFailed("KRX 종목 목록 — KOSDAQ 을 받지 못했다");
             pruneLegacyMangledRows(kospi, kosdaq, seen);
             lastKospiCount.set(kospi);
             lastKosdaqCount.set(kosdaq);

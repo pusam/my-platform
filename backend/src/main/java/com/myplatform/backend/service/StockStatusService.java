@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.core.util.DateTimeUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -245,6 +246,7 @@ public class StockStatusService {
         } catch (Exception e) {
             log.warn("[종목상태] 거래량 기반 정지 감지 실패 — 이전 감지 목록({}건) 유지: {}",
                     volumeHaltedCodes.size(), e.getMessage());
+            ScheduledJobRun.markFailed("거래량 기반 거래정지 감지", e);
         }
     }
 
@@ -318,6 +320,7 @@ public class StockStatusService {
         } catch (Exception e) {
             log.warn("[종목상태] 액면변경 감지 실패 — 이전 표시({}건) 유지: {}",
                     suspectedCorporateActions.size(), e.getMessage());
+            ScheduledJobRun.markFailed("액면변경 감지", e);
         }
     }
 
@@ -376,7 +379,9 @@ public class StockStatusService {
                     + "상장종목 목록 동기화(KIS 종목마스터): " + since + "\n"
                     + "거래정지/상폐 제외 게이트(추천·발굴·봇)가 옛 목록 또는 무필터(fail-open)로 동작 중.\n\n"
                     + "━━━━━━━━━━━━━━━━\n🤖 MyPlatform 종목 상태 알림");
-        } catch (Exception ignore) { /* 알림은 best-effort */ }
+        } catch (Exception e) {
+            ScheduledJobRun.markFailed("종목상태 동기화 노후 알림", e);
+        }
     }
 
     /**
@@ -411,6 +416,7 @@ public class StockStatusService {
             if (kospiCodes.isEmpty() || kosdaqCodes.isEmpty()) {
                 log.error("[종목상태] 시장 단위 수집 실패(KOSPI {}건 / KOSDAQ {}건) — 동기화 취소(기존 목록 유지)",
                         kospiCodes.size(), kosdaqCodes.size());
+                ScheduledJobRun.markFailed("상장 종목 목록 — 한 시장을 받지 못했다(KOSPI " + kospiCodes.size() + " / KOSDAQ " + kosdaqCodes.size() + ")");
                 return;
             }
             newActiveCodes.addAll(kospiCodes);
@@ -418,11 +424,13 @@ public class StockStatusService {
 
         } catch (Exception e) {
             log.error("[종목상태] 동기화 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("상장 종목 목록", e);
             return; // 실패 시 기존 데이터 유지
         }
 
         if (newActiveCodes.size() < 100) {
             log.warn("[종목상태] 수집 종목 수 {}건 — 비정상적으로 적어 동기화 취소", newActiveCodes.size());
+            ScheduledJobRun.markFailed("상장 종목 목록 — " + newActiveCodes.size() + "건뿐이라 쓰지 않았다");
             return;
         }
 
@@ -441,6 +449,7 @@ public class StockStatusService {
         if (!plausiblePreferredCompanies(next.size())) {
             log.warn("[종목상태] 마스터 우선주 칸 {}개 회사 — 비정상이라 쓰지 않는다(레코드 형식 변경 의심, 이전 {}개 유지)",
                     next.size(), preferredShareCompanies.size());
+            ScheduledJobRun.markFailed("종목마스터 우선주 칸 — " + next.size() + "개 회사라 쓰지 않았다");
             return;
         }
         if (next.size() != preferredShareCompanies.size()) {
@@ -460,6 +469,7 @@ public class StockStatusService {
         if (!plausibleHaltShare(next.size(), listed)) {
             log.warn("[종목상태] 마스터 거래정지 칸 {}건/{}건 — 비정상적으로 많아 쓰지 않는다(레코드 형식 변경 의심, 이전 {}건 유지)",
                     next.size(), listed, masterHaltedCodes.size());
+            ScheduledJobRun.markFailed("종목마스터 거래정지 칸 — " + next.size() + "건이라 쓰지 않았다");
             return;
         }
         if (!next.equals(masterHaltedCodes)) {
@@ -542,6 +552,7 @@ public class StockStatusService {
             if (response.getStatusCode() != HttpStatus.OK || zip == null || zip.length == 0) {
                 log.warn("[종목상태] KIS 마스터 {} 응답 비정상 — status={}, bytes={}",
                         market, response.getStatusCode(), zip == null ? "null" : zip.length);
+                ScheduledJobRun.markFailed("KIS 종목마스터 " + market + " — 응답 " + response.getStatusCode());
                 return Collections.emptySet();
             }
             Set<String> codes = readZippedMaster(zip);
@@ -549,6 +560,7 @@ public class StockStatusService {
                 // 내려받긴 했는데 코드가 0건 = 레코드 포맷 변경. 조용히 넘어가면 게이트가 다시 죽는다.
                 log.warn("[종목상태] KIS 마스터 {} 파싱 0건 — 레코드 포맷 변경 의심(zip {}바이트)",
                         market, zip.length);
+                ScheduledJobRun.markFailed("KIS 종목마스터 " + market + " — 읽은 종목이 없다(형식 변경 의심)");
             }
             haltsOut.addAll(readZippedMasterHalts(zip, layout));
             try {
@@ -561,6 +573,7 @@ public class StockStatusService {
         } catch (Exception e) {
             log.warn("[종목상태] KIS 마스터 {} 조회 실패 — {}: {}",
                     market, e.getClass().getSimpleName(), e.getMessage());
+            ScheduledJobRun.markFailed("KIS 종목마스터 " + market, e);
             return Collections.emptySet();
         }
     }

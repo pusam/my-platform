@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.ConsecutiveBuyDto;
 import com.myplatform.backend.dto.MarketTimingDto;
 import com.myplatform.backend.dto.ScreenerResultDto;
@@ -123,6 +124,7 @@ public class MorningBriefingService {
                     refs.size(), warmed, CATALYST_WARM_SCORE_CUT, CATALYST_WARM_MAX);
         } catch (Exception e) {
             log.warn("[모닝브리핑] 재료 워밍 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("모닝 브리핑 — 재료 분류", e);
         }
     }
 
@@ -153,6 +155,7 @@ public class MorningBriefingService {
             sb.append("\n");
         } catch (Exception e) {
             log.warn("모닝 브리핑 - 시장 상태 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("모닝 브리핑 — 시장 상태", e);
             sb.append("\uD83D\uDCCA <b>시장 상태</b>\n");
             sb.append("조회 실패\n\n");
         }
@@ -193,6 +196,7 @@ public class MorningBriefingService {
             sb.append("\n");
         } catch (Exception e) {
             log.warn("모닝 브리핑 - {} 연속매수 조회 실패: {}", investorLabel, e.getMessage());
+            ScheduledJobRun.markFailed("모닝 브리핑 — " + investorLabel + " 연속 매수", e);
             sb.append(String.format("%s <b>%s 연속 매수 TOP 5</b>\n", emoji, investorLabel));
             sb.append("조회 실패\n\n");
         }
@@ -238,6 +242,7 @@ public class MorningBriefingService {
             sb.append("\n");
         } catch (Exception e) {
             log.warn("모닝 브리핑 - 관심종목 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("모닝 브리핑 — 관심종목", e);
             sb.append("⭐ <b>관심종목</b>\n");
             sb.append("조회 실패\n\n");
         }
@@ -270,6 +275,7 @@ public class MorningBriefingService {
             sb.append("\n");
         } catch (Exception e) {
             log.warn("모닝 브리핑 - 마법의 공식 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("모닝 브리핑 — 마법의 공식", e);
             sb.append("✨ <b>마법의 공식 TOP 3</b>\n");
             sb.append("조회 실패\n\n");
         }

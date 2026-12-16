@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.entity.BotTradingPosition;
 import com.myplatform.backend.entity.StockWatchlist;
 import com.myplatform.backend.repository.BotTradingPositionRepository;
@@ -61,6 +62,7 @@ public class StockChartWarmService {
         for (String code : targets) {
             if (cacheService.refreshWarmChart(code)) ok++;
         }
+        ScheduledJobRun.markFailedIfMost("차트 미리 받기", targets.size() - ok, targets.size());
         log.info("[Chart Warm] 인기종목 차트 프리워밍 완료 - {}/{}종목 (Redis L2)", ok, targets.size());
     }
 
@@ -84,6 +86,7 @@ public class StockChartWarmService {
             }
         } catch (Exception e) {
             log.warn("[Chart Warm] 관심종목 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("차트 미리 받기 — 관심종목 조회", e);
         }
         List<String> positionCodes = new ArrayList<>();
         try {
@@ -92,6 +95,7 @@ public class StockChartWarmService {
             }
         } catch (Exception e) {
             log.warn("[Chart Warm] 봇 포지션 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("차트 미리 받기 — 봇 포지션 조회", e);
         }
         return selectWarmTargets(watchCodes, positionCodes, maxStocks);
     }

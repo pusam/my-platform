@@ -1,6 +1,7 @@
 package com.myplatform.backend.crosscheck;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.myplatform.backend.aspect.ScheduledJobRuns;
 import com.myplatform.backend.entity.StockFinancialData;
 import com.myplatform.backend.entity.StockPriceHistory;
 import com.myplatform.backend.entity.VirtualAccount;
@@ -524,5 +525,19 @@ class ExternalCrosscheckServiceTest {
             assertThat(s.get(4).closeStatusByCode()).containsEntry("005930", CrosscheckRules.MISMATCH);
             assertThat(s.get(4).diffPctByCode().get("005930")).isEqualByComparingTo("-1.1261");
         }
+    }
+
+    @Test
+    @DisplayName("배치 기록: 값이 다른 건 작업 실패가 아니다(대조는 했다) — 응답을 못 받아 멈춘 회차만 '실패'다(2026-12-17)")
+    void batchRecordSeparatesMismatchFromFailure() throws Exception {
+        stock("000660", "500000", "490000");
+        respond("000660", "501,000");
+        assertThat(ScheduledJobRuns.failureOf(service(LocalTime.of(10, 20, 40))::scheduledRun)).isNull();
+        assertThat(closeRow("000660").getStatus()).isEqualTo(CrosscheckRules.MISMATCH);
+
+        server.reset();
+        for (String c : new String[]{"000001", "000002", "000003", "000004", "000005", "000006"}) stock(c, "1000", "990");
+        server.expect(manyTimes(), anything()).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+        assertThat(ScheduledJobRuns.failureOf(service(LocalTime.of(10, 20, 40))::scheduledRun)).contains("연속 5건");
     }
 }

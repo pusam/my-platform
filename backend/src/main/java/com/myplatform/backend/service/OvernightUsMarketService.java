@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.entity.OvernightUsSnapshot;
 import com.myplatform.backend.repository.OvernightUsSnapshotRepository;
 import com.myplatform.backend.service.GlobalFuturesService.FuturesQuote;
@@ -93,6 +94,10 @@ public class OvernightUsMarketService {
         snap.setRegimeV1(regimeV1);
         snap.setDrivers(String.join(" · ", buildDrivers(in)));
         snapshotRepo.save(snap);
+        // 지수만 비는 날은 정상이다(미국 휴장 다음 날) — VIX 까지 하나도 없으면 시세를 못 받은 것이다
+        if (in.esRate() == null && in.nqRate() == null && in.soxRate() == null && in.vixLevel() == null) {
+            ScheduledJobRun.markFailed("간밤 미국장 스냅샷 — 지수와 VIX 를 하나도 못 받았다");
+        }
         log.info("[간밤미국장] 스냅샷 저장: {} tilt={} es={} nq={} sox={} vix={} regimeV1={}",
                 today, tilt, in.esRate(), in.nqRate(), in.soxRate(), in.vixLevel(), regimeV1);
     }

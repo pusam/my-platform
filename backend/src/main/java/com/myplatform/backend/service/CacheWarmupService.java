@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.SectorTradingDto;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -85,6 +86,7 @@ public class CacheWarmupService {
             log.info("섹터 거래대금 캐시 로드 완료 - 섹터 수: {}", result.size());
         } catch (Exception e) {
             log.warn("섹터 거래대금 캐시 로드 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("섹터 거래대금 캐시", e);
         }
     }
 }

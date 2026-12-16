@@ -1,5 +1,6 @@
 package com.myplatform.backend.scheduler;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.service.SchedulerLockService;
 import com.myplatform.backend.service.TradingDiaryService;
 import org.slf4j.Logger;
@@ -36,6 +37,7 @@ public class TradingDiaryScheduler {
                 log.info("[주간리포트] {} 자동 생성 완료", mode);
             } catch (Exception e) {
                 log.error("[주간리포트] {} 자동 생성 실패", mode, e);
+                ScheduledJobRun.markFailed("주간 매매 리포트 " + mode, e);
             }
         }
     }

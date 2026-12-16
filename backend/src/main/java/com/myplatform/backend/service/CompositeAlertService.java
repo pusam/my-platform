@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.InvestorSurgeDto;
 import com.myplatform.backend.dto.MarketIndicatorStockDto;
 import com.myplatform.backend.entity.AlertHistory;
@@ -100,6 +101,7 @@ public class CompositeAlertService {
 
         } catch (Exception e) {
             log.error("복합 조건 알림 체크 중 오류 발생: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("복합 조건 알림", e);
         }
     }
 
@@ -125,6 +127,7 @@ public class CompositeAlertService {
             log.debug("외국인 수급 데이터 수집: {}건", foreignStocks.size());
         } catch (Exception e) {
             log.error("외국인 수급 데이터 수집 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("복합 조건 알림 — 외국인 수급", e);
         }
     }
 
@@ -153,6 +156,7 @@ public class CompositeAlertService {
             log.debug("기관 수급 데이터 수집: {}건", instStocks.size());
         } catch (Exception e) {
             log.error("기관 수급 데이터 수집 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("복합 조건 알림 — 기관 수급", e);
         }
     }
 
@@ -180,6 +184,7 @@ public class CompositeAlertService {
             log.debug("52주 신고가 종목 수집: {}건", highStocks.size());
         } catch (Exception e) {
             log.error("52주 신고가 종목 수집 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("복합 조건 알림 — 52주 신고가", e);
         }
     }
 

@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.AiAnalysisResponseDto;
 import com.myplatform.backend.dto.AiStockRecommendationDto;
 import com.myplatform.backend.dto.ChartPatternDto;
@@ -187,6 +188,7 @@ public class CompositeSignalService {
                     ranked.size(), System.currentTimeMillis() - start);
         } catch (Exception e) {
             log.warn("[종합추천] 백그라운드 평가 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("복합 신호 평가", e);
         } finally {
             rankingComputing.set(false);
         }

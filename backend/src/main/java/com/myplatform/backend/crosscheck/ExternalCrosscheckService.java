@@ -1,6 +1,7 @@
 package com.myplatform.backend.crosscheck;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.entity.StockFinancialData;
 import com.myplatform.backend.entity.StockPriceHistory;
 import com.myplatform.backend.repository.BotTradingPositionRepository;
@@ -262,6 +263,7 @@ public class ExternalCrosscheckService {
             if (!sourceFailures.isEmpty()) extras.add("표본 출처 조회 실패: " + String.join(", ", sourceFailures));
             if (sample.codes().isEmpty()) {
                 extras.add("표본이 비었다 — " + target + " 봉을 가진 종목이 없다(07:40 아침 봉 재수집·일봉 수집을 확인)");
+                ScheduledJobRun.markFailed("외부 가격 대조 — " + target + " 봉을 가진 종목이 없다");
             }
 
             runEntity = runRepository.save(ExternalCrosscheckRun.builder()
@@ -278,6 +280,7 @@ public class ExternalCrosscheckService {
                 if (Thread.currentThread().isInterrupted()) {
                     status = ExternalCrosscheckRun.STATUS_INTERRUPTED;
                     extras.add("중단 표시를 받아 멈췄다 — 남은 " + (sample.codes().size() - outcomes.size()) + "종목은 시도하지 않았다");
+                    ScheduledJobRun.markFailed("외부 가격 대조 — 도중에 중단됐다");
                     break;
                 }
                 CrosscheckRules.CloseOutcome outcome = checkOne(runEntity.getId(), e.getKey(), e.getValue(), target, today,
@@ -288,6 +291,7 @@ public class ExternalCrosscheckService {
                     status = ExternalCrosscheckRun.STATUS_ABORTED;
                     extras.add("연속 " + consecutiveFailures + "건 값을 받지 못해 멈췄다 — 남은 "
                             + (sample.codes().size() - outcomes.size()) + "종목은 시도하지 않았다");
+                    ScheduledJobRun.markFailed("외부 가격 대조 — 연속 " + consecutiveFailures + "건 값을 받지 못해 멈췄다");
                     break;
                 }
             }
@@ -310,6 +314,7 @@ public class ExternalCrosscheckService {
             return runEntity;
         } catch (Exception ex) {
             log.warn("[외부 대조] 실행 실패 — '일치'가 아니라 '대조 못 함'이다: {}", ex.getMessage());
+            ScheduledJobRun.markFailed("외부 가격 대조", ex);
             if (runEntity != null) {
                 try {
                     extras.add("예외: " + ex.getMessage());

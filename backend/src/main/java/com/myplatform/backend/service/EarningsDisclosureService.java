@@ -2,6 +2,7 @@ package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.entity.EarningsDisclosure;
 import com.myplatform.backend.entity.StockWatchlist;
 import com.myplatform.backend.repository.EarningsDisclosureRepository;
@@ -78,6 +79,7 @@ public class EarningsDisclosureService {
     public int collectEarningsDisclosures() {
         if (dartApiKey == null || dartApiKey.isEmpty()) {
             log.warn("[실적공시] DART API Key 미설정");
+            ScheduledJobRun.markFailed("실적공시 — DART 키가 없다");
             return 0;
         }
 
@@ -92,6 +94,7 @@ public class EarningsDisclosureService {
                 Thread.sleep(500); // DART API rate limit 방지
             } catch (Exception e) {
                 log.error("[실적공시] {} 시장 수집 실패: {}", corpCls, e.getMessage());
+                ScheduledJobRun.markFailed("실적공시 " + corpCls + " 시장", e);
             }
         }
 
@@ -124,6 +127,8 @@ public class EarningsDisclosureService {
 
                     if (!"000".equals(status)) {
                         log.warn("[실적공시] DART API 오류: {}", root.has("message") ? root.get("message").asText() : status);
+                        // 013 = 조회된 자료 없음(정상 응답)
+                        if (!"013".equals(status)) ScheduledJobRun.markFailed("실적공시 " + corpCls + " 시장 — DART 응답 " + status);
                         break;
                     }
 
@@ -149,6 +154,7 @@ public class EarningsDisclosureService {
                 break;
             } catch (Exception e) {
                 log.error("[실적공시] 페이지 {} 조회 실패: {}", pageNo, e.getMessage());
+                ScheduledJobRun.markFailed("실적공시 " + corpCls + " 시장 " + pageNo + "쪽", e);
                 break;
             }
         }

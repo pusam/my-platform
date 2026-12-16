@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.PaperTradingDto.PortfolioItemDto;
 import com.myplatform.backend.entity.BotTradingPosition;
 import com.myplatform.backend.entity.StockWatchlist;
@@ -163,6 +164,7 @@ public class CatalystWarmingService {
             return out;
         } catch (Exception e) {
             log.debug("[재료워밍] 관심종목 조회 실패(생략): {}", e.getMessage());
+            ScheduledJobRun.markFailed("재료 미리 분류 — 관심종목 조회", e);
             return List.of();
         }
     }
@@ -178,6 +180,7 @@ public class CatalystWarmingService {
             }
         } catch (Exception e) {
             log.debug("[재료워밍] 봇 포지션 조회 실패(생략): {}", e.getMessage());
+            ScheduledJobRun.markFailed("재료 미리 분류 — 봇 포지션 조회", e);
         }
         try {
             KoreaInvestmentService kis = kisProvider.getIfAvailable();
@@ -188,6 +191,7 @@ public class CatalystWarmingService {
                 List<PortfolioItemDto> portfolio = rts.tryGetPortfolio().orElse(null);
                 if (portfolio == null) {
                     log.warn("[재료워밍] KIS 실잔고 조회 실패 — 오늘 워밍에서 실계좌 '보유' 그룹 제외(보유 0 아님)");
+                    ScheduledJobRun.markFailed("재료 미리 분류 — KIS 실잔고를 못 읽어 보유 종목이 빠졌다");
                 } else {
                     for (PortfolioItemDto p : portfolio) {
                         if (p == null || p.getStockCode() == null || p.getStockCode().isBlank()
@@ -198,6 +202,7 @@ public class CatalystWarmingService {
             }
         } catch (Exception e) {
             log.debug("[재료워밍] KIS 실잔고 조회 실패(생략): {}", e.getMessage());
+            ScheduledJobRun.markFailed("재료 미리 분류 — KIS 실잔고 조회", e);
         }
         return out;
     }
@@ -241,6 +246,7 @@ public class CatalystWarmingService {
             Top5Response r = track.get();
             return r != null && r.getItems() != null ? r.getItems() : List.of();
         } catch (Exception e) {
+            ScheduledJobRun.markFailed("재료 미리 분류 — 발굴 목록 조회", e);
             return List.of();
         }
     }

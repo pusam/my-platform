@@ -1,6 +1,7 @@
 package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.config.SectorStockConfig;
 import com.myplatform.backend.config.SectorStockConfig.SectorInfo;
 import com.myplatform.backend.dto.SectorRotationDto;
@@ -181,6 +182,7 @@ public class SectorTradingService {
                 redisCacheService.evict(MarketCacheWarmerService.getCacheSectorTrading(), p.name());
             } catch (Exception e) {
                 log.error("[섹터거래대금] 08:00 L2 evict 실패 ({}): {} — 메모리만 reset 됐고 L2 stale 가능", p.name(), e.getMessage(), e);
+                ScheduledJobRun.markFailed("섹터 거래대금 초기화 " + p.name(), e);
             }
         }
     }
@@ -207,7 +209,8 @@ public class SectorTradingService {
 
         // 진행 중 스킵은 collectSnapshot 내부 CAS 가드가 담당 — 온디맨드 경로(캐시 미스/forceRefresh/
         // initializeCache)도 같은 가드를 타야 KIS 배치(사이클당 100~140초) 중복 기동을 막는다.
-        CompletableFuture.runAsync(() -> {
+        // carry — 이 메서드는 바로 끝나고 수집은 다른 스레드에서 돈다. 이어 주지 않으면 실패해도 배치 기록이 '성공'으로 남는다.
+        CompletableFuture.runAsync(ScheduledJobRun.carry(() -> {
             try {
                 collectSnapshot();
                 // 같은 시각 비교용 슬롯 기록(분 단위) — 내일 이 시각의 자금 흐름 기준이 된다
@@ -217,8 +220,9 @@ public class SectorTradingService {
                 }
             } catch (Exception e) {
                 log.error("[섹터거래대금] 스냅샷 수집 실패: {}", e.getMessage(), e);
+                ScheduledJobRun.markFailed("섹터 거래대금 수집", e);
             }
-        }, sectorTradingExecutor);
+        }), sectorTradingExecutor);
     }
 
     /**
@@ -258,6 +262,7 @@ public class SectorTradingService {
 
         if (priceMap.isEmpty()) {
             log.warn("[섹터거래대금] 시세 데이터 없음 - 스냅샷 스킵");
+            ScheduledJobRun.markFailed("섹터 거래대금 수집 — 시세를 하나도 못 받았다");
             return;
         }
 
@@ -336,6 +341,7 @@ public class SectorTradingService {
                 lastCalculateTime.put(period, DateTimeUtil.kstNow());
             } catch (Exception e) {
                 log.error("[섹터거래대금] {} 캐시 갱신 실패: {}", period, e.getMessage());
+                ScheduledJobRun.markFailed("섹터 거래대금 캐시 갱신 " + period, e);
             }
         }
     }

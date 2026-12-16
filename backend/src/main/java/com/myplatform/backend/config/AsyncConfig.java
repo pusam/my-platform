@@ -1,5 +1,6 @@
 package com.myplatform.backend.config;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -24,6 +25,7 @@ public class AsyncConfig {
      * - 코어 풀: 2개 (평소 유지)
      * - 최대 풀: 5개 (피크 시 확장)
      * - 큐 용량: 100개 (대기열)
+     * - 예약 작업이 낸 알림을 보내지 못하면 그 작업의 배치 기록이 '실패'가 되도록 회차를 이어 준다(2026-12-17)
      */
     @Bean(name = "notificationExecutor")
     public Executor notificationExecutor() {
@@ -32,9 +34,11 @@ public class AsyncConfig {
         executor.setMaxPoolSize(5);
         executor.setQueueCapacity(100);
         executor.setThreadNamePrefix("Notification-");
-        executor.setRejectedExecutionHandler((r, e) ->
-            log.warn("알림 발송 큐가 가득 찼습니다. 알림이 드랍됩니다.")
-        );
+        executor.setTaskDecorator(ScheduledJobRun::carry);
+        executor.setRejectedExecutionHandler((r, e) -> {
+            log.warn("알림 발송 큐가 가득 찼습니다. 알림이 드랍됩니다.");
+            ScheduledJobRun.markFailed("알림 발송 — 대기열이 가득 차 버려졌다");
+        });
         executor.initialize();
 
         log.info("알림용 비동기 Executor 초기화 완료 - core: {}, max: {}, queue: {}",
@@ -139,13 +143,15 @@ public class AsyncConfig {
         executor.setQueueCapacity(10);
         executor.setKeepAliveSeconds(300);
         executor.setThreadNamePrefix("Crawler-");
+        executor.setTaskDecorator(ScheduledJobRun::carry);   // 08:30·15:38 재무 수집이 도중에 실패하면 그 회차의 배치 기록이 '실패'가 된다
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(60);
 
         // 큐가 가득 찼을 때 거부 (이미 작업 중이면 새 작업 시작 안함)
-        executor.setRejectedExecutionHandler((r, e) ->
-            log.warn("크롤링 작업 큐가 가득 찼습니다. 현재 진행 중인 작업이 완료될 때까지 기다려주세요.")
-        );
+        executor.setRejectedExecutionHandler((r, e) -> {
+            log.warn("크롤링 작업 큐가 가득 찼습니다. 현재 진행 중인 작업이 완료될 때까지 기다려주세요.");
+            ScheduledJobRun.markFailed("재무 데이터 수집 — 작업 대기열이 가득 차 시작하지 못했다");
+        });
 
         executor.initialize();
 

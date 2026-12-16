@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.*;
 import com.myplatform.backend.entity.RecommendationSnapshot;
 import com.myplatform.backend.entity.StockFinancialData;
@@ -215,6 +216,7 @@ public class RecommendationService {
                 }
             } catch (Exception e) {
                 log.error("[종합추천] 실시간 계산 실패: {}", e.getMessage());
+                ScheduledJobRun.markFailed("종합추천 계산", e);
             }
         }
 
@@ -265,9 +267,10 @@ public class RecommendationService {
     /**
      * 계산을 시작하거나 진행 중인 계산에 합류한다. 캐시 발행은 계산 스레드가 한 번만 한다 —
      * 누가 시작했든(백그라운드/크론) 결과와 부수효과가 같다. 결과가 필요한 호출자는 Future 를 기다린다.
+     * 크론이 시작한 계산이면 그 안의 실패가 크론의 배치 기록에 남는다({@code carry}).
      */
     java.util.concurrent.CompletableFuture<List<RecommendationDto>> startOrJoinCalculation() {
-        return calcFlight.startOrJoin(this::calculateAndPublish, task -> new Thread(task, "rec-calc").start());
+        return calcFlight.startOrJoin(this::calculateAndPublish, task -> new Thread(ScheduledJobRun.carry(task), "rec-calc").start());
     }
 
     /** {@code calculate()} + 캐시 발행. 실패는 로그 후 전파 — 합류자가 실패를 '빈 결과'로 읽지 않게(§4c). */
@@ -576,6 +579,7 @@ public class RecommendationService {
                 top5 = getTop5().getItems();
             } catch (Exception e) {
                 log.debug("[가격알림] TOP5 조회 실패: {}", e.getMessage());
+                ScheduledJobRun.markFailed("매수 후보 가격 알림 — 후보 조회", e);
                 return;
             }
             if (top5 == null || top5.isEmpty()) return;
@@ -587,6 +591,7 @@ public class RecommendationService {
                 priceMap = stockPriceService.getStockPrices(codes);
             } catch (Exception e) {
                 log.debug("[가격알림] 실시간 시세 조회 실패: {}", e.getMessage());
+                ScheduledJobRun.markFailed("매수 후보 가격 알림 — 시세 조회", e);
                 return;
             }
 
@@ -620,6 +625,7 @@ public class RecommendationService {
             }
         } catch (Exception e) {
             log.error("[가격알림] 처리 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("매수 후보 가격 알림", e);
         }
     }
 
@@ -639,7 +645,7 @@ public class RecommendationService {
                 rec.getStockName(), rec.getStockCode(),
                 currentPrice, currentRate, rec.getTotalScore()
         );
-        try { telegramService.sendSignal(tgMsg); } catch (Exception ignore) {}
+        try { telegramService.sendSignal(tgMsg); } catch (Exception e) { ScheduledJobRun.markFailed("매수 후보 가격 알림 — 텔레그램", e); }
 
         // 앱 알림 — N명 관리자 → 1회 배치 INSERT (saveAll)
         try {
@@ -653,6 +659,7 @@ public class RecommendationService {
             notificationService.createNotificationsForUsers(adminIds, notifType, title, body, link);
         } catch (Exception e) {
             log.debug("[가격알림] 앱 알림 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("매수 후보 가격 알림 — 앱 알림", e);
         }
         log.info("[가격알림] {} {} {}% 도달 (점수 {})",
                 rec.getStockName(), rec.getStockCode(), threshold, rec.getTotalScore());
@@ -690,6 +697,7 @@ public class RecommendationService {
             } catch (java.util.concurrent.TimeoutException e) {
                 log.warn("[상승가속알림] 계산이 {}분 안에 안 끝남 — 오늘 알림 스킵(다음 거래일 재시도)",
                         CALC_JOIN_TIMEOUT.toMinutes());
+                ScheduledJobRun.markFailed("상승 가속 알림 — 종합추천 계산이 " + CALC_JOIN_TIMEOUT.toMinutes() + "분 안에 안 끝났다");
                 return;
             }
             int scoredToday = cachedScoreMap != null ? cachedScoreMap.size() : 0;
@@ -697,6 +705,7 @@ public class RecommendationService {
                 // 기술 점수 없이 매긴 점수로 '가속'을 판정하지 않는다(2026-10-19) — 어제 스냅샷보다 낮게 나와 알림이 안 나가거나,
                 // 우연히 봉이 받아져 있던 종목만으로 판정된다.
                 log.info("[상승가속알림] 후보 {}종목 중 {}종목이 봉 노후로 기술 미채점 — 오늘 알림 스킵", scoredToday, lastTechnicalStale);
+                ScheduledJobRun.markFailed("상승 가속 알림 — 후보 " + scoredToday + "종목 중 " + lastTechnicalStale + "종목의 일봉이 오래됐다");
                 return;
             }
             if (todayList.isEmpty()) {
@@ -756,6 +765,7 @@ public class RecommendationService {
                 telegramService.sendSignal(msg.toString());
             } catch (Exception e) {
                 log.warn("[상승가속알림] 텔레그램 발송 실패: {}", e.getMessage());
+                ScheduledJobRun.markFailed("상승 가속 텔레그램 알림", e);
             }
 
             // 앱 알림 (관리자 사용자에게) — delta 같이 노출.
@@ -779,11 +789,13 @@ public class RecommendationService {
                         newStrongBuys.size(), admins.size());
             } catch (Exception e) {
                 log.warn("[상승가속알림] 앱 알림 실패: {}", e.getMessage());
+                ScheduledJobRun.markFailed("상승 가속 앱 알림", e);
             }
 
             lastAlertDate = today;
         } catch (Exception e) {
             log.error("[상승가속알림] 처리 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("상승 가속 알림", e);
         }
     }
 
@@ -798,6 +810,7 @@ public class RecommendationService {
                     log.info("[종합추천] 스냅샷 — {}, 저장·record 생략(scoreMap {}종목)", emptyResultNote(lastLiquidityStats), scoredCount);
                 } else {
                     log.warn("[종합추천] 스냅샷 — 입력 부족, 저장·record 생략. 과거 추천 재발행 금지(scoreMap {}종목)", scoredCount);
+                    ScheduledJobRun.markFailed("종합추천 스냅샷 — 입력이 부족해 저장하지 않았다(채점 " + scoredCount + "종목)");
                 }
                 return;
             }
@@ -862,7 +875,10 @@ public class RecommendationService {
                                 dto.getTotalScore(), dto.getCurrentPrice(),
                                 dto.getEarnings(), dto.getSupplyDemand(),
                                 dto.getTechnical(), dto.getSectorMomentum());
-                    } catch (Exception ignore) { /* 적중률 추적은 best-effort */ }
+                    } catch (Exception e) {
+                        // 적중률 추적은 best-effort — 스냅샷은 그대로 두되, 표본에서 빠졌다는 건 남긴다
+                        ScheduledJobRun.markFailed("시그널 기록", e);
+                    }
                 }
                 // 시세를 못 받은 후보가 조용히 미기록되면 표본이 "시세가 받아졌던 종목"으로 편향된다 — 침묵 대신
                 // warn 으로 관측 가능하게(§4c. countAbandonedPending 이 생존편향을 가시화한 것과 같은 원칙).
@@ -870,6 +886,8 @@ public class RecommendationService {
                 if (priceSkipped > 0) {
                     log.warn("[종합추천] 시그널 record 스킵 {}건 — 컷(55) 통과했으나 시세를 받지 못함"
                             + "(캐시에도 없고 조회도 실패). 이 크론의 signal_outcome 표본이 불완전합니다", priceSkipped);
+                    ScheduledJobRun.markFailedIfMost("시그널 기록 — 후보 시세 조회", priceSkipped,
+                            (int) result.stream().filter(d -> d.getTotalScore() >= 55).count());
                 }
             }
 
@@ -2264,6 +2282,7 @@ public class RecommendationService {
             }
         } catch (Exception e) {
             log.warn("[종합추천] AI전략 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("종합추천 AI 전략 점수", e);
         }
 
         // 폴백: AI전략 0개면 DB 스냅샷에서 복원
@@ -2319,6 +2338,7 @@ public class RecommendationService {
             }
         } catch (Exception e) {
             log.debug("[종합추천] 실적 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("종합추천 실적 점수", e);
         }
     }
 
@@ -2414,6 +2434,7 @@ public class RecommendationService {
             }
         } catch (Exception e) {
             log.warn("[종합추천] 수급 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("종합추천 수급 점수", e);
         }
         log.info("[종합추천] 수급: 연속(외국인{}건,기관{}건) + 당일상위 {}건", fc, ic, topBuy);
     }
@@ -2475,6 +2496,7 @@ public class RecommendationService {
             }
         } catch (Exception e) {
             log.warn("[종합추천] 섹터 로테이션 실패 — regime UNKNOWN(가중 미적용): {}", e.getMessage());
+            ScheduledJobRun.markFailed("종합추천 섹터 점수", e);
         }
 
         // 2. 등락률 — 전 종목 '마감 확정된 마지막 봉'의 등락률(2026-10-07, 사용자 결정 '추천으로'). 예전엔 후보 출처마다 시각이 달랐다:
@@ -2553,6 +2575,7 @@ public class RecommendationService {
             }
         } catch (Exception e) {
             log.warn("[종합추천] 섹터 등락률(확정 봉) 조회 실패 — 가점 없음: {}", e.getMessage());
+            ScheduledJobRun.markFailed("종합추천 섹터 등락률", e);
             return Map.of();
         }
         Map<String, SettledChange> out = new HashMap<>();
@@ -2583,6 +2606,7 @@ public class RecommendationService {
             historyMap = all.stream().collect(Collectors.groupingBy(StockPriceHistory::getStockCode));
         } catch (Exception e) {
             log.warn("[종합추천] priceHistory 일괄 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("종합추천 기술 점수 — 일봉 조회", e);
             historyMap = java.util.Collections.emptyMap();
         }
 
@@ -2803,6 +2827,7 @@ public class RecommendationService {
             priceMap = stockPriceService.getStockPricesFromCacheOnly(codes);
         } catch (Exception e) {
             log.warn("[종합추천] 시세 조회 실패 (교차검증 스킵): {}", e.getMessage());
+            ScheduledJobRun.markFailed("종합추천 교차검증 — 시세 조회", e);
             return; // 시세 조회 실패 시 교차검증 자체를 스킵 (기존 점수 유지)
         }
 
@@ -2814,6 +2839,7 @@ public class RecommendationService {
             historyByCode = all.stream().collect(Collectors.groupingBy(StockPriceHistory::getStockCode));
         } catch (Exception e) {
             log.warn("[종합추천] priceHistory 일괄 조회 실패 (교차검증 스킵): {}", e.getMessage());
+            ScheduledJobRun.markFailed("종합추천 교차검증 — 일봉 조회", e);
             return;
         }
 
@@ -3185,6 +3211,7 @@ public class RecommendationService {
             return result;
         } catch (Exception e) {
             log.error("[종합추천] DB로드 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("종합추천 저장분 조회", e);
             return Collections.emptyList();
         }
     }

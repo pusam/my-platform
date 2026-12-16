@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRuns;
 import com.myplatform.backend.entity.OvernightUsSnapshot;
 import com.myplatform.backend.repository.OvernightUsSnapshotRepository;
 import com.myplatform.backend.service.GlobalFuturesService.FuturesQuote;
@@ -365,5 +366,17 @@ class OvernightUsMarketServiceTest {
         java.util.Map<String, Object> view = new OvernightUsMarketService(futures, snapshotRepo, regimeProvider).getOvernightView();
 
         assertThat(view.get("asOf")).isEqualTo("10/20 05:00 (화) KST");
+    }
+
+    @Test
+    @DisplayName("배치 기록: 미국 휴장 다음 날(지수만 빔)은 '성공' — 지수와 VIX 를 하나도 못 받은 아침만 '실패'다(2026-12-17)")
+    void batchRecordTellsHolidayFromOutage() throws Exception {
+        when(snapshotRepo.findBySnapshotDate(any())).thenReturn(Optional.empty());
+        OvernightUsMarketService service = new OvernightUsMarketService(futures, snapshotRepo, regimeProvider);
+        usHolidayMorning(18.0);
+        assertThat(ScheduledJobRuns.failureOf(service::snapshotToday)).isNull();
+
+        when(futures.getFuturesQuote(org.mockito.ArgumentMatchers.anyString())).thenReturn(null);
+        assertThat(ScheduledJobRuns.failureOf(service::snapshotToday)).contains("하나도 못 받았다");
     }
 }

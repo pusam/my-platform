@@ -1,5 +1,6 @@
 package com.myplatform.backend.scheduler;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.service.EarningsDisclosureService;
 import com.myplatform.backend.service.MarketCalendarService;
 import com.myplatform.backend.service.SchedulerLockService;
@@ -49,6 +50,7 @@ public class EarningsDisclosureScheduler {
             log.info("=== [실적공시] 08:00 수집 완료: {}건 ===", collected);
         } catch (Exception e) {
             log.error("=== [실적공시] 08:00 수집 실패: {} ===", e.getMessage(), e);
+            ScheduledJobRun.markFailed("실적공시 수집", e);
         }
     }
 
@@ -74,6 +76,7 @@ public class EarningsDisclosureScheduler {
             log.info("=== [실적공시] 16:30 완료 - 수집: {}건, 알림: {}건 ===", collected, notified);
         } catch (Exception e) {
             log.error("=== [실적공시] 16:30 수집/알림 실패: {} ===", e.getMessage(), e);
+            ScheduledJobRun.markFailed("실적공시 수집·알림", e);
         }
     }
 

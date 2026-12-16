@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.NewsSummaryDto;
 import com.myplatform.backend.dto.PaperTradingDto.PortfolioItemDto;
 import com.myplatform.backend.dto.StockPriceDto;
@@ -73,6 +74,7 @@ public class PositionDropMonitorService {
             List<PortfolioItemDto> portfolio = realTradeService.tryGetPortfolio().orElse(null);
             if (portfolio == null) {
                 log.warn("[PositionDrop] KIS 실잔고 조회 실패 — 이번 회차 급락 감시 건너뜀(다음 회차 재시도)");
+                ScheduledJobRun.markFailed("보유 종목 급락 감시 — KIS 실잔고 조회 실패");
                 return;
             }
             if (portfolio.isEmpty()) return;
@@ -82,6 +84,7 @@ public class PositionDropMonitorService {
             }
         } catch (Exception e) {
             log.warn("[PositionDrop] 급락 감지 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("보유 종목 급락 감시", e);
         }
     }
 
@@ -113,6 +116,7 @@ public class PositionDropMonitorService {
                     item.getStockName(), code, rate);
         } catch (Exception e) {
             log.warn("[PositionDrop] {} 알림 실패: {}", code, e.getMessage());
+            ScheduledJobRun.markFailed("평가손실 알림", e);
         }
     }
 

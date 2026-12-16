@@ -30,6 +30,16 @@
 
 덧붙임(2026-12-16): 배치 모니터(`ScheduledJobMonitorAspect` → `batch_job_execution` → 배치 화면·23:30 헬스체크)는 **예외가 나온 실행만** FAILED 로 적는다 — 예약 작업이 실패를 로그만 남기고 삼키면 '성공'이 된다. 실패는 로그 뒤 다시 던질 것(스케줄러가 받으므로 다음 회차는 그대로 돈다). 실행 시각이 둘 이상인 메서드는 컴파일러가 `@Schedules` 로 묶어 조건에 안 걸렸다 — 장중 추천 스냅샷·주도주 목록·금·은 시세가 기록에 없었고, 게다가 넷 다 실패를 삼키고 있었다. 알림에 싣는 실패 사유는 `TelegramNotificationService.escapeHtml` 을 거친다(`<html>` 이 섞이면 보고가 통째로 거절된다). 회귀 `ScheduledJobMonitorAspectTest`·`BatchJobMonitorServiceTest`·`LeaderStockServiceTest`·`RecommendationClosingSnapshotRecordTest`.
 
+정정(2026-12-17): '다시 던질 것'만으로는 안 됐다 — 예약 작업과 그 작업이 부르는 메서드의 catch 122곳 중 115곳이 로그만 남겼고, 대부분은 던지면 남은 단계가 멈추거나 앞에서 저장한 것이 트랜잭션과 함께 되돌려진다. 그래서 실패를 잡은 자리에서 `ScheduledJobRun.markFailed(무엇, 예외)` 를 부른다 — 작업의 흐름·트랜잭션은 그대로, 배치 기록만 '실패'가 되고 예약 작업이 아닌 호출(부팅·화면·수동)에선 아무 일도 하지 않는다. 지킬 것:
+
+- **실패 = 그 회차가 할 일을 못 했다**(출처가 거절, 저장·발송 못 함, 추천 계산의 한 축이 통째로 빠짐). 종목 몇 개를 못 받은 건 실패가 아니고 절반을 넘으면 실패다(`markFailedIfMost`). 휴장일·후보 0건처럼 할 일이 없던 회차는 성공이다. **정상인 날에도 나오는 일을 '실패'로 적지 말 것** — 09:30 무렵까지 빈 기관 수급, DART 에 없는 ETF 의 공시 미확인, 미국 휴장 다음 날의 빈 지수는 실패가 아니다(매일 뜨는 실패는 아무도 안 본다).
+- 다른 스레드로 넘기는 일은 `ScheduledJobRun.carry` 로 감싼다(`notificationExecutor`·`crawlerExecutor` 는 이미 TaskDecorator 로 — 텔레그램을 못 보냈거나 재무 수집이 도중에 멈추면 그 작업의 기록이 '실패'로 고쳐진다). 재무 수집 도중 서버가 재시작되면 크론 행은 '성공'으로 남는다(크론 메서드는 바로 끝난다 — 알려진 한계).
+- `ScheduledJobMonitorAspect` 의 `@Order(0)` 을 떼지 말 것 — 트랜잭션 안쪽에서 돌면 되돌려진 작업의 기록도 같이 되돌려져 '기록 없음'이 된다.
+- 23:30 보고는 작업마다 한 줄로 묶고(몇 번·언제·마지막 사유) 마지막 실패 뒤의 회차가 성공했으면 그렇게 말한다(`BatchJobMonitorService.appendFailures`). 작업은 이름이 아니라 클래스 + 이름으로 가른다 — 'Collect Morning' 처럼 이름이 같은 작업이 세 쌍 있다.
+- 로그만 남기는 catch 를 새로 쓰면 `ScheduledJobFailureReportTest` 가 실패한다(소스를 읽어 센다 — 예외로 둘 자리는 이유와 함께 그 테스트의 `ALLOWED` 에).
+
+회귀 `ScheduledJobFailureReportTest`·`ScheduledJobRunTest`·`ScheduledJobMonitorTransactionTest`·`BatchJobMonitorServiceTest`·`InterruptedBatchRunCloserTest`, 작업별 동작은 각 서비스 테스트의 '배치 기록:' 항목.
+
 #### §5.10
 
 - **백엔드 jar 에는 화면이 없다 — 화면은 nginx + `frontend/dist`(2026-10-02)**: CI 는 `bootJar -PskipFrontend` 로 jar 를 만들고, nginx 가 `/`·`/assets/` 를 `frontend/dist` 에서 직접 서빙하며 백엔드로는 `/api/**` 만 보낸다(백엔드 8080 은 127.0.0.1 바인드). 그런데 `backend/src/main/resources/static/` 에 **손으로 커밋된 2026-03-16 빌드 59파일**이 있어 운영 jar 에 실렸고, localhost:8080 의 비-API 경로(`SpaController`·`WebMvcConfig` 폴백)로 반년 묵은 화면을 내고 있었다(그날 은퇴한 기간 수집 호출도 그 안에 남아 있었다) — 지웠고 `.gitignore` 로 막았다(`BackendStaticBundleRetiredTest`). 로컬에서 백엔드 하나로 화면까지 띄우려면 `-PskipFrontend` 없이 빌드할 것 — `copyFrontend` 가 새 빌드를 `build/resources/main/static` 으로 넣는다. **src 로 복사·커밋하지 말 것**(화면 출처가 두 벌이 된다). 정적 파일이 없을 때 SPA 폴백은 404 다(`WebMvcConfig.resolveSpaResource` — 예전엔 없는 index.html 을 돌려 응답 쓰기에서 500).

@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.StockPriceDto;
 import com.myplatform.backend.dto.WatchlistDto;
 import com.myplatform.backend.entity.StockWatchlist;
@@ -151,6 +152,7 @@ public class WatchlistService {
                     allCodes.stream().distinct().collect(Collectors.toList()));
         } catch (Exception e) {
             log.warn("[Watchlist] 시세 일괄 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("관심종목 시세 일괄 조회", e);
             priceMap = java.util.Collections.emptyMap();
         }
 
@@ -230,6 +232,7 @@ public class WatchlistService {
                 }
             } catch (Exception e) {
                 log.warn("관심종목 알림 체크 실패: {} - {}", item.getStockCode(), e.getMessage());
+                ScheduledJobRun.markFailed("관심종목 알림 확인 " + item.getStockCode(), e);
             }
         }
         if (!toTrigger.isEmpty()) watchlistRepository.saveAll(toTrigger);

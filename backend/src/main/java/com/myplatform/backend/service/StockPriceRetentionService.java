@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -149,6 +150,7 @@ public class StockPriceRetentionService {
         if (!retentionDaysValid()) {
             log.warn("[시세 보존] 보존 기간 {}일이 허용 범위 {}~{}일 밖 — 이번 회차는 지우지 않는다",
                     retentionDays, MIN_RETENTION_DAYS, MAX_RETENTION_DAYS);
+            ScheduledJobRun.markFailed("시세 보존 — 보존 기간 " + retentionDays + "일이 허용 범위 밖이라 지우지 않았다");
             return new Report(null, 0, 0, 0, null, null, "기간 범위 밖", 0);
         }
         LocalDateTime cutoff = startedAt.minusDays(retentionDays);

@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.NewsSummaryDto;
 import com.myplatform.backend.entity.NewsSummary;
 import com.myplatform.backend.repository.NewsSummaryRepository;
@@ -188,6 +189,7 @@ public class NewsService {
         log.info("=== 경제 뉴스 수집 및 요약 시작 ===");
 
         List<RssItem> allItems = new ArrayList<>();
+        int failedFeeds = 0;
 
         // 각 RSS 피드에서 뉴스 수집
         for (String feedUrl : RSS_FEEDS) {
@@ -197,8 +199,11 @@ public class NewsService {
                 log.info("RSS 피드 수집 완료: {} ({}건)", feedUrl, items.size());
             } catch (Exception e) {
                 log.error("RSS 피드 수집 실패: {}", feedUrl, e);
+                failedFeeds++;
             }
         }
+
+        ScheduledJobRun.markFailedIfMost("뉴스 피드", failedFeeds, RSS_FEEDS.length);
 
         // 투자 관련 뉴스만 필터링
         List<RssItem> filteredItems = allItems.stream()
@@ -209,6 +214,7 @@ public class NewsService {
         // 최대 maxArticles개 뉴스만 요약 (AI 부하 고려)
         int count = 0;
         int duplicates = 0;
+        int failedSaves = 0;
 
         for (RssItem item : filteredItems) {
             if (count >= maxArticles) break;
@@ -243,8 +249,10 @@ public class NewsService {
 
             } catch (Exception e) {
                 log.error("뉴스 저장 실패: {}", item.title, e);
+                failedSaves++;
             }
         }
+        ScheduledJobRun.markFailedIfMost("뉴스 저장", failedSaves, count + failedSaves);
 
         log.info("=== 경제 뉴스 수집 및 요약 완료 ({}건, 중복 {}건 건너뜀) ===", count, duplicates);
     }

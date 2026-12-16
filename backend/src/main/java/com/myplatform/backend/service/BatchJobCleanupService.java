@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.repository.BatchJobExecutionRepository;
 import com.myplatform.backend.repository.InvestorIntradaySnapshotRepository;
 import com.myplatform.backend.repository.MarketIndicatorSnapshotRepository;
@@ -67,18 +68,21 @@ public class BatchJobCleanupService {
             log.info("투자자 분봉 스냅샷 정리 완료 (기준: 30일 이전)");
         } catch (Exception e) {
             log.warn("투자자 스냅샷 정리 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("투자자 스냅샷 정리", e);
         }
         try {
             marketIndicatorSnapshotRepo.deleteBySnapshotDateBefore(today.minusDays(90));
             log.info("시장 지표 스냅샷 정리 완료 (기준: 90일 이전)");
         } catch (Exception e) {
             log.warn("시장 지표 스냅샷 정리 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("시장 지표 스냅샷 정리", e);
         }
         try {
             recommendationSnapshotRepo.deleteOlderThan(LocalDateTime.now().minusDays(30));
             log.info("추천 스냅샷 정리 완료 (기준: 30일 이전)");
         } catch (Exception e) {
             log.warn("추천 스냅샷 정리 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("추천 스냅샷 정리", e);
         }
     }
 }

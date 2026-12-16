@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.AiAnalysisResponseDto;
 import com.myplatform.backend.dto.AiStockRecommendationDto;
 import com.myplatform.backend.dto.ConsecutiveBuyDto;
@@ -189,6 +190,7 @@ public class AiStockAnalysisService {
                     .collect(Collectors.toMap(ConsecutiveBuyDto::getStockCode, c -> c, (a, b) -> a));
 
             List<AiStockRecommendationDto> allRecommendations = new ArrayList<>();
+            int failed = 0;
 
             for (String stockCode : stockCodes) {
                 StockPriceDto priceDto = priceMap.get(stockCode);
@@ -211,8 +213,10 @@ public class AiStockAnalysisService {
                     }
                 } catch (Exception e) {
                     log.warn("종목 분석 실패: {} - {}", stockCode, e.getMessage());
+                    failed++;
                 }
             }
+            ScheduledJobRun.markFailedIfMost("AI 종목 분석", failed, priceMap.size());
 
             // 4. 점수순 정렬
             allRecommendations.sort((a, b) -> b.getTotalScore().compareTo(a.getTotalScore()));
@@ -283,6 +287,7 @@ public class AiStockAnalysisService {
 
         } catch (Exception e) {
             log.error("AI 분석 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("AI 종목 분석", e);
         }
     }
 
@@ -306,7 +311,9 @@ public class AiStockAnalysisService {
             else return;
             outcome.record(signalType, rec.getStockCode(), rec.getStockName(),
                     score, priceDto.getCurrentPrice());
-        } catch (Exception ignore) { /* best-effort */ }
+        } catch (Exception e) {
+            ScheduledJobRun.markFailed("AI 시그널 기록", e);   // 분석·화면은 그대로(best-effort)
+        }
     }
 
     /**
@@ -865,6 +872,7 @@ public class AiStockAnalysisService {
             }
         } catch (Exception e) {
             log.warn("시장 지표 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("AI 종목 분석 — 시장 지표", e);
         }
 
         return AiAnalysisResponseDto.MarketIndicators.builder()

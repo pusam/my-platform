@@ -1,5 +1,6 @@
 package com.myplatform.backend.scheduler;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.service.MarketCalendarService;
 import com.myplatform.backend.service.OvernightUsMarketService;
 import com.myplatform.backend.service.SchedulerLockService;
@@ -44,6 +45,7 @@ public class OvernightUsSnapshotScheduler {
             overnightUsMarketService.snapshotToday();
         } catch (Exception e) {
             log.error("[간밤미국장] 일일 스냅샷 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("간밤 미국장 스냅샷", e);
         }
     }
 }

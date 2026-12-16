@@ -1,5 +1,6 @@
 package com.myplatform.backend.scheduler;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.repository.StockFinancialDataRepository;
 import com.myplatform.backend.service.AsyncCrawlerService;
 import com.myplatform.backend.service.MarketCalendarService;
@@ -70,6 +71,7 @@ public class FinancialDataScheduler {
         } catch (Exception e) {
             log.error("[배치] 아침 수집 시작 실패: {}", e.getMessage(), e);
             batchMonitor.alertFailure("재무데이터_아침수집", e.getMessage());
+            ScheduledJobRun.markFailed("재무 데이터 수집 시작", e);
         }
     }
 
@@ -101,6 +103,7 @@ public class FinancialDataScheduler {
         } catch (Exception e) {
             log.error("[배치] 오후 수집 시작 실패: {}", e.getMessage(), e);
             batchMonitor.alertFailure("재무데이터_오후수집", e.getMessage());
+            ScheduledJobRun.markFailed("재무 데이터 수집 시작", e);
         }
     }
 

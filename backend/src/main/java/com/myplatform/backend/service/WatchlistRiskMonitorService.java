@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.RiskAnalysisDto;
 import com.myplatform.backend.dto.StockPriceDto;
 import com.myplatform.backend.entity.AlertHistory;
@@ -91,6 +92,7 @@ public class WatchlistRiskMonitorService {
             priceMap = stockPriceService.getStockPrices(new ArrayList<>(uniqueCodes));
         } catch (Exception e) {
             log.warn("[리스크모니터] 시세 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("관심종목 리스크 감시 — 시세 조회", e);
             return Collections.emptyList();
         }
 

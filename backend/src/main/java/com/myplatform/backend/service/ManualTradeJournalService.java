@@ -1,6 +1,7 @@
 package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.config.SectorStockConfig;
 import com.myplatform.backend.dto.ManualJournalSectorExposureDto;
 import com.myplatform.backend.dto.ManualJournalStatsDto;
@@ -248,6 +249,7 @@ public class ManualTradeJournalService {
         log.info("[수동저널] 평가 대상 {}건 (buyAt < {})", pending.size(), cutoff);
         BigDecimal kospiNow = fetchKospiPriceQuiet();   // 모든 건에 동일 시점 BM
         int evaluated = 0;
+        int failed = 0;
         for (ManualTradeJournal j : pending) {
             try {
                 StockPriceDto current = stockPriceService.getStockPrice(j.getStockCode());
@@ -263,8 +265,10 @@ public class ManualTradeJournalService {
                 evaluated++;
             } catch (Exception e) {
                 log.debug("[수동저널] 평가 실패 id={}: {}", j.getId(), e.getMessage());
+                failed++;
             }
         }
+        ScheduledJobRun.markFailedIfMost("수동 저널 평가", failed, pending.size());
         log.info("[수동저널] 평가 완료 {}/{} (BM alpha: {})",
                 evaluated, pending.size(), kospiNow != null ? "활성" : "비활성(폴백)");
     }

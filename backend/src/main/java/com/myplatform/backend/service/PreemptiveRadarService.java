@@ -2,6 +2,7 @@ package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.EarningSurpriseDto;
 import com.myplatform.backend.dto.NewsSummaryDto;
 import com.myplatform.backend.entity.NewsSummary;
@@ -172,6 +173,7 @@ public class PreemptiveRadarService {
     public List<LargeHoldingDto> detectLargeHoldings() {
         if (dartApiKey == null || dartApiKey.isEmpty()) {
             log.warn("[선점레이더] DART API 키 미설정 — 대량보유 공시 조회 불가");
+            ScheduledJobRun.markFailed("대량보유 공시 — DART 키가 없다");
             return Collections.emptyList();
         }
 
@@ -186,10 +188,18 @@ public class PreemptiveRadarService {
                     dartApiKey, weekAgo, today);
 
             ResponseEntity<String> response = restTemplate.getForEntity(url, String.class);
-            if (response.getBody() == null) return results;
+            if (response.getBody() == null) {
+                ScheduledJobRun.markFailed("대량보유 공시 — DART 응답이 비었다");
+                return results;
+            }
 
             JsonNode root = objectMapper.readTree(response.getBody());
-            if (!"000".equals(root.path("status").asText())) return results;
+            String status = root.path("status").asText();
+            if (!"000".equals(status)) {
+                // 013 = 조회된 자료 없음(정상 응답)
+                if (!"013".equals(status)) ScheduledJobRun.markFailed("대량보유 공시 — DART 응답 " + status);
+                return results;
+            }
 
             JsonNode list = root.path("list");
             if (!list.isArray()) return results;
@@ -211,6 +221,7 @@ public class PreemptiveRadarService {
             }
         } catch (Exception e) {
             log.error("[선점레이더] DART 대량보유 조회 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("대량보유 공시", e);
         }
 
         return results;

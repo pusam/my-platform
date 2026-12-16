@@ -2,6 +2,7 @@ package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.myplatform.backend.aspect.ScheduledJobRuns;
 import com.myplatform.backend.dto.StockPriceDto;
 import com.myplatform.backend.entity.StockPrice;
 import com.myplatform.backend.repository.StockPriceRepository;
@@ -15,6 +16,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.RestTemplate;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -201,6 +203,19 @@ class StockPriceMissingQuoteTest {
 
             assertThat(fetchKis()).isNull();
         }
+    }
+
+    @Test
+    @DisplayName("배치 기록: 일괄 시세를 절반 넘게 못 받은 회차는 '실패'다 — 한두 종목을 못 받은 건 실패가 아니다(2026-12-17)")
+    void mostlyMissingBatchIsReported() throws Exception {
+        when(kisService.isConfigured()).thenReturn(true);
+        when(kisService.isTokenAvailable()).thenReturn(true);
+        when(kisService.getStockPrice("005930")).thenReturn(quote("72000", "1100", "1.55", "1234567", "삼성전자"));
+        when(kisService.getStockPrice("000660")).thenReturn(quote("210000", "-500", "-0.24", "765432", "SK하이닉스"));
+
+        assertThat(ScheduledJobRuns.failureOf(() -> service.getStockPrices(List.of("005930", "000660", CODE)))).isNull();
+        assertThat(ScheduledJobRuns.failureOf(() -> service.getStockPrices(List.of(CODE, "888888"))))
+                .isEqualTo("시세 일괄 조회 — 2건 중 2건 실패");
     }
 
     // ==================== 저장된 0원도 시세가 아니다 ====================

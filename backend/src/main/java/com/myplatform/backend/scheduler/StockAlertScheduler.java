@@ -1,5 +1,6 @@
 package com.myplatform.backend.scheduler;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.service.CompositeAlertService;
 import com.myplatform.backend.service.EarningSurpriseService;
 import com.myplatform.backend.service.MarketCalendarService;
@@ -96,6 +97,7 @@ public class StockAlertScheduler {
             morningBriefingService.sendMorningBriefing();
         } catch (Exception e) {
             log.error("모닝 브리핑 발송 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("모닝 브리핑", e);
         }
     }
 
@@ -127,6 +129,7 @@ public class StockAlertScheduler {
 
         } catch (Exception e) {
             log.error("장 마감 후 알림 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("장 마감 후 시장 지표 수집·알림", e);
         }
     }
 
@@ -160,6 +163,7 @@ public class StockAlertScheduler {
 
         } catch (Exception e) {
             log.error("아침 알림 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("아침 알림", e);
         }
     }
 
@@ -187,6 +191,7 @@ public class StockAlertScheduler {
             watchlistService.checkWatchlistAlerts();
         } catch (Exception e) {
             log.error("관심종목 알림 체크 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("관심종목 알림 확인", e);
         }
     }
 
@@ -208,6 +213,7 @@ public class StockAlertScheduler {
             compositeAlertService.checkCompositeSignals();
         } catch (Exception e) {
             log.error("복합 조건 알림 체크 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("복합 조건 알림 확인", e);
         }
     }
 
@@ -230,6 +236,7 @@ public class StockAlertScheduler {
             log.info("=== 어닝 서프라이즈 주간 알림 완료 ===");
         } catch (Exception e) {
             log.error("어닝 서프라이즈 알림 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("어닝 서프라이즈 알림", e);
         }
     }
 
@@ -251,8 +258,10 @@ public class StockAlertScheduler {
         try {
             ShortSellingTradeService.CollectionStatus status = shortSellingTradeService.collect();
             log.info("=== 공매도 거래 비중 수집 (18:30) — {} ===", status.message());
+            if (!status.ok()) ScheduledJobRun.markFailed("공매도 거래 비중 — " + status.message());
         } catch (Exception e) {
             log.error("공매도 거래 비중 수집 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("공매도 거래 비중 수집", e);
         }
     }
 
@@ -276,6 +285,7 @@ public class StockAlertScheduler {
             log.info("=== 공매도 경보 발송 완료 ===");
         } catch (Exception e) {
             log.error("공매도 경보 발송 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("공매도 경보", e);
         }
     }
 

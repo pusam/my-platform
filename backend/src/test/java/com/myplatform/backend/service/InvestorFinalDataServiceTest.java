@@ -2,6 +2,7 @@ package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.myplatform.backend.aspect.ScheduledJobRuns;
 import com.myplatform.backend.entity.InvestorDailyTrade;
 import com.myplatform.backend.entity.InvestorStockDaily;
 import com.myplatform.backend.repository.InvestorDailyTradeRepository;
@@ -387,5 +388,15 @@ class InvestorFinalDataServiceTest {
     void nullBodySafe() throws Exception {
         JsonNode empty = M.readTree("{\"rt_cd\":\"0\"}");
         assertThat(InvestorFinalRows.parse(empty).unitKnown()).isTrue();
+    }
+
+    @Test
+    @DisplayName("배치 기록: 종목이 모자라 순위를 못 만든 회차는 '실패', 다 받은 회차는 '성공'이다(2026-12-17)")
+    void batchRecordSaysWhetherTodaysRankingWasMade() throws Exception {
+        stocks(299);
+        assertThat(ScheduledJobRuns.failureOf(service::afterClose)).contains("수급 확정치").contains("299종목");
+
+        stocks(320);
+        assertThat(ScheduledJobRuns.failureOf(service::afterClose)).isNull();
     }
 }

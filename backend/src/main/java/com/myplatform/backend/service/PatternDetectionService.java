@@ -1,6 +1,7 @@
 package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.entity.PatternDetection;
 import com.myplatform.backend.entity.StockPriceHistory;
 import com.myplatform.backend.repository.PatternDetectionRepository;
@@ -85,6 +86,7 @@ public class PatternDetectionService {
             log.info("[패턴감지] shadow 배치 완료 — 신규 기록 {}건, 수익률 평가 {}건", recorded, evaluated);
         } catch (Exception e) {
             log.error("[패턴감지] shadow 배치 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("차트 패턴 감지", e);
         }
     }
 
@@ -103,6 +105,7 @@ public class PatternDetectionService {
         }
 
         int recorded = 0;
+        int failed = 0;
         CandlePatternDetector.RejectionStats stats = new CandlePatternDetector.RejectionStats();
         for (Map.Entry<String, List<StockPriceHistory>> e : byCode.entrySet()) {
             List<StockPriceHistory> rowsDesc = e.getValue();
@@ -111,12 +114,14 @@ public class PatternDetectionService {
                 detections = CandlePatternDetector.detectRecent(rowsDesc, RECENT_CONFIRM_BARS, stats);
             } catch (Exception ex) {
                 log.warn("[패턴감지] 감지 실패({}) — 스킵: {}", e.getKey(), ex.getMessage());
+                failed++;
                 continue;
             }
             for (CandlePatternDetector.Detection d : detections) {
                 if (saveDetection(e.getKey(), rowsDesc.get(0).getStockName(), d)) recorded++;
             }
         }
+        ScheduledJobRun.markFailedIfMost("차트 패턴 감지", failed, byCode.size());
         // sanity 집계 — 감지 0건 지속/특정 사유 100% 기각(=임계 사망) 조기 발견용(첫 주 임계 1차 조정 근거).
         // 위치필터(MA/신고가) 대량 기각은 정상 — 그 아래 단계 도달 수가 봐야 할 숫자.
         log.info("[패턴감지] 기각 집계 — 후보 {}건({}종목 × 최근 {}봉 × 2패턴), 사유별: {}",

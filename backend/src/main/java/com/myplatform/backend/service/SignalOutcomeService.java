@@ -1,6 +1,7 @@
 package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.SignalAccuracyDto;
 import com.myplatform.backend.dto.SignalAccuracyDto.SignalStat;
 import com.myplatform.backend.dto.SignalCompareDto;
@@ -403,6 +404,7 @@ public class SignalOutcomeService {
         // KOSPI 현재가 한 번 조회 (모든 outcome에 동일 시점) — phase 20 alpha 계산.
         BigDecimal kospiNow = fetchKospiPriceQuiet();
         int evaluated = 0;
+        int failed = 0;
         for (SignalOutcome outcome : pending) {
             try {
                 StockPriceDto current = stockPriceService.getStockPrice(outcome.getStockCode());
@@ -447,10 +449,13 @@ public class SignalOutcomeService {
                 // debug 로 삼키면 원인 없이 "평가 완료" 로그만 남으므로 ERROR 로 노출.
                 log.error("[SignalOutcome] 저장 실패 id={} — 이번 배치 전체 롤백 가능: {}",
                         outcome.getId(), e.getMessage(), e);
+                ScheduledJobRun.markFailed("시그널 평가 저장", e);
             } catch (Exception e) {
                 log.debug("[SignalOutcome] 평가 실패 id={}: {}", outcome.getId(), e.getMessage());
+                failed++;
             }
         }
+        ScheduledJobRun.markFailedIfMost("시그널 평가", failed, pending.size());
         if (pending.size() >= MAX_EVAL_PER_RUN) {
             log.warn("[SignalOutcome] 평가 상한({}) 도달 — 잔여 백로그는 다음 실행에서 처리", MAX_EVAL_PER_RUN);
         }
@@ -524,11 +529,13 @@ public class SignalOutcomeService {
                             scaled.toPlainString(), alphas.size()));
                 } catch (Exception e) {
                     log.debug("[SignalOutcome] alpha 헬스 텔레그램 발송 실패: {}", e.getMessage());
+                    ScheduledJobRun.markFailed("강력 매수 성적 알림", e);
                 }
             }
             lastAlphaAlertDate = today;
         } catch (Exception e) {
             log.debug("[SignalOutcome] STRONG_BUY 헬스 체크 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("강력 매수 성적 점검", e);
         }
     }
 

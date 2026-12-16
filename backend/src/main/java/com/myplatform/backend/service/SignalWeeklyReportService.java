@@ -1,6 +1,7 @@
 package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.WeeklySignalAccuracyDto;
 import com.myplatform.backend.dto.WeeklySignalAccuracyDto.CategoryTrend;
 import com.myplatform.backend.entity.SignalOutcome;
@@ -156,6 +157,7 @@ public class SignalWeeklyReportService {
             }
         } catch (Exception e) {
             log.error("[주간측정] 주간 예측력 리포트 생성 실패({}): {}", triggeredBy, e.getMessage(), e);
+            ScheduledJobRun.markFailed("주간 예측력 리포트", e);
         }
     }
 
@@ -268,6 +270,7 @@ public class SignalWeeklyReportService {
             telegram.sendBriefing(buildTelegramSummary(dto, priorSupplyInverted, supplyInverted, gateSectionQuiet()));
         } catch (Exception e) {
             log.warn("[주간측정] 텔레그램 요약 발송 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("주간 리포트 — 텔레그램 요약", e);
         }
     }
 
@@ -291,6 +294,7 @@ public class SignalWeeklyReportService {
             }
         } catch (Exception e) {
             log.warn("[주간측정] 추천 게이트 집계 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("주간 리포트 — 추천 게이트 집계", e);
             recoFailure = "집계 실패(" + e.getClass().getSimpleName() + ")";
         }
         BotPerformanceService.BotGateSummary bot = null;
@@ -301,6 +305,7 @@ public class SignalWeeklyReportService {
             else bot = svc.trustGateSummary();
         } catch (Exception e) {
             log.warn("[주간측정] 봇 게이트 집계 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("주간 리포트 — 봇 게이트 집계", e);
             botFailure = "집계 실패(" + e.getClass().getSimpleName() + ")";
         }
         return gateSection(reco, boundary, recoFailure, bot, botFailure);
@@ -414,6 +419,7 @@ public class SignalWeeklyReportService {
             return objectMapper.writeValueAsString(dto);
         } catch (Exception e) {
             log.warn("[주간측정] reportJson 직렬화 실패: {}", e.getMessage());
+            ScheduledJobRun.markFailed("주간 리포트 — 저장 내용", e);
             return null;
         }
     }

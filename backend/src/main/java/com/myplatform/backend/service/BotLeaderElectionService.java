@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -107,6 +108,7 @@ public class BotLeaderElectionService {
             // fail-CLOSED: Redis 장애 시 리더 자격 포기 → 봇 주문 중단
             if (leader) log.warn("[BotLeader] Redis 예외 — 리더 자격 포기(fail-closed): {}", e.getMessage());
             leader = false;
+            ScheduledJobRun.markFailed("봇 리더 확인(Redis)", e);
         }
     }
 
