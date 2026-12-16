@@ -14,7 +14,12 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -100,16 +105,7 @@ public class BatchJobMonitorService {
         }
 
         if (!failedJobs.isEmpty()) {
-            sb.append(String.format("\n🚨 <b>실패 작업 (%d건)</b>\n", failedJobs.size()));
-            for (BatchJobExecution job : failedJobs) {
-                String time = job.getStartedAt().format(DateTimeFormatter.ofPattern("HH:mm"));
-                String errorSnippet = job.getErrorMessage() != null
-                        ? job.getErrorMessage().substring(0, Math.min(80, job.getErrorMessage().length()))
-                        : "에러 메시지 없음";
-                // 사유에 '<'·'&' 가 섞이면(외부 서버의 오류 페이지) 텔레그램이 보고를 통째로 거절한다 — 자른 뒤에 바꾼다(2026-12-16)
-                sb.append(String.format("  • <b>%s</b> (%s)\n    → %s\n", job.getJobName(), time,
-                        TelegramNotificationService.escapeHtml(errorSnippet)));
-            }
+            appendFailures(sb, failedJobs, todayStart);
         }
 
         if (!stuckJobs.isEmpty()) {
@@ -128,6 +124,56 @@ public class BatchJobMonitorService {
 
         telegramService.sendMessage(sb.toString());
         log.info("일일 헬스체크 알림 발송 - 전체: {}, 성공: {}, 실패: {}", totalCount, successCount, failedCount);
+    }
+
+    /** 실패 목록을 여기까지만 쓴다 — 텔레그램 한 통은 4,096자, 넘으면 보고가 통째로 거절된다. */
+    private static final int FAILURE_LIST_MAX_CHARS = 3_200;
+
+    /**
+     * 실패한 작업 — 작업마다 한 줄(몇 번·언제·마지막 사유). 자주 도는 작업이 잠깐 막히면 같은 실패가 여러 건이라 묶어서 적고,
+     * 마지막 실패 뒤의 회차가 성공했으면 그렇게 말한다(2026-12-17). 아직 성공하지 못한 작업이 먼저 온다.
+     */
+    private void appendFailures(StringBuilder sb, List<BatchJobExecution> failedJobs, LocalDateTime todayStart) {
+        Map<String, List<BatchJobExecution>> byJob = failedJobs.stream()      // 최신순 그대로 — 묶음의 첫 행이 마지막 실패다
+                .collect(Collectors.groupingBy(job -> jobKey(job.getJobClass(), job.getJobName()), LinkedHashMap::new, Collectors.toList()));
+        Map<String, LocalDateTime> lastSuccess = new HashMap<>();
+        Set<String> names = failedJobs.stream().map(BatchJobExecution::getJobName).collect(Collectors.toSet());
+        for (Object[] row : repository.findLastSuccessStart(todayStart, names)) {
+            lastSuccess.put(jobKey(row[0], row[1]), (LocalDateTime) row[2]);
+        }
+        List<List<BatchJobExecution>> jobs = new ArrayList<>();
+        List<List<BatchJobExecution>> recovered = new ArrayList<>();
+        byJob.forEach((job, runs) -> {
+            LocalDateTime success = lastSuccess.get(job);
+            (success != null && success.isAfter(runs.get(0).getStartedAt()) ? recovered : jobs).add(runs);
+        });
+        int stillFailing = jobs.size();
+        jobs.addAll(recovered);
+
+        DateTimeFormatter hhmm = DateTimeFormatter.ofPattern("HH:mm");
+        sb.append(String.format("\n🚨 <b>실패 작업 (%d개)</b>\n", jobs.size()));
+        for (int i = 0; i < jobs.size(); i++) {
+            if (sb.length() > FAILURE_LIST_MAX_CHARS) {
+                sb.append(String.format("  • 외 %d개 — 배치 화면에서 확인\n", jobs.size() - i));
+                break;
+            }
+            BatchJobExecution latest = jobs.get(i).get(0);
+            int times = jobs.get(i).size();
+            String when = latest.getStartedAt().format(hhmm);
+            if (times > 1) when = jobs.get(i).get(times - 1).getStartedAt().format(hhmm) + "~" + when + " · " + times + "번";
+            if (i >= stillFailing) when += " · 그 뒤 회차는 성공";
+            String errorSnippet = latest.getErrorMessage() != null
+                    ? latest.getErrorMessage().substring(0, Math.min(80, latest.getErrorMessage().length()))
+                    : "에러 메시지 없음";
+            // 사유에 '<'·'&' 가 섞이면(외부 서버의 오류 페이지) 텔레그램이 보고를 통째로 거절한다 — 자른 뒤에 바꾼다(2026-12-16)
+            sb.append(String.format("  • <b>%s</b> (%s)\n    → %s\n", latest.getJobName(), when,
+                    TelegramNotificationService.escapeHtml(errorSnippet)));
+        }
+    }
+
+    /** 같은 작업인가 — 이름만 보면 다른 클래스의 같은 이름(실적공시·재무의 'Collect Morning')이 한 작업으로 섞인다. */
+    private static String jobKey(Object jobClass, Object jobName) {
+        return jobClass + "#" + jobName;
     }
 
     /**

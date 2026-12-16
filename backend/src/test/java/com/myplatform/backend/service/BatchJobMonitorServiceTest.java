@@ -84,4 +84,69 @@ class BatchJobMonitorServiceTest {
         verify(repository).save(row.capture());
         assertThat(row.getValue().getErrorMessage()).isEqualTo(GATEWAY_ERROR);
     }
+
+    private static BatchJobExecution failed(String job, int hour, int minute, String reason) {
+        return failed("x.Job", job, hour, minute, reason);
+    }
+
+    private static BatchJobExecution failed(String jobClass, String job, int hour, int minute, String reason) {
+        return BatchJobExecution.builder().jobClass(jobClass).jobName(job).status("FAILED")
+                .startedAt(LocalDateTime.of(2026, 12, 17, hour, minute)).errorMessage(reason).build();
+    }
+
+    private String dailyReport(List<BatchJobExecution> failures, List<Object[]> lastSuccess) {
+        when(repository.countByStatusAndStartedAtAfter(eq("FAILED"), any())).thenReturn((long) failures.size());
+        when(repository.findByStatusAndStartedAtAfterOrderByStartedAtDesc(eq("FAILED"), any())).thenReturn(failures);
+        when(repository.findLastSuccessStart(any(), any())).thenReturn(lastSuccess);
+        service.sendDailyHealthCheck();
+        return sent();
+    }
+
+    @Test
+    @DisplayName("23:30 보고는 같은 작업의 실패를 한 줄로 묶고, 그 뒤 회차가 성공했는지 말한다 — 아직 못 돌아온 작업이 먼저(2026-12-17)")
+    void dailyReportGroupsRepeatedFailures() {
+        String message = dailyReport(List.of(
+                        failed("Collect Intraday Snapshot", 14, 10, "KIS 응답 없음"),
+                        failed("Collect Short Selling Trade", 13, 30, "첫 페이지 실패"),
+                        failed("Collect Intraday Snapshot", 10, 20, "시간 초과"),
+                        failed("Collect Intraday Snapshot", 9, 10, "시간 초과")),
+                List.of(new Object[]{"x.Job", "Collect Intraday Snapshot", LocalDateTime.of(2026, 12, 17, 15, 20)},
+                        new Object[]{"x.Job", "Collect Short Selling Trade", LocalDateTime.of(2026, 12, 17, 9, 0)}));
+
+        assertTelegramAccepts(message);
+        assertThat(message).contains("실패: 4건", "실패 작업 (2개)",
+                "<b>Collect Short Selling Trade</b> (13:30)\n    → 첫 페이지 실패\n  • "
+                        + "<b>Collect Intraday Snapshot</b> (09:10~14:10 · 3번 · 그 뒤 회차는 성공)\n    → KIS 응답 없음\n");
+        assertThat(message).doesNotContain("시간 초과");
+    }
+
+    @Test
+    @DisplayName("이름이 같은 다른 작업(08:00 실적공시·08:30 재무, 둘 다 Collect Morning)의 성공을 이 작업의 성공으로 읽지 않는다(2026-12-17)")
+    void sameNamedJobsAreReportedSeparately() {
+        List<Object[]> financialSucceeded = List.<Object[]>of(
+                new Object[]{"x.FinancialDataScheduler", "Collect Morning", LocalDateTime.of(2026, 12, 17, 8, 30)});
+
+        String one = dailyReport(List.of(failed("x.EarningsDisclosureScheduler", "Collect Morning", 8, 0, "DART 응답 없음")),
+                financialSucceeded);
+        assertThat(one).contains("실패 작업 (1개)", "<b>Collect Morning</b> (08:00)\n    → DART 응답 없음\n");
+
+        org.mockito.Mockito.clearInvocations(telegram);
+        String both = dailyReport(List.of(
+                        failed("x.FinancialDataScheduler", "Collect Morning", 8, 31, "수집할 종목이 없다"),
+                        failed("x.EarningsDisclosureScheduler", "Collect Morning", 8, 0, "DART 응답 없음")),
+                financialSucceeded);
+        assertThat(both).contains("실패 작업 (2개)", "(08:31)\n    → 수집할 종목이 없다", "(08:00)\n    → DART 응답 없음");
+    }
+
+    @Test
+    @DisplayName("실패한 작업이 아주 많아도 보고는 텔레그램 한 통(4,096자)에 들어가고, 줄인 개수를 말한다(2026-12-17)")
+    void dailyReportFitsOneTelegramMessage() {
+        List<BatchJobExecution> many = java.util.stream.IntStream.range(0, 60)
+                .mapToObj(i -> failed("Scheduled Job Number " + i, 12, 0, "<b>".repeat(60))).toList();
+        String message = dailyReport(many, List.of());
+
+        assertTelegramAccepts(message);
+        assertThat(message.length()).isLessThanOrEqualTo(4096);
+        assertThat(message).contains("실패 작업 (60개)").containsPattern("외 \\d+개 — 배치 화면에서 확인").contains("MyPlatform 헬스체크");
+    }
 }

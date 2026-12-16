@@ -11,6 +11,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 
 @Repository
@@ -26,6 +27,14 @@ public interface BatchJobExecutionRepository extends JpaRepository<BatchJobExecu
     long countByStatusAndStartedAtAfter(String status, LocalDateTime after);
 
     List<BatchJobExecution> findByStatusAndStartedAtAfterOrderByStartedAtDesc(String status, LocalDateTime after);
+
+    /**
+     * 작업별 마지막 성공 시작 시각({@code [클래스, 작업명, 시각]}) — 실패한 작업이 그 뒤 회차에서 돌아왔는지 본다. 성공이 없는 작업은 행이 없다.
+     * 작업명만으로 묶지 않는다 — 다른 클래스의 같은 이름(실적공시·재무의 'Collect Morning')이 섞인다.
+     */
+    @Query("SELECT b.jobClass, b.jobName, MAX(b.startedAt) FROM BatchJobExecution b "
+            + "WHERE b.status = 'SUCCESS' AND b.startedAt > :after AND b.jobName IN :jobNames GROUP BY b.jobClass, b.jobName")
+    List<Object[]> findLastSuccessStart(@Param("after") LocalDateTime after, @Param("jobNames") Collection<String> jobNames);
 
     @Modifying
     @Query("DELETE FROM BatchJobExecution b WHERE b.createdAt < :before")

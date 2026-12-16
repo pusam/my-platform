@@ -124,4 +124,18 @@ class InterruptedBatchRunCloserTest {
         assertThat(listener).isNotNull();
         assertThat(listener.value()).containsExactly(ApplicationReadyEvent.class);
     }
+
+    @Test
+    @DisplayName("작업별 마지막 성공 시각 — 오늘 성공한 회차만, 물어본 작업만 돌려준다(23:30 보고의 '그 뒤 회차는 성공', 2026-12-17)")
+    void findsTheLastSuccessOfEachAskedJob() {
+        save("Collect Intraday Snapshot", TODAY.minusHours(9), "SUCCESS", null);
+        save("Collect Intraday Snapshot", TODAY.plusHours(9), "SUCCESS", null);
+        save("Collect Intraday Snapshot", TODAY.plusHours(15), "SUCCESS", null);
+        save("Collect Intraday Snapshot", TODAY.plusHours(16), "FAILED", "시간 초과");
+        save("Collect Short Selling Trade", TODAY.minusHours(5), "SUCCESS", null);
+        save("Refresh Sector Snapshot", TODAY.plusHours(10), "SUCCESS", null);
+
+        assertThat(repo.findLastSuccessStart(TODAY, java.util.List.of("Collect Intraday Snapshot", "Collect Short Selling Trade")))
+                .containsExactly(new Object[]{"x.CollectIntradaySnapshot", "Collect Intraday Snapshot", TODAY.plusHours(15)});
+    }
 }
