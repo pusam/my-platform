@@ -1,6 +1,7 @@
 package com.myplatform.backend.service;
 
 import com.myplatform.backend.repository.AiStrategySnapshotRepository;
+import com.myplatform.core.util.DateTimeUtil;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,6 +20,7 @@ import java.time.ZoneId;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -48,6 +50,9 @@ class AiStrategyClosingBatchLateCloseTest {
 
     private void at(LocalDate day, LocalTime time) {
         service.clock = Clock.fixed(LocalDateTime.of(day, time).atZone(KST).toInstant(), KST);
+        // 휴장일 게이트(closedToday)는 실제 오늘을 묻는다 — 주말·공휴일에 돌려도 이 테스트가 정한 날(둘 다 거래일)로 답하게 한다
+        // (2026-12-19 토요일에 '평소 거래일' 테스트가 실패했고, 수능일 테스트는 게이트에서 먼저 돌아가 헛통과했다)
+        doReturn(false).when(marketCalendarService).isMarketClosed(DateTimeUtil.kstNow().toLocalDate());
     }
 
     @Test

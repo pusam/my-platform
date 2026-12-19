@@ -43,8 +43,16 @@ class FinancialDataSchedulerLateCloseTest {
     private FinancialDataScheduler schedulerAt(LocalDate day, LocalTime time) {
         when(lock.tryLock(anyString(), any())).thenReturn(true);
         Clock clock = Clock.fixed(LocalDateTime.of(day, time).atZone(KST).toInstant(), KST);
+        // 스케줄러는 휴장일을 인자 없는 isMarketClosed()(실제 오늘)로 묻는다 — 주말·공휴일에 돌려도 이 테스트가 정한 날로 답하게 한다
+        // (2026-12-19 토요일에 '종전대로 수집한다' 두 테스트가 실패했고, '수능일 15:38 은 건너뛴다'는 휴장일 게이트에서 먼저 돌아가 헛통과했다)
+        MarketCalendarService calendar = new MarketCalendarService() {
+            @Override
+            public boolean isMarketClosed() {
+                return isMarketClosed(day);
+            }
+        };
         return new FinancialDataScheduler(mock(StockFinancialDataService.class), mock(StockFinancialDataRepository.class),
-                crawler, mock(BatchJobMonitorService.class), lock, new MarketCalendarService(),
+                crawler, mock(BatchJobMonitorService.class), lock, calendar,
                 mock(StockFinancialDataCollector.class), clock);
     }
 
