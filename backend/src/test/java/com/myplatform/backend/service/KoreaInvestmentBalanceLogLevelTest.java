@@ -61,11 +61,29 @@ class KoreaInvestmentBalanceLogLevelTest {
     private KoreaInvestmentService service;
     private final Logger kisLogger = (Logger) LoggerFactory.getLogger(KoreaInvestmentService.class);
     private final Logger limiterLogger = (Logger) LoggerFactory.getLogger(KisApiRateLimiter.class);
-    private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    /** 이 테스트를 돌리는 스레드 — {@link #logs} 는 이 스레드가 남긴 줄만 모은다. */
+    private Thread testThread;
+    /**
+     * 이 테스트를 돌리는 스레드가 남긴 줄만 모은다(2026-12-19) — 잔고 조회는 부른 스레드에서 끝까지 돈다.
+     *
+     * <p>두 로거는 JVM 전체가 같이 쓴다. 같은 JVM 에 떠 있는 다른 테스트의 스프링 컨텍스트(부팅 작업·스케줄러)가 같은 로거에
+     * 남긴 줄까지 세면, 그 줄이 이 테스트가 도는 몇 초 안에 떨어지는 날에만 실패한다. 12/19 CI 에서 재시도 소진 테스트의
+     * 'ERROR 0줄'이 깨졌다 — 이 스레드는 그 경로에서 ERROR 를 남기지 않으니 다른 스레드의 줄이다. CI 기록의 시각으로 맞춰 보면
+     * ApplicationContextSmokeTest 의 컨텍스트가 뜬 지 211초 뒤(30초 대기 + 거래정지 게이트 180초) AI 전략 워밍이 남기는
+     * '[거래량급증] 토큰 발급 실패' ERROR 가 그 3.5초 안에 떨어진다(CI 의 테스트 출력은 보지 못했다 — 로컬에선 같은 줄이
+     * 15초쯤 비켜 가 늘 통과했다).
+     */
+    private final ListAppender<ILoggingEvent> logs = new ListAppender<>() {
+        @Override
+        protected void append(ILoggingEvent event) {
+            if (Thread.currentThread() == testThread) super.append(event);
+        }
+    };
 
     @BeforeEach
     void setUp() {
         KisCallTally.reset();
+        testThread = Thread.currentThread();
         logs.start();
         kisLogger.addAppender(logs);
         limiterLogger.addAppender(logs);
@@ -152,6 +170,21 @@ class KoreaInvestmentBalanceLogLevelTest {
         assertThat(errorsFrom(kisLogger)).isEmpty();
         assertThat(errorsFrom(limiterLogger)).hasSize(1)
                 .first().satisfies(e -> assertThat(e.getFormattedMessage()).contains("최대 재시도 초과"));
+    }
+
+    @Test
+    @DisplayName("재현(12/19 CI): 다른 스레드가 같은 로거에 남긴 ERROR 는 세지 않는다 — 같은 JVM 의 다른 테스트가 띄운 컨텍스트가 끼어들어도 판정은 그대로")
+    void errorsLoggedByOtherThreadsAreNotCounted() throws InterruptedException {
+        stubFailuresThenOk(1, EGW00215);
+        // 같은 JVM 에서 실제로 끼어드는 줄 — ApplicationContextSmokeTest 가 띄운 컨텍스트의 AI 전략 워밍(Async 스레드)이 부팅 211초 뒤 남긴다
+        Thread background = new Thread(() -> kisLogger.error("[거래량급증] 토큰 발급 실패"), "Async-4");
+        background.start();
+        background.join();
+
+        assertThat(service.getBalance()).isNotNull();
+
+        assertThat(errorsFrom(kisLogger)).as("다른 스레드가 남긴 ERROR 까지 셌다(수정 전 1줄)").isEmpty();
+        assertThat(errorsFrom(limiterLogger)).isEmpty();
     }
 
     @Test
