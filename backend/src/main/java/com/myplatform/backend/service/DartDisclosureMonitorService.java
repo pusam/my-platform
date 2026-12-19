@@ -147,6 +147,14 @@ public class DartDisclosureMonitorService {
      * @param codeByName 채워 돌려준다 — 이름 → 종목코드(공시 조회를 코드로 하기 위해, 2026-10-03). 코드를 모르면 넣지 않는다.
      */
     private Set<String> collectTargetStockNames(java.util.Map<String, String> codeByName) {
+        return collectTargetStockNames(codeByName, new java.util.concurrent.atomic.AtomicBoolean());
+    }
+
+    /**
+     * @param unread 채워 돌려준다 — 세 출처(실잔고·봇 포지션·관심종목) 중 못 읽은 것이 있으면 true(그 종목들은 빠져 있다).
+     */
+    private Set<String> collectTargetStockNames(java.util.Map<String, String> codeByName,
+                                                java.util.concurrent.atomic.AtomicBoolean unread) {
         List<String> kisNames = new ArrayList<>();
         try {
             if (kisService.isRealTradingConfigured()) {
@@ -155,6 +163,7 @@ public class DartDisclosureMonitorService {
                 if (portfolio == null) {
                     log.warn("[DART monitor] KIS 실잔고 조회 실패 — 이번 회차는 실계좌 보유 종목 없이 진행(보유 0 아님)");
                     ScheduledJobRun.markFailed("공시 감시 — KIS 실잔고를 못 읽어 보유 종목이 빠졌다");
+                    unread.set(true);
                 } else {
                     for (PortfolioItemDto p : portfolio) {
                         if (p.getStockName() != null && !p.getStockName().isBlank()) {
@@ -167,6 +176,7 @@ public class DartDisclosureMonitorService {
         } catch (Exception e) {
             log.debug("[DART monitor] 실전 포트폴리오 조회 실패: {}", e.getMessage());
             ScheduledJobRun.markFailed("공시 감시 — 보유 종목 조회", e);
+            unread.set(true);
         }
 
         List<String> positionNames = new ArrayList<>();
@@ -180,6 +190,7 @@ public class DartDisclosureMonitorService {
         } catch (Exception e) {
             log.debug("[DART monitor] 봇 포지션 조회 실패: {}", e.getMessage());
             ScheduledJobRun.markFailed("공시 감시 — 봇 포지션 조회", e);
+            unread.set(true);
         }
 
         List<String> watchNames = new ArrayList<>();
@@ -193,6 +204,7 @@ public class DartDisclosureMonitorService {
         } catch (Exception e) {
             log.debug("[DART monitor] 관심종목 조회 실패: {}", e.getMessage());
             ScheduledJobRun.markFailed("공시 감시 — 관심종목 조회", e);
+            unread.set(true);
         }
 
         Set<String> merged = mergeTargetNames(kisNames, positionNames, watchNames, TARGET_MAX_NAMES);
@@ -202,6 +214,28 @@ public class DartDisclosureMonitorService {
                     candidates, merged.size(), TARGET_MAX_NAMES);
         }
         return merged;
+    }
+
+    /**
+     * 감시 대상(종목코드 → 종목명)과 세 출처를 다 읽었는지. {@code complete=false} 면 못 읽은 출처의 종목이 빠져 있다 —
+     * '그 종목은 대상이 아니다'가 아니다(§4c).
+     */
+    record Targets(java.util.Map<String, String> byCode, boolean complete) {}
+
+    /**
+     * 감시 대상을 종목코드로 — 16:35 대량보유 공시 알림({@link PreemptiveRadarService})이 같은 대상을 쓴다(2026-12-19).
+     * 대상의 정의는 {@link #collectTargetStockNames} 하나다(우선순위·상한·'잔고 조회 실패는 보유 0 이 아니다'까지) —
+     * 두 번째 정의를 만들지 않는다. 코드를 모르는 종목은 빠진다(공시를 이름만으로 맞추지 않는다).
+     */
+    Targets targetStocksByCode() {
+        java.util.Map<String, String> codeByName = new java.util.HashMap<>();
+        java.util.concurrent.atomic.AtomicBoolean unread = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.Map<String, String> byCode = new java.util.LinkedHashMap<>();
+        for (String name : collectTargetStockNames(codeByName, unread)) {
+            String code = codeByName.get(name);
+            if (code != null && !code.isBlank()) byCode.putIfAbsent(code.trim(), name);
+        }
+        return new Targets(byCode, !unread.get());
     }
 
     private static List<String> concat(List<String> a, List<String> b, List<String> c) {
