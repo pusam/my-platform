@@ -417,6 +417,46 @@ class LargeHoldingAlertTest {
     }
 
     @Test
+    @DisplayName("재현: 알림 글에 공시 원문(DART) 링크가 있다 — 다른 공시 알림처럼 눌러서 바로 본다(2026-12-21)")
+    void linksToTheFiling() {
+        watching(SAMSUNG, "삼성전자");
+        pages = List.of(List.of(report("삼성전자", SAMSUNG, "주식등의대량보유상황보고서(일반)", "20261221000123", "삼성물산", "20261221")));
+
+        radar(MONDAY).scheduledLargeHoldingAlert();
+
+        String message = sentOnce();
+        assertThat(message).contains("접수: 20261221\n  🔗 https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261221000123\n");
+        // HTML 이 거절돼 평문으로 다시 보낼 때도 주소가 남는다(태그로 감싼 링크는 그때 사라진다)
+        assertThat(TelegramNotificationService.stripHtml(message))
+                .contains("https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261221000123");
+    }
+
+    @Test
+    @DisplayName("접수번호가 숫자가 아니면 링크를 만들지 않는다 — 나머지 글은 그대로 보낸다")
+    void noLinkForAMalformedReceiptNumber() {
+        watching(SAMSUNG, "삼성전자");
+        pages = List.of(List.of(report("삼성전자", SAMSUNG, "주식등의대량보유상황보고서(일반)", "2026<b>&\"x", "삼성물산", "20261221")));
+
+        radar(MONDAY).scheduledLargeHoldingAlert();
+
+        assertThat(sentOnce()).contains("삼성전자", "삼성물산", "접수: 20261221")
+                .doesNotContain("dart.fss.or.kr", "rcpNo", "<b>&");
+    }
+
+    @Test
+    @DisplayName("접수번호가 터무니없이 길면 링크를 싣지 않는다 — 한 건이 한 통(4,096자)을 넘지 않는다")
+    void noLinkForAnAbsurdlyLongReceiptNumber() {
+        watching(SAMSUNG, "삼성전자");
+        pages = List.of(List.of(report("삼성전자", SAMSUNG, "주식등의대량보유상황보고서(일반)", "2026122100".repeat(600), "삼성물산", "20261221")));
+
+        radar(MONDAY).scheduledLargeHoldingAlert();
+
+        String message = sentOnce();
+        assertThat(message.length()).isLessThan(4096);
+        assertThat(message).contains("삼성전자", "삼성물산").doesNotContain("rcpNo");
+    }
+
+    @Test
     @DisplayName("여러 건이어도 한 통(4,096자) 안 — 넘치면 'N건 + 외 M건', 못 실은 것은 다음 회차에 이어서 보낸다")
     void staysUnderTelegramLimit() throws Exception {
         watching(SAMSUNG, "삼성전자");
@@ -434,6 +474,7 @@ class LargeHoldingAlertTest {
         assertThat(first.length()).isLessThan(4096);
         int shown = count(first, "제출인-");
         assertThat(shown).isBetween(1, 79);
+        assertThat(count(first, "rcpNo=")).as("실린 건마다 원문 링크 하나").isEqualTo(shown);
         assertThat(first).contains("외 " + (80 - shown) + "건");
         assertThat(remembered.keySet()).filteredOn(k -> k.startsWith(DartDisclosureMonitorService.CACHE_SEEN)).hasSize(shown);
         assertThat(remembered).doesNotContainKey(lastRunKey());   // 남은 것이 있다 — 다음 회차가 같은 기간을 다시 본다

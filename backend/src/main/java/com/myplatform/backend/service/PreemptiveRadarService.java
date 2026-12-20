@@ -183,6 +183,8 @@ public class PreemptiveRadarService {
     private static final Duration LAST_RUN_TTL = Duration.ofDays(30);
     /** 텔레그램 한 통은 4,096자 — 넘으면 통째로 거절된다. 여유를 두고 자른다. */
     static final int LARGE_HOLDING_MESSAGE_MAX_CHARS = 3_500;
+    /** 원문 주소 한 줄의 상한 — 진짜 주소는 59자(접수번호 14자리)다. */
+    private static final int LARGE_HOLDING_LINK_MAX_CHARS = 100;
     private static final DateTimeFormatter YMD = DateTimeFormatter.ofPattern("yyyyMMdd");
 
     /** DART 에서 읽은 대량보유 보고서(전 종목). {@code complete=false} 면 끝까지 못 읽었다 — '공시 없음'이 아니다(§4c). */
@@ -399,8 +401,13 @@ public class PreemptiveRadarService {
         sb.append("  ");
         String submitter = htmlCell(h.getSubmitter(), 60);
         if (!submitter.isEmpty()) sb.append("제출인: ").append(submitter).append(" · ");
-        sb.append("접수: ").append(htmlCell(h.getReportDate(), 10)).append("\n\n");
-        return sb.toString();
+        sb.append("접수: ").append(htmlCell(h.getReportDate(), 10)).append('\n');
+        // 원문 링크(2026-12-21) — 주소를 그대로 적는다(공시 감시 알림과 같은 모양): HTML 이 거절돼 평문으로 다시 보낼 때도 남는다.
+        // 주소는 종목 상세 공시 목록과 같은 규칙으로 만든다 — 접수번호가 숫자가 아니면(또는 터무니없이 길면 — 한 건이 한 통을 넘지 않게)
+        // 링크 없이 보낸다.
+        String link = RecentDisclosureService.viewerUrl(h.getReportNo());
+        if (link != null && link.length() <= LARGE_HOLDING_LINK_MAX_CHARS) sb.append("  🔗 ").append(link).append('\n');
+        return sb.append('\n').toString();
     }
 
     /** 길면 자르고(바꾸기 전에 — '&amp;' 같은 표기의 중간을 자르지 않게) 텔레그램 HTML 에 넣을 수 있게 바꾼다. */
