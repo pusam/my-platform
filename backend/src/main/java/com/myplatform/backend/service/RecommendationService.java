@@ -55,6 +55,7 @@ public class RecommendationService {
     private final SectorTradingService sectorTradingService;
     private final StockAnalysisService stockAnalysisService;
     private final StockPriceService stockPriceService;
+    private final RedisCacheService redisCacheService;
     private final StockPriceHistoryRepository priceHistoryRepository;
     private final RecommendationSnapshotRepository snapshotRepository;
     private final StockFinancialDataRepository financialDataRepository;
@@ -119,10 +120,17 @@ public class RecommendationService {
     // 가격 도달 알림 — 임계점 (오를 때 / 내릴 때)
     private static final double[] PRICE_UP_THRESHOLDS = {5.0, 10.0};
     private static final double[] PRICE_DOWN_THRESHOLDS = {-3.0, -5.0};
-    // 종목별로 오늘 어떤 임계점을 발송했는지 (재발송 방지)
+    // 종목별로 오늘 어떤 임계점을 발송했는지 (재발송 방지) — 메모리는 그날의 사본이고, 재시작을 넘기는 기억은 Redis 다(아래).
     private final java.util.concurrent.ConcurrentMap<String, java.util.Set<Double>> priceAlertedToday
             = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile java.time.LocalDate priceAlertedDate = null;
+    /**
+     * 가격 도달 알림의 '오늘 보낸 임계'를 재시작 너머로 남기는 Redis 캐시(2026-12-22) — 키는 '날짜:종목코드', 값은 보낸 임계 목록.
+     * 메모리에만 두었더니 배포로 서버가 다시 뜬 날엔 그날 이미 보낸 알림이 다음 회차에 전부 다시 나갔다(운영 12/21 17:18 재시작 뒤
+     * 17:20 다섯 통). 날짜가 키에 들어 있어 다음 날엔 읽히지 않는다.
+     */
+    static final String PRICE_ALERT_CACHE = "recommendationPriceAlerted";
+    private static final java.time.Duration PRICE_ALERT_TTL = java.time.Duration.ofHours(24);
 
     private volatile List<RecommendationDto> cachedTop5 = null;
     private volatile LocalDateTime cacheTime = null;
@@ -560,18 +568,20 @@ public class RecommendationService {
      * 매수 후보(TOP5)의 가격 도달 알림 (장중 5분 간격)
      * - 추천 종목이 +5%/+10% 도달 시 → 익절/모멘텀 신호
      * - 추천 종목이 -3%/-5% 도달 시 → 손절/진입 재검토 신호
-     * - 종목별로 임계점별 일 1회만 발송 (재발송 방지)
+     * - 종목별로 임계점별 일 1회만 발송 (재발송 방지) — 서버가 재시작해도({@link #PRICE_ALERT_CACHE}, 2026-12-22)
+     * - 한 번에 +10% 에 닿았으면 '+10%' 한 통뿐이다 — 더 약한 임계(+5%)도 보낸 것으로 적는다({@link #markReached}, 2026-12-22)
      */
     @Scheduled(scheduler = "batchScheduler", cron = "0 0/5 9-19 * * MON-FRI", zone = "Asia/Seoul")
     public void checkRecommendationPriceTargets() {
         // 휴장일엔 시세가 직전 거래일 값이다 — 그 등락률로 '도달' 알림이 다시 나가고(오늘 보낸 임계 기록은 날마다 초기화된다)
         // getTop5 가 백그라운드 계산까지 돌렸다(2026-10-07). cron 요일 필드는 공휴일을 모른다.
         if (marketCalendar.isMarketClosed()) { log.debug("[가격알림] 휴장일 — 스킵"); return; }
-        java.time.LocalDate today = java.time.LocalDate.now();
+        java.time.LocalDate today = priceAlertDay();
         if (!today.equals(priceAlertedDate)) {
             priceAlertedToday.clear();
             priceAlertedDate = today;
         }
+        int[] restored = {0};   // 이번 회차에 Redis 에서 되읽은 종목 수 — 재시작 뒤 그 종목을 처음 본 회차에만 는다
 
         try {
             List<RecommendationDto> top5;
@@ -601,7 +611,7 @@ public class RecommendationService {
                 double rate = live.getChangeRate().doubleValue();
 
                 java.util.Set<Double> alerted = priceAlertedToday
-                        .computeIfAbsent(rec.getStockCode(), k -> java.util.concurrent.ConcurrentHashMap.newKeySet());
+                        .computeIfAbsent(rec.getStockCode(), code -> restorePriceAlerted(today, code, restored));
 
                 // 상승 임계점 — 가장 높은 도달 임계점만 1회 (5%, 10% 두번 발송 방지)
                 Double highestUp = null;
@@ -609,7 +619,8 @@ public class RecommendationService {
                     if (rate >= th && !alerted.contains(th)) highestUp = th;
                 }
                 if (highestUp != null) {
-                    alerted.add(highestUp);
+                    markReached(alerted, PRICE_UP_THRESHOLDS, highestUp);
+                    rememberPriceAlerted(today, rec.getStockCode(), alerted);
                     sendPriceAlert(rec, live, highestUp, true);
                 }
 
@@ -619,14 +630,56 @@ public class RecommendationService {
                     if (rate <= th && !alerted.contains(th)) lowestDown = th;
                 }
                 if (lowestDown != null) {
-                    alerted.add(lowestDown);
+                    markReached(alerted, PRICE_DOWN_THRESHOLDS, lowestDown);
+                    rememberPriceAlerted(today, rec.getStockCode(), alerted);
                     sendPriceAlert(rec, live, lowestDown, false);
                 }
+            }
+            if (restored[0] > 0) {
+                log.info("[가격알림] 재시작 전에 오늘 이미 보낸 임계를 되읽었다 — {}종목(같은 알림을 다시 보내지 않는다)", restored[0]);
             }
         } catch (Exception e) {
             log.error("[가격알림] 처리 실패: {}", e.getMessage(), e);
             ScheduledJobRun.markFailed("매수 후보 가격 알림", e);
         }
+    }
+
+    /**
+     * 보낸 임계와, 같은 방향의 더 약한 임계를 모두 '보냄'으로 적는다(2026-12-22). 순수.
+     *
+     * <p>보낸 임계만 적었더니 '가장 높은 임계만 한 번'이 지켜지지 않았다 — 한 번에 +10% 에 닿은 종목은 '+10% 도달' 다음 회차(5분 뒤)에
+     * 아직 안 적힌 '+5% 도달'을 또 받았다(운영 12/21 09:05 와이즈넛 +10% → 09:10 +5%, 15:15 케이씨에스 +10% → 15:20 +5%).
+     * {@code thresholds} 는 한 방향(전부 양수 또는 전부 음수)이다.
+     */
+    static void markReached(java.util.Set<Double> alerted, double[] thresholds, double sent) {
+        for (double th : thresholds) {
+            if (Math.abs(th) <= Math.abs(sent)) alerted.add(th);
+        }
+    }
+
+    /** 가격 도달 알림의 '오늘' — 테스트가 날짜를 정할 수 있게 뺐다. */
+    java.time.LocalDate priceAlertDay() {
+        return java.time.LocalDate.now();
+    }
+
+    /**
+     * 이 종목에 오늘 이미 보낸 임계 — 메모리에 없을 때(재시작 뒤 첫 회차·오늘 처음 본 후보) Redis 에서 되읽는다(2026-12-22).
+     * Redis 가 꺼져 있거나 못 읽으면 '보낸 적 없음'이다 — 기억이 없다고 알림을 막지 않는다(종전 동작).
+     */
+    private java.util.Set<Double> restorePriceAlerted(java.time.LocalDate day, String stockCode, int[] restored) {
+        java.util.Set<Double> alerted = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        double[] stored = redisCacheService.get(PRICE_ALERT_CACHE, day + ":" + stockCode, double[].class);
+        if (stored != null && stored.length > 0) {
+            for (double th : stored) alerted.add(th);
+            restored[0]++;
+        }
+        return alerted;
+    }
+
+    /** 보낸 임계를 Redis 에 남긴다 — 보내기 전에(보낸 뒤 꺼지면 다음 프로세스가 같은 알림을 또 보낸다). 실패는 조용히 지나간다. */
+    private void rememberPriceAlerted(java.time.LocalDate day, String stockCode, java.util.Set<Double> alerted) {
+        redisCacheService.put(PRICE_ALERT_CACHE, day + ":" + stockCode,
+                alerted.stream().sorted().collect(Collectors.toList()), PRICE_ALERT_TTL);
     }
 
     private void sendPriceAlert(RecommendationDto rec, StockPriceDto live, double threshold, boolean isUp) {
