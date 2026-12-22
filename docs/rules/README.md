@@ -29,6 +29,7 @@
 | §4.13 | `docs/rules/4-scoring.md` | 신규 진입 감점 임계(applyNewEntryPenalty/newEntryPenaltyThreshold) |
 | §4.14 | `docs/rules/4-scoring.md` | 매수 후보 거래대금 하한(2026-11-11, 사용자 위임) |
 | §4.15 | `docs/rules/4-scoring.md` | 55점 매수 컷은 그대로 둔다 — 컷 통과 수를 '후보 수'라고 쓰지 않는다(2026-11-12) |
+| §4.16 | `docs/rules/4-scoring.md` | 시장 국면 기억(hysteresis)은 같은 날 안에서만 쓴다(2026-12-23) |
 | §4b.1 | `CLAUDE.md` | 일캐시(종목·일자 1회) |
 | §4b.2 | `CLAUDE.md` | 신규 분류 시에만 |
 | §4b.3 | `docs/rules/4b-catalyst-gemini.md` | 상한 5종목 |

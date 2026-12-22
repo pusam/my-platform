@@ -186,7 +186,16 @@ public class RecommendationService {
     // phase 35 — hysteresis. 직전 calculate() 사이클의 regime 기억.
     // dead band 0.5 적용으로 임계 근처 흔들림(예: avg=-1.1 한 번 찍었다고 BULL→BEAR 즉시 전환)
     // 방지. 강한 시장 반전(avg±1.0 통과 + dead band 도 통과)은 한 번에 전환 가능.
+    // 2026-12-23(사용자 결정, §4.16): 이 기억은 '같은 날' 안에서만 쓴다 — 판정 입력이 그날의 등락률(전일 종가 대비)이라
+    // 어제의 판정을 오늘의 흔들림 방지에 쓰면 다른 날의 값을 견주게 된다(12/21 +1.72% 강세 → 12/22 종일 ±0.3% 인데 강세로 채점).
+    // 날이 바뀌면 기억 없이 새로 판정하고, 같은 날 재시작은 Redis 에 남긴 그날 판정을 되읽어 잇는다(regimeMemoryOf).
+    // 날을 넘겨 잇게(예: 날짜 없는 키로 저장) 되돌리지 말 것.
     private volatile MarketRegime lastRegime = MarketRegime.SIDEWAYS;
+    /** lastRegime 이 속한 날 — 오늘이 아니면 그 기억은 쓰지 않는다(null = 이 프로세스가 아직 판정하지 않았다). */
+    private volatile java.time.LocalDate lastRegimeDay = null;
+    /** 국면 기억의 Redis 캐시 이름 — 키는 날짜('2026-12-23'), 값은 그날 마지막 판정. 재시작을 넘기는 용도뿐이다. */
+    static final String REGIME_CACHE = "recommendationRegime";
+    private static final java.time.Duration REGIME_TTL = java.time.Duration.ofHours(24);
 
     // ==================== Public API ====================
 
@@ -2498,6 +2507,52 @@ public class RecommendationService {
     // 아니라 상수 가산이라 변별력 깎임("강세장에 추천 다 떠있다 다음날 다 조정"의 구조적 원인).
     // marketMoodBonus 는 운영 로그에만 노출 (시장 메타 정보).
 
+    /** 국면 기억이 속하는 '오늘' — 테스트가 날을 바꿔 볼 수 있게 뺐다. */
+    java.time.LocalDate regimeDay() {
+        return java.time.LocalDate.now();
+    }
+
+    /**
+     * 오늘의 직전 판정(흔들림 방지의 기준) — 같은 날 안에서만 잇는다(2026-12-23, §4.16).
+     *
+     * <p>이 프로세스가 오늘 처음 판정하는 순간(날이 바뀌었거나 방금 재시작했다)에만 Redis 를 본다: 오늘 날짜에 남긴 판정이 있으면
+     * 재시작 전의 것이니 이어 가고, 없으면 기억 없이(SIDEWAYS — 흔들림 방지 가지에 걸리지 않아 fresh 판정이 그대로 채택된다)
+     * 시작한다. 어제의 판정은 키가 달라 읽히지 않는다. Redis 가 꺼졌거나 못 읽으면 기억 없이 — 재시작 뒤 새로 판정하던 종전 동작.
+     */
+    private MarketRegime regimeMemoryOf(java.time.LocalDate today) {
+        if (!today.equals(lastRegimeDay)) {
+            MarketRegime restored = restoreRegime(today);
+            lastRegime = restored != null ? restored : MarketRegime.SIDEWAYS;
+            lastRegimeDay = today;
+            if (restored != null) {
+                log.info("[종합추천] 재시작 전에 오늘 판정한 시장 국면을 되읽었다 — {}(같은 날 안에서만 이어 쓴다)", restored);
+            }
+        }
+        return lastRegime;
+    }
+
+    /** 오늘 날짜에 남긴 판정 — 없거나 읽을 수 없으면 null(기억 없음). 여기서 난 예외가 판정 전체를 UNKNOWN 으로 떨어뜨리지 않게 삼킨다. */
+    private MarketRegime restoreRegime(java.time.LocalDate day) {
+        try {
+            String stored = redisCacheService.get(REGIME_CACHE, day.toString(), String.class);
+            if (stored == null) return null;
+            MarketRegime regime = MarketRegime.valueOf(stored);
+            return regime == MarketRegime.UNKNOWN ? null : regime;
+        } catch (Exception e) {
+            log.warn("[종합추천] 국면 기억을 읽지 못했다 — 기억 없이 새로 판정한다: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** 그날의 마지막 판정을 남긴다 — 같은 날 재시작한 서버가 이어 가게. 실패해도 판정은 그대로다. */
+    private void rememberRegime(java.time.LocalDate day, MarketRegime regime) {
+        try {
+            redisCacheService.put(REGIME_CACHE, day.toString(), regime.name(), REGIME_TTL);
+        } catch (Exception e) {
+            log.warn("[종합추천] 국면 기억을 남기지 못했다 — 재시작하면 새로 판정한다: {}", e.getMessage());
+        }
+    }
+
     private MarketRegime scoreSectorMomentum(Map<String, StockScore> scoreMap) {
         // 1. 섹터 로테이션 — 시장 분위기 메타 (점수엔 부여 안 함, 로그용) + phase 34 regime 판정.
         int marketMoodBonus = 0;
@@ -2525,11 +2580,14 @@ public class RecommendationService {
                 //  · 직전 BULL AND avg > -0.5  → BULL 유지
                 //  · 직전 BEAR AND avg < +0.5  → BEAR 유지
                 //  · 그 외                      → fresh 판정 채택
-                MarketRegime previous = lastRegime;
+                //  · 기억은 같은 날 안에서만(2026-12-23, §4.16) — 날이 바뀐 첫 판정은 기억 없이 fresh, 같은 날 재시작은 이어 간다
+                java.time.LocalDate today = regimeDay();
+                MarketRegime previous = regimeMemoryOf(today);
                 if (previous == MarketRegime.BULL && overallAvg > -0.5) regime = MarketRegime.BULL;
                 else if (previous == MarketRegime.BEAR && overallAvg < 0.5) regime = MarketRegime.BEAR;
                 else regime = fresh;
                 lastRegime = regime;
+                rememberRegime(today, regime);
 
                 log.info("[종합추천] 시장 국면: {} (전체 섹터 평균 {}%, hysteresis prev={}, fresh={})",
                         regime, String.format("%.2f", overallAvg), previous, fresh);
