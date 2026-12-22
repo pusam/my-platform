@@ -187,8 +187,11 @@ public class PreemptiveRadarService {
     private static final int LARGE_HOLDING_LINK_MAX_CHARS = 100;
     private static final DateTimeFormatter YMD = DateTimeFormatter.ofPattern("yyyyMMdd");
 
-    /** DART 에서 읽은 대량보유 보고서(전 종목). {@code complete=false} 면 끝까지 못 읽었다 — '공시 없음'이 아니다(§4c). */
-    record LargeHoldingFetch(List<LargeHoldingDto> rows, boolean complete) {}
+    /**
+     * DART 에서 읽은 대량보유 보고서(전 종목). {@code complete=false} 면 끝까지 못 읽었다 — '공시 없음'이 아니다(§4c).
+     * {@code otherReports} = 같은 응답에 섞여 온 다른 지분공시(싣지 않은 행) 수.
+     */
+    record LargeHoldingFetch(List<LargeHoldingDto> rows, boolean complete, int otherReports) {}
 
     /** 한 통에 실은 글과 실은 건수 — 못 실은 건은 '보냄'으로 기억하지 않는다. */
     record LargeHoldingMessage(String text, int shown) {}
@@ -203,7 +206,11 @@ public class PreemptiveRadarService {
 
     /**
      * 기간 안에 접수된 대량보유상황보고서(전 종목)를 DART 공시 목록에서 읽는다 — 지분공시({@code pblntf_ty=D})의
-     * 상세유형 {@code D001}(주식등의대량보유상황보고서). {@code D002}(임원ㆍ주요주주 소유상황보고서)는 묻지 않는다.
+     * 상세유형 {@code D001}(주식등의대량보유상황보고서)로 묻는다.
+     *
+     * <p>그렇게 물어도 DART 는 지분공시 전체(임원ㆍ주요주주 소유상황보고서·거래계획보고서 등)를 준다 — 2026-12-21 운영 첫 회차에
+     * 대량보유 84건 + 그 밖 103건이 왔고 DART 공개 화면의 건수와 맞았다. <b>보고서 이름으로 거르는 것이 실제 필터다(빼지 말 것).</b>
+     * 평일마다 그렇게 오므로 섞여 온 것은 경고가 아니다 — 건수만 돌려주고 16:35 회차의 요약 줄이 적는다(2026-12-22).
      *
      * <p>2026-03-16 부터는 기타공시({@code E} — 자기주식취득/처분 등)로 물어 결과가 늘 0건이었다(2026-12-19 수정).
      * 못 읽은 것은 '공시 없음'이 아니다 — 배치 기록에 실패로 남기고 {@code complete=false} 로 돌려준다.
@@ -213,7 +220,7 @@ public class PreemptiveRadarService {
         if (dartApiKey == null || dartApiKey.isEmpty()) {
             log.warn("[선점레이더] DART API 키 미설정 — 대량보유 공시 조회 불가");
             ScheduledJobRun.markFailed("대량보유 공시 — DART 키가 없다");
-            return new LargeHoldingFetch(rows, false);
+            return new LargeHoldingFetch(rows, false, 0);
         }
 
         boolean complete = false;
@@ -245,7 +252,7 @@ public class PreemptiveRadarService {
 
                 for (JsonNode item : root.path("list")) {
                     String reportName = item.path("report_nm").asText("").trim();
-                    // 상세유형으로 물었어도 이름을 한 번 더 본다 — 다른 지분공시가 섞여 와도 싣지 않는다
+                    // 이름으로 거른다 — 상세유형으로 물어도 다른 지분공시가 같이 온다(위 설명)
                     if (!reportName.replaceAll("\\s", "").contains("대량보유")) {
                         otherReports++;
                         continue;
@@ -278,10 +285,7 @@ public class PreemptiveRadarService {
             ScheduledJobRun.markFailed("대량보유 공시", e);
             complete = false;
         }
-        if (otherReports > 0) {
-            log.warn("[선점레이더] 대량보유 공시 — 대량보유상황보고서가 아닌 행 {}건이 섞여 왔다(싣지 않음)", otherReports);
-        }
-        return new LargeHoldingFetch(rows, complete);
+        return new LargeHoldingFetch(rows, complete, otherReports);
     }
 
     /**
@@ -337,8 +341,10 @@ public class PreemptiveRadarService {
         // 대상·목록을 끝까지 읽고 새 공시를 다 실은 회차만 기억한다 — 아니면 다음 회차가 같은 기간을 다시 본다
         boolean finished = targets.complete() && fetch.complete() && shown == fresh.size();
         if (finished) rememberRun(toYmd);
-        log.info("[선점레이더] 대량보유 공시 {}~{} — 전 종목 {}건, 대상 {}종목의 새 공시 {}건 중 {}건 알림{}",
-                fromYmd, toYmd, fetch.rows().size(), targets.byCode().size(), fresh.size(), shown,
+        log.info("[선점레이더] 대량보유 공시 {}~{} — 전 종목 {}건{}, 대상 {}종목의 새 공시 {}건 중 {}건 알림{}",
+                fromYmd, toYmd, fetch.rows().size(),
+                fetch.otherReports() > 0 ? "(그 밖의 지분공시 " + fetch.otherReports() + "건은 싣지 않음)" : "",
+                targets.byCode().size(), fresh.size(), shown,
                 finished ? "" : " (끝까지 못 봄 — 다음 회차가 같은 기간을 다시 본다)");
     }
 

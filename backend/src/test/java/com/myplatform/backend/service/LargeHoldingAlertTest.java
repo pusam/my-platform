@@ -1,5 +1,9 @@
 package com.myplatform.backend.service;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -15,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.ResourceAccessException;
@@ -206,6 +211,39 @@ class LargeHoldingAlertTest {
         radar(MONDAY).scheduledLargeHoldingAlert();
 
         assertThat(sentOnce()).contains("국민연금공단", "[기재정정]").doesNotContain("홍길동", "임원");
+    }
+
+    @Test
+    @DisplayName("재현: 다른 지분공시가 섞여 오는 것은 경고가 아니다 — DART 는 D001 로 물어도 지분공시 전체를 준다(평일마다). 건수는 요약 줄에 적는다(2026-12-22)")
+    void mixedOwnershipReportsAreNotAWarning() {
+        watching(SAMSUNG, "삼성전자");
+        pages = List.of(List.of(
+                report("삼성전자", SAMSUNG, "임원ㆍ주요주주특정증권등소유상황보고서", "20261221000401", "홍길동", "20261221"),
+                report("대한항공", "003490", "임원ㆍ주요주주특정증권등거래계획보고서", "20261221000403", "김철수", "20261221"),
+                report("삼성전자", SAMSUNG, "주식등의대량보유상황보고서(일반)", "20261221000123", "삼성물산", "20261221")));
+
+        List<ILoggingEvent> logged = logsOf(() -> radar(MONDAY).scheduledLargeHoldingAlert());
+
+        assertThat(logged).filteredOn(e -> e.getLevel().isGreaterOrEqual(Level.WARN))
+                .extracting(ILoggingEvent::getFormattedMessage).isEmpty();
+        assertThat(logged).extracting(ILoggingEvent::getFormattedMessage)
+                .filteredOn(line -> line.contains("전 종목"))
+                .containsExactly("[선점레이더] 대량보유 공시 20261218~20261221 — 전 종목 1건(그 밖의 지분공시 2건은 싣지 않음), "
+                        + "대상 1종목의 새 공시 1건 중 1건 알림");
+        assertThat(sentOnce()).contains("삼성물산").doesNotContain("홍길동", "김철수");
+    }
+
+    @Test
+    @DisplayName("섞여 온 것이 없으면 요약 줄은 종전 그대로다")
+    void summaryLineWithoutMixedReports() {
+        watching(SAMSUNG, "삼성전자");
+        pages = List.of(List.of(report("삼성전자", SAMSUNG, "주식등의대량보유상황보고서(일반)", "20261221000123", "삼성물산", "20261221")));
+
+        List<ILoggingEvent> logged = logsOf(() -> radar(MONDAY).scheduledLargeHoldingAlert());
+
+        assertThat(logged).extracting(ILoggingEvent::getFormattedMessage)
+                .filteredOn(line -> line.contains("전 종목"))
+                .containsExactly("[선점레이더] 대량보유 공시 20261218~20261221 — 전 종목 1건, 대상 1종목의 새 공시 1건 중 1건 알림");
     }
 
     // ==================== 새 공시만, 한 번만 ====================
@@ -545,6 +583,28 @@ class LargeHoldingAlertTest {
 
     private static String lastRunKey() {
         return PreemptiveRadarService.CACHE_LARGE_HOLDING_RUN + ":" + PreemptiveRadarService.KEY_LAST_RUN;
+    }
+
+    /**
+     * 이 테스트의 스레드가 선점 레이더 로거에 남긴 줄만 모은다 — 같은 JVM 에 떠 있는 스프링 컨텍스트도 같은 로거에 쓸 수 있다.
+     */
+    private static List<ILoggingEvent> logsOf(Runnable run) {
+        Logger logger = (Logger) LoggerFactory.getLogger(PreemptiveRadarService.class);
+        Thread testThread = Thread.currentThread();
+        ListAppender<ILoggingEvent> logs = new ListAppender<>() {
+            @Override
+            protected void append(ILoggingEvent event) {
+                if (Thread.currentThread() == testThread) super.append(event);
+            }
+        };
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            run.run();
+        } finally {
+            logger.detachAppender(logs);
+        }
+        return List.copyOf(logs.list);
     }
 
     /** 알림이 정확히 한 통 나갔다 — 그 글. */
