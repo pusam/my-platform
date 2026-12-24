@@ -76,6 +76,25 @@ public class StockFinancialDataCollector {
     // ① 호출이 '실패'한 종목은(자료 없음·묵음이라고 '답한' 종목은 아니다) 직전 일별 행의 값을 한도 안에서 이어 쓰고
     //    처음 받은 날을 statement_carried_from(V79)에 남긴다. ② 연속으로 실패하면 그 회차의 나머지 종목은 부르지 않는다
     //    (회차 80분·종목당 실패 호출 4건을 그대로 두지 않는다). ③ 멈춘 순간 리스크 채널에 하루 한 번 알린다.
+    //
+    // 정정(2026-12-24): 장애가 아니라 서비스 종료였다 — 한국투자증권이 2026-10-27 공지로 국내주식 재무분석 API 7종(대차대조표·
+    // 손익계산서·재무비율·수익성비율·기타주요비율·안정성비율·성장성비율)의 종료를 알렸고 API 문서에서도 빠졌다. 그런데도 회차마다
+    // 170번쯤 불러 실패했고, 평일 08:30 마다 리스크 채널에 '재무 자료 수집 장애'를 보냈다(11/13~12/24). 이제 부르지 않는다.
+
+    /**
+     * KIS 재무 API 3종(손익계산서·재무상태표·재무비율)을 부를까 — 운영 기본은 false(종료된 API, application.yml). false 면 부르지 않고
+     * '호출 실패'로 다룬다: 손익·자본은 DART 로 채운 값, 없으면 한도 안의 이어 쓴 값, 그것도 없으면 모른다 — 지금까지와 같은 결과다.
+     * 손으로 만든 객체(단위 테스트)는 true 라 아래 이어 쓰기·연속 실패 규칙을 그대로 검사한다.
+     */
+    @Value("${financial.kis-statement.enabled:false}")
+    boolean kisStatementEnabled = true;
+
+    @jakarta.annotation.PostConstruct
+    void warnWhenKisStatementIsOff() {
+        if (kisStatementEnabled) return;
+        log.warn("[재무수집] KIS 재무 API(손익계산서·재무상태표·재무비율)는 종료돼 부르지 않는다(2026-10-27 공지, "
+                + "FINANCIAL_KIS_STATEMENT_ENABLED=false) — 손익·자본은 DART 로 채운 종목만 있고 나머지는 모른다");
+    }
 
     /** {@link #getFinancialRatios} 가 담는 표시 — 손익계산서 호출이 실패했다(빈 응답·묵은 자료가 아니다). 값은 의미 없다. */
     static final String KEY_INCOME_CALL_FAILED = "_incomeCallFailed";
@@ -431,7 +450,10 @@ public class StockFinancialDataCollector {
 
             String token = koreaInvestmentService.getAccessToken();
             Map<String, BigDecimal> financialRatios = new HashMap<>();
-            if (token != null && statementCallsSuspended
+            if (!kisStatementEnabled) {
+                financialRatios = failedStatementCalls();   // 종료된 API — 부르지 않는다(손익·자본은 아래에서 DART 로)
+                noteState("KIS 재무 API 종료 — 부르지 않음");
+            } else if (token != null && statementCallsSuspended
                     && skippedSinceSuspended.incrementAndGet() % STATEMENT_PROBE_EVERY != 0) {
                 // 이번 회차에 연속으로 실패했다 — 부르지 않고 '호출 실패'로 다룬다(아래에서 받아 둔 값을 이어 쓴다)
                 financialRatios = failedStatementCalls();

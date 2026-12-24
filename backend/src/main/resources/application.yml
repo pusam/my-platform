@@ -285,6 +285,10 @@ dart:
 
 # 11-1. KIS 재무 호출이 실패한 날 직전 수집값을 이어 쓰는 한도(일) — 0 이면 끈다(2026-11-13, StockFinancialDataCollector · V79)
 financial:
+  # KIS 재무 API 3종(손익계산서·재무상태표·재무비율)을 부를까(2026-12-24) — 2026-10-27 공지로 종료된 API 라 기본 false.
+  # false 면 부르지 않고 알리지도 않는다(부팅 WARN 한 줄). 손익·자본은 DART(dart.quarterly.fill-all).
+  kis-statement:
+    enabled: ${FINANCIAL_KIS_STATEMENT_ENABLED:false}
   statement-carry:
     max-days: ${FINANCIAL_STATEMENT_CARRY_MAX_DAYS:30}
 

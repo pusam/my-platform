@@ -10,6 +10,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
@@ -17,6 +19,8 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
@@ -30,6 +34,7 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -277,6 +282,66 @@ class FinancialOutageCarryTest {
 
         assertThat(collector.drainStateSummary()).contains("건너뜀");
         assertThat(collector.statementCallsSuspended()).isFalse();
+    }
+
+    @Test
+    @DisplayName("재현: 종료된 KIS 재무 API 는 부르지도 알리지도 않는다 — 평일마다 08:30 리스크 채널에 '재무 자료 수집 장애'가 나갔다(11/13~12/24)")
+    void retiredApiIsNeitherCalledNorAlerted() {
+        kisStatements(true);
+        previousRows(earlierRow(TODAY.minusDays(5), null));
+        TelegramNotificationService telegram = mock(TelegramNotificationService.class);
+        collector.telegramNotificationService = telegram;
+        collector.kisStatementEnabled = false;   // 운영 기본(application.yml)
+
+        for (int i = 0; i < StockFinancialDataCollector.STATEMENT_FAILURE_TRIP + 5; i++) {
+            collector.collectStockFinancialDataSimple("078930");
+        }
+
+        verify(telegram, never()).sendRisk(anyString());
+        verify(collector, never()).getFinancialRatios(anyString(), anyString());
+        assertThat(collector.drainStateSummary()).contains("KIS 재무 API 종료 — 부르지 않음 35");
+    }
+
+    @Test
+    @DisplayName("부르지 않아도 값은 종전과 같다 — 받아 둔 값이 한도 안이면 이어 쓰고 처음 받은 날을 남긴다")
+    void retiredApiStillCarriesWithinTheLimit() {
+        previousRows(earlierRow(TODAY.minusDays(5), null));
+        collector.kisStatementEnabled = false;
+
+        assertThat(collector.collectStockFinancialDataSimple("078930")).isTrue();
+
+        StockFinancialData row = saved();
+        assertThat(row.getNetIncome()).isEqualByComparingTo("30000");
+        assertThat(row.getDebtRatio()).isEqualByComparingTo("79.98");
+        assertThat(row.getStatementCarriedFrom()).isEqualTo(TODAY.minusDays(5));
+    }
+
+    @Test
+    @DisplayName("KIS 를 다시 켜면(FINANCIAL_KIS_STATEMENT_ENABLED=true) 연속 실패를 하루 한 번 알린다")
+    void enabledApiStillAlertsOncePerDay() {
+        kisStatements(true);
+        previousRows();
+        TelegramNotificationService telegram = mock(TelegramNotificationService.class);
+        collector.telegramNotificationService = telegram;
+
+        for (int round = 0; round < 2; round++) {
+            for (int i = 0; i < StockFinancialDataCollector.STATEMENT_FAILURE_TRIP; i++) {
+                collector.collectStockFinancialDataSimple("078930");
+            }
+            collector.drainStateSummary();
+        }
+
+        verify(telegram, times(1)).sendRisk(contains("KIS 재무 자료 수집 장애"));
+    }
+
+    @Test
+    @DisplayName("운영 기본은 '부르지 않음'이고 .env 로 켤 수 있다 — application.yml 기본값·compose 배선")
+    void offByDefaultAndWiredThroughCompose() throws Exception {
+        YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
+        yaml.setResources(new FileSystemResource("src/main/resources/application.yml"));
+        assertThat(yaml.getObject()).containsEntry("financial.kis-statement.enabled", "${FINANCIAL_KIS_STATEMENT_ENABLED:false}");
+        assertThat(Files.readString(Path.of("..", "docker-compose.yml")))
+                .contains("- FINANCIAL_KIS_STATEMENT_ENABLED=${FINANCIAL_KIS_STATEMENT_ENABLED:-false}");
     }
 
     @Test
