@@ -144,7 +144,9 @@ public class DartControllingFinancial {
 
     /** TTM 계산 입력으로. */
     public ControllingEarnings.Report toReport() {
-        return new ControllingEarnings.Report(key(), fsDiv, ctrlNetIncome, ctrlNetIncomePrev, ctrlEquity, filedOn);
+        return new ControllingEarnings.Report(key(), fsDiv, ctrlNetIncome, ctrlNetIncomePrev, ctrlEquity, filedOn,
+                new ControllingEarnings.Totals(revenue, operatingProfit, totalNetIncome),
+                new ControllingEarnings.Totals(revenuePrev, operatingProfitPrev, totalNetIncomePrev));
     }
 
     /** 개별 분기 환산 입력으로 — 순이익은 비지배 포함(KIS 분기 원본의 thtr_ntin 과 같은 정의). */

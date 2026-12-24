@@ -124,6 +124,41 @@ class FinancialDartQuarterFillTest {
         assertThat(today.getOperatingProfit()).isEqualByComparingTo("1632.68");
     }
 
+    private static DartControllingFinancial anc(int year, String reprt, String revenue, String operating, String net, String[] comparative) {
+        return DartControllingFinancial.builder().bsnsYear(year).reprtCode(reprt).fsDiv("OFS").incomeParsed(true)
+                .status(DartControllingFinancial.STATUS_OK).filedOn(LocalDate.of(2026, 11, 12))
+                .revenue(new BigDecimal(revenue)).operatingProfit(new BigDecimal(operating)).totalNetIncome(new BigDecimal(net))
+                .revenuePrev(comparative == null ? null : new BigDecimal(comparative[0]))
+                .operatingProfitPrev(comparative == null ? null : new BigDecimal(comparative[1]))
+                .totalNetIncomePrev(comparative == null ? null : new BigDecimal(comparative[2])).build();
+    }
+
+    @Test
+    @DisplayName("재현(앤씨앤, 12/24 아침 '마법의 공식' 2위) — 비교 칸이 작년 연결 숫자면 분기 합을 쓴다: 영업이익 134.28억이 아니라 −12.68억")
+    void quarterSumReplacesAnUnmatchedPair() {
+        when(quarterRepo.findByStockCodeOrderByPeriodEndDesc("058470")).thenReturn(List.of(
+                row("202609", "127.18", "-9.45", "-15.51", StockQuarterlyFinancial.SOURCE_DART),
+                row("202606", "179.53", "6.72", "24.42", StockQuarterlyFinancial.SOURCE_DART),
+                row("202603", "162.17", "-3.61", "-13.77", StockQuarterlyFinancial.SOURCE_DART),
+                row("202512", "155.37", "-6.34", "-76.42", StockQuarterlyFinancial.SOURCE_DART)));
+        when(dartRepo.findByStockCodeAndStatus("058470", DartControllingFinancial.STATUS_OK)).thenReturn(List.of(
+                anc(2025, "11014", "474.76", "-16.32", "-40.85", null),
+                anc(2025, "11011", "630.13", "-22.66", "-117.27", null),
+                anc(2026, "11014", "468.88", "-6.34", "-4.86", new String[]{"754.15", "-163.28", "-215.79"})));
+        today.setStockCode("058470");
+        today.setOperatingProfit(new BigDecimal("134.28"));
+        today.setNetIncome(new BigDecimal("93.66"));
+        assertThat(collector.incomeOutdated(today)).as("옛 규칙으로 적힌 행").isTrue();
+
+        collector.collectStockFinancialDataSimple("058470");
+
+        assertThat(today.getOperatingProfit()).isEqualByComparingTo("-12.68");
+        assertThat(today.getNetIncome()).isEqualByComparingTo("-81.28");
+        assertThat(today.getRevenue()).isEqualByComparingTo("624.25");
+        assertThat(today.getPer().signum()).as("적자 회사의 PER").isNegative();
+        assertThat(collector.incomeOutdated(today)).as("다시 계산한 뒤엔 같다").isFalse();
+    }
+
     @Test
     @DisplayName("KIS 재무상태표가 없으면 DART 최신 보고서의 자본·자산·부채로 — 부채비율 4점을 잃지 않는다")
     void dartBalanceFillsDebtRatio() {

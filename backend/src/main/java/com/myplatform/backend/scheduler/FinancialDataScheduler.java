@@ -138,6 +138,7 @@ public class FinancialDataScheduler {
             }
             catchUpGrowthRates();
             catchUpBonusIssues();
+            catchUpTtmPairs();
         } catch (Exception e) {
             log.error("[배치] 초기 확인 실패: {}", e.getMessage(), e);
         }
@@ -158,20 +159,50 @@ public class FinancialDataScheduler {
             if (!bonusIssueService.refresh() || asyncCrawlerService.isTaskRunning(ALL_IN_ONE_TASK)) return;
             java.time.LocalDate today = java.time.LocalDate.now(clock);
             for (String code : bonusIssueService.codesAwaitingListing()) {
-                var before = stockFinancialDataRepository.findByStockCodeAndReportDate(code, today).orElse(null);
-                if (before == null) continue;
-                String old = before.getPer() + "·" + before.getPbr();
-                if (!stockFinancialDataService.collectSingleStock(code)) {
-                    log.warn("[배치] 무상증자 신주 상장 전 종목 {} 다시 계산 실패 — 다음 수집 회차가 계산한다", code);
-                    continue;
-                }
-                stockFinancialDataRepository.findByStockCodeAndReportDate(code, today).ifPresent(after ->
-                        log.info("[배치] 무상증자 신주 상장 전 종목 {} {} 다시 계산 — PER·PBR {} → {}·{}",
-                                code, after.getStockName(), old, after.getPer(), after.getPbr()));
+                stockFinancialDataRepository.findByStockCodeAndReportDate(code, today)
+                        .ifPresent(before -> recalculate(before, today, "무상증자 신주 상장 전 종목"));
             }
         } catch (Exception e) {
             log.warn("[배치] 무상증자 일정 따라잡기 실패(다음 수집 회차가 받는다): {}", e.getMessage());
         }
+    }
+
+    /** DART 보고서 — 필드 주입(없으면 따라잡기를 하지 않는다). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.myplatform.backend.dartfinancial.DartControllingFinancialRepository dartReports;
+
+    /**
+     * 최근 4분기 짝 규칙 따라잡기(2026-12-24, §4c.67) — 배포 전 회차가 옛 규칙으로 적은 오늘 행을 지금 규칙으로 다시 계산한다. 그대로 두면 그 행이
+     * 다음 거래일 08:30 '마법의 공식' 알림(그날 수집보다 먼저 읽는다)까지 남는다. 짝이 특이한 종목(수십) 중 <b>값이 실제로 다른 것만</b> 고치므로
+     * 한 번 맞춘 뒤의 부팅은 DB 만 읽고 끝난다. 오늘 행이 없으면(휴장일·08:30 전) 만들지 않는다.
+     */
+    void catchUpTtmPairs() {
+        if (dartReports == null) return;
+        try {
+            if (asyncCrawlerService.isTaskRunning(ALL_IN_ONE_TASK)) return;
+            java.time.LocalDate today = java.time.LocalDate.now(clock);
+            for (String code : dartReports.findCodesWithUnusualPair(
+                    today.minusDays(com.myplatform.backend.dartfinancial.ControllingEarnings.MAX_REPORT_AGE_DAYS))) {
+                stockFinancialDataRepository.findByStockCodeAndReportDate(code, today)
+                        .filter(stockFinancialDataCollector::incomeOutdated)
+                        .ifPresent(before -> recalculate(before, today, "최근 4분기 짝이 바뀐 종목"));
+            }
+        } catch (Exception e) {
+            log.warn("[배치] 최근 4분기 짝 따라잡기 실패(다음 수집 회차가 계산한다): {}", e.getMessage());
+        }
+    }
+
+    /** 오늘 행 하나를 지금 규칙으로 다시 계산하고 앞뒤 값을 남긴다. */
+    private void recalculate(com.myplatform.backend.entity.StockFinancialData before, java.time.LocalDate today, String what) {
+        String code = before.getStockCode();
+        String old = before.getPer() + "·" + before.getPbr();
+        if (!stockFinancialDataService.collectSingleStock(code)) {
+            log.warn("[배치] {} {} 다시 계산 실패 — 다음 수집 회차가 계산한다", what, code);
+            return;
+        }
+        stockFinancialDataRepository.findByStockCodeAndReportDate(code, today).ifPresent(after ->
+                log.info("[배치] {} {} {} 다시 계산 — PER·PBR {} → {}·{}",
+                        what, code, after.getStockName(), old, after.getPer(), after.getPbr()));
     }
 
     /**

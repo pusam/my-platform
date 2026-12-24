@@ -101,6 +101,11 @@ public final class ControllingEarnings {
         public ReportKey priorAnnual() {
             return code.annual() ? null : new ReportKey(year - 1, ReportCode.FY);
         }
+
+        /** 전년 같은 분기의 보고서 — 최신 보고서의 비교 칸이 그때 낸 값과 같은지 본다(§4c.67). */
+        public ReportKey priorYear() {
+            return new ReportKey(year - 1, code);
+        }
     }
 
     /** 보고서 한 건에서 뽑은 값(억원). 누적 = 분·반기는 연초부터, 사업보고서는 연간. */
@@ -115,9 +120,33 @@ public final class ControllingEarnings {
                             BigDecimal revenuePrev, BigDecimal operatingProfitPrev, BigDecimal netIncomePrev,
                             BigDecimal revenueQuarter, BigDecimal operatingProfitQuarter, BigDecimal netIncomeQuarter) {}
 
-    /** 저장된 보고서 한 건 — TTM 계산의 입력. */
+    /** 보고서의 매출·영업이익·순이익(비지배 포함, 누적, 억원) — 두 보고서가 같은 회사 범위인지 견주는 값. 모르는 칸은 null. */
+    public record Totals(BigDecimal revenue, BigDecimal operatingProfit, BigDecimal netIncome) {
+
+        static final Totals UNKNOWN = new Totals(null, null, null);
+
+        /** 둘 다 아는 칸이 하나 이상이고 그 칸이 모두 같은가. */
+        boolean sameAs(Totals o) {
+            Boolean r = same(revenue, o.revenue);
+            Boolean p = same(operatingProfit, o.operatingProfit);
+            Boolean n = same(netIncome, o.netIncome);
+            return !(r == null && p == null && n == null)
+                    && !Boolean.FALSE.equals(r) && !Boolean.FALSE.equals(p) && !Boolean.FALSE.equals(n);
+        }
+    }
+
+    /** 저장된 보고서 한 건 — TTM 계산의 입력. {@code totals} 는 그 보고서의 누적, {@code comparative} 는 그 보고서가 적은 전년 동기 누적. */
     public record Report(ReportKey key, String fsDiv, BigDecimal ctrlNetIncome, BigDecimal ctrlNetIncomePrev,
-                         BigDecimal ctrlEquity, LocalDate filedOn) {}
+                         BigDecimal ctrlEquity, LocalDate filedOn, Totals totals, Totals comparative) {
+
+        public Report(ReportKey key, String fsDiv, BigDecimal ctrlNetIncome, BigDecimal ctrlNetIncomePrev,
+                      BigDecimal ctrlEquity, LocalDate filedOn) {
+            this(key, fsDiv, ctrlNetIncome, ctrlNetIncomePrev, ctrlEquity, filedOn, Totals.UNKNOWN, Totals.UNKNOWN);
+        }
+    }
+
+    /** 최근 4분기를 만들 때 직전 연간에서 빼는 '전년 동기 누적'을 어디서 읽나 — {@link #priorPeriod}. */
+    enum PriorPeriod { COMPARATIVE, PRIOR_YEAR_REPORT, UNKNOWN }
 
     /** 최근 4분기 지배주주 순이익(억원)·최신 지배지분 자본(억원). 둘 중 하나만 알 수 있으면 나머지는 null. */
     public record Ttm(BigDecimal netIncome, BigDecimal equity, ReportKey basedOn) {}
@@ -299,7 +328,7 @@ public final class ControllingEarnings {
 
     /**
      * 저장된 보고서 → 최근 4분기 지배주주 순이익·최신 지배지분 자본. 알 수 없으면 null.
-     * 최신 보고서가 분·반기면 직전 사업보고서가 있어야 하고, 둘의 연결/별도 구분이 같아야 한다(섞으면 정의가 갈린다).
+     * 최신 보고서가 분·반기면 직전 사업보고서가 있어야 하고, 빼는 전년 동기 누적이 그 연간과 같은 범위여야 한다({@link #priorPeriod}).
      * 순이익은 <b>12월 결산일 때만</b> 만든다({@code fiscalMonth} = DART acc_mt, 모르면 null) — 자본은 최신 보고서의
      * 시점 값이라 결산월과 무관하게 쓴다.
      */
@@ -317,17 +346,52 @@ public final class ControllingEarnings {
         } else if (latest.key().code().annual()) {
             netIncome = latest.ctrlNetIncome();
         } else {
-            ReportKey priorKey = latest.key().priorAnnual();
-            Report prior = reports.stream().filter(r -> r.key().equals(priorKey)).findFirst().orElse(null);
-            boolean usable = prior != null && latest.fsDiv() != null && latest.fsDiv().equals(prior.fsDiv())
-                    && latest.ctrlNetIncome() != null && latest.ctrlNetIncomePrev() != null
-                    && prior.ctrlNetIncome() != null;
-            netIncome = usable
-                    ? latest.ctrlNetIncome().add(prior.ctrlNetIncome()).subtract(latest.ctrlNetIncomePrev())
-                    : null;
+            Report annual = find(reports, latest.key().priorAnnual());
+            Report priorYear = find(reports, latest.key().priorYear());
+            BigDecimal subtract = switch (priorPeriod(latest, annual, priorYear)) {
+                case COMPARATIVE -> latest.ctrlNetIncomePrev();
+                case PRIOR_YEAR_REPORT -> priorYear.ctrlNetIncome();
+                case UNKNOWN -> null;
+            };
+            netIncome = subtract == null || latest.ctrlNetIncome() == null || annual.ctrlNetIncome() == null ? null
+                    : latest.ctrlNetIncome().add(annual.ctrlNetIncome()).subtract(subtract);
         }
         if (netIncome == null && latest.ctrlEquity() == null) return null;
         return new Ttm(netIncome, latest.ctrlEquity(), latest.key());
+    }
+
+    private static Report find(List<Report> reports, ReportKey key) {
+        return reports.stream().filter(r -> r.key().equals(key)).findFirst().orElse(null);
+    }
+
+    /**
+     * 직전 연간에서 빼도 되는 전년 동기 누적(2026-12-24, §4c.67) — 빼는 값은 <b>직전 연간과 같은 회사 범위</b>여야 한다.
+     * <ul>
+     *   <li>연결/별도가 같으면 최신 보고서의 비교 칸(V71 — 재분류가 반영돼 있고 공개 실적과도 이쪽이 맞는다). 단 직전 연간 매출이 비교 칸의
+     *       누적 매출보다 작고 비교 칸이 그때 낸 보고서와도 다르면 모른다 — 4분기 매출이 음수가 되는 짝은 범위가 다르다. 앤씨앤은 별도 연간
+     *       630억에서 작년 연결 누적 754억을 빼 영업적자 13억이 흑자 134억이 됐다.</li>
+     *   <li>연결/별도가 다르면 모른다. 단 비교 칸이 그때 낸 보고서와 같고 그 보고서의 구분이 직전 연간과 같으면 같은 범위가 확인된 것이라
+     *       그 보고서의 값을 뺀다 — 올해 연결을 시작한 회사(휴메딕스)가 여기서 이어진다.</li>
+     * </ul>
+     */
+    static PriorPeriod priorPeriod(Report latest, Report annual, Report priorYear) {
+        if (annual == null || latest.fsDiv() == null || annual.fsDiv() == null) return PriorPeriod.UNKNOWN;
+        if (latest.fsDiv().equals(annual.fsDiv())) {
+            BigDecimal comparative = latest.comparative().revenue();
+            boolean negativeQuarter = comparative != null && annual.totals().revenue() != null
+                    && annual.totals().revenue().compareTo(comparative) < 0;
+            boolean asReported = priorYear != null && Boolean.TRUE.equals(same(comparative, priorYear.totals().revenue()));
+            return negativeQuarter && !asReported ? PriorPeriod.UNKNOWN : PriorPeriod.COMPARATIVE;
+        }
+        return priorYear != null && annual.fsDiv().equals(priorYear.fsDiv()) && latest.comparative().sameAs(priorYear.totals())
+                ? PriorPeriod.PRIOR_YEAR_REPORT : PriorPeriod.UNKNOWN;
+    }
+
+    /** 두 금액이 같은가 — 1% 또는 1억원 안(끝자리 정정). 한쪽이라도 모르면 null. */
+    private static Boolean same(BigDecimal a, BigDecimal b) {
+        if (a == null || b == null) return null;
+        BigDecimal tolerance = a.abs().max(b.abs()).multiply(new BigDecimal("0.01")).max(BigDecimal.ONE);
+        return a.subtract(b).abs().compareTo(tolerance) <= 0;
     }
 
     // ==================== 조회 계획 ====================

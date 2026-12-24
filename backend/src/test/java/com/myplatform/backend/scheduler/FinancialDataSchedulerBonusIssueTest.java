@@ -60,7 +60,9 @@ class FinancialDataSchedulerBonusIssueTest {
     }
 
     private void rowToday(String code) {
-        when(repo.findByStockCodeAndReportDate(code, TODAY)).thenReturn(Optional.of(new StockFinancialData()));
+        StockFinancialData row = new StockFinancialData();
+        row.setStockCode(code);
+        when(repo.findByStockCodeAndReportDate(code, TODAY)).thenReturn(Optional.of(row));
     }
 
     @Test

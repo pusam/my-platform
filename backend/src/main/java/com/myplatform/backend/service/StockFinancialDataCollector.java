@@ -324,6 +324,19 @@ public class StockFinancialDataCollector {
 
 
     /**
+     * 저장된 오늘 행의 영업이익·순이익이 지금 규칙의 최근 4분기와 다른가(§4c.67) — 규칙을 바꾼 배포 직후에만 다르고, 다시 계산하면 같아진다.
+     * DART 로 최근 4분기를 만들 수 없는 종목은 견줄 값이 없으니 false.
+     */
+    public boolean incomeOutdated(StockFinancialData row) {
+        BigDecimal[] now = dartQuarterlyTtm(row.getStockCode(), LocalDate.now(clock));
+        return now != null && (differs(now[1], row.getOperatingProfit()) || differs(now[2], row.getNetIncome()));
+    }
+
+    private static boolean differs(BigDecimal now, BigDecimal stored) {
+        return now != null && (stored == null || now.subtract(stored).abs().compareTo(new BigDecimal("0.05")) > 0);
+    }
+
+    /**
      * DART 로 채운 종목의 최근 4분기 손익 {@code [매출, 영업이익, 순이익]} — DART 행이 없으면 null. 보고서의 최신 누적 + 직전 연간 − 전년 동기
      * 누적({@link DartQuarterly#ttm})이 먼저고, 그걸 못 만들면 분기 행 합. 둘 다 안 되거나 묵었으면 null.
      * KIS 분기는 연결재무제표 회사만 이어서 준다(2026-11-04) — 나머지 회사는 이 값이 유일한 출처다.

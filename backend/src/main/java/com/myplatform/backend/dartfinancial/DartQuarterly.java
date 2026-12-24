@@ -304,7 +304,7 @@ public final class DartQuarterly {
      *
      * <p>분기를 더하지 않는 이유: 연중에 연결을 시작한 회사(최근 보고서 안에서 78종목)는 앞 보고서와 기준이 달라 분기가 비고, 중단영업을 재분류한
      * 회사는 앞 누적이 옛 기준이라 합이 틀린다. 비교 칸은 최신 보고서와 기준이 같고 재분류도 반영돼 있다 — 지배주주 순이익 TTM 과 같은 식이다.
-     * 최신 보고서와 직전 연간의 연결/별도가 다르면 모른다. 최신 분기가 {@link ControllingEarnings#MAX_REPORT_AGE_DAYS} 보다 오래됐어도 모른다.
+     * 비교 칸이 직전 연간과 다른 범위면 모르고, 올해 연결을 시작한 회사는 작년 보고서 값을 뺀다({@link ControllingEarnings#priorPeriod}). 최신 분기가 {@link ControllingEarnings#MAX_REPORT_AGE_DAYS} 보다 오래됐어도 모른다.
      * 알 수 없으면 null — 항목별로는 그 항목만 null 이다.
      */
     public static BigDecimal[] ttm(Collection<DartControllingFinancial> reports, LocalDate today) {
@@ -317,17 +317,29 @@ public final class DartQuarterly {
         if (latest.key().code().annual()) {
             return new BigDecimal[]{latest.getRevenue(), latest.getOperatingProfit(), latest.getTotalNetIncome()};
         }
-        ReportKey priorKey = latest.key().priorAnnual();
-        DartControllingFinancial prior = null;
-        for (DartControllingFinancial r : reports) {
-            if (r.isIncomeParsed() && r.key().equals(priorKey)) prior = r;
-        }
-        if (prior == null || !Objects.equals(prior.getFsDiv(), latest.getFsDiv())) return null;
+        DartControllingFinancial annual = parsed(reports, latest.key().priorAnnual());
+        DartControllingFinancial priorYear = parsed(reports, latest.key().priorYear());
+        if (annual == null) return null;
+        ControllingEarnings.Report latestReport = latest.toReport();
+        ControllingEarnings.Totals subtract = switch (ControllingEarnings.priorPeriod(latestReport, annual.toReport(),
+                priorYear == null ? null : priorYear.toReport())) {
+            case COMPARATIVE -> latestReport.comparative();
+            case PRIOR_YEAR_REPORT -> priorYear.toReport().totals();
+            case UNKNOWN -> null;
+        };
+        if (subtract == null) return null;
         BigDecimal[] ttm = {
-                rolled(latest.getRevenue(), prior.getRevenue(), latest.getRevenuePrev()),
-                rolled(latest.getOperatingProfit(), prior.getOperatingProfit(), latest.getOperatingProfitPrev()),
-                rolled(latest.getTotalNetIncome(), prior.getTotalNetIncome(), latest.getTotalNetIncomePrev())};
+                rolled(latest.getRevenue(), annual.getRevenue(), subtract.revenue()),
+                rolled(latest.getOperatingProfit(), annual.getOperatingProfit(), subtract.operatingProfit()),
+                rolled(latest.getTotalNetIncome(), annual.getTotalNetIncome(), subtract.netIncome())};
         return ttm[0] == null && ttm[1] == null && ttm[2] == null ? null : ttm;
+    }
+
+    private static DartControllingFinancial parsed(Collection<DartControllingFinancial> reports, ReportKey key) {
+        for (DartControllingFinancial r : reports) {
+            if (r.isIncomeParsed() && r.key().equals(key)) return r;
+        }
+        return null;
     }
 
     private static BigDecimal rolled(BigDecimal latest, BigDecimal annual, BigDecimal priorSamePeriod) {
