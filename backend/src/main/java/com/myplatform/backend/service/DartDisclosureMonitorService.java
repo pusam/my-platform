@@ -19,18 +19,19 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 보유/관심 종목의 중대 DART 공시를 즉시 감지해 텔레그램 리스크 채널로 발송.
+ * 보유/관심 종목의 중대 DART 공시를 즉시 감지해 텔레그램 리스크 채널로 발송. 실적 공시는 브리핑 채널로.
  *
  * 흐름:
  *   1) 평일 장중 5분마다 + 장외 시간대 1시간마다 실행 (공시는 장외 시간에도 발표됨)
  *   2) <b>실잔고 &gt; 봇 포지션 &gt; 관심종목(전체 활성)</b> 우선순위로 종목명 집합 생성
  *      (2026-07-07 관심/포지션 확장 — 상한 {@value #TARGET_MAX_NAMES}, 초과분 로그)
  *   3) 각 종목에 대해 DartService.searchDisclosuresByName → 위험(기존 DANGER 키워드) +
- *      주요(NOTABLE 키워드 — 소송·계약해지 등, <b>중립 톤</b> §4c) 분류
+ *      주요(NOTABLE 키워드 — 소송·계약해지 등, <b>중립 톤</b> §4c) + 실적({@link EarningsDisclosureService#isEarningsRelated}) 분류
  *   4) 최근 {@value #RECENT_WINDOW_DAYS}일 안에 접수된 공시만 본다(2026-10-19). 이미 보낸 공시(rceptNo 기준)는 Redis 에 10일 —
  *      창보다 길게 — 저장해 한 번만 나간다. 예전엔 조회 창(3개월)보다 기억(3일)이 짧아 같은 공시가 3일마다 다시 나갔고,
  *      서버가 3일 넘게 꺼졌다 켜지면 3개월치가 한꺼번에 나갔다.
- *   5) 신규 공시만 텔레그램 리스크 채널 전송
+ *   5) 신규 공시만 텔레그램 전송 — 위험·주요는 리스크 채널, 실적은 브리핑 채널(2026-12-24: 예전 16:30 실적 알림은 목표가를 적은
+ *      관심종목만·그날 접수분만 봐서 만든 뒤 한 번도 나가지 않았다)
  *
  * <p><b>DART rate 계산(상한 근거)</b>: 실행 횟수/일 ≈ 장중 144(5분×12h) + 야간 4 + 새벽 8 = 156.
  * 종목당 1콜이므로 {@value #TARGET_MAX_NAMES}종목 × 156 ≈ 4,700콜/일 &lt; DART 한도 10,000(헤드룸 2배).
@@ -264,7 +265,8 @@ public class DartDisclosureMonitorService {
 
     /**
      * 특정 종목의 신규 공시를 알림 — 위험(기존 DANGER, 경고 톤) 우선, 그 외 주요(NOTABLE) 공시는
-     * <b>중립 톤</b>(§4c: 키워드만으로 악재 단정 금지). 반환: 새로 알린 건수, <b>공시를 확인하지 못했으면 -1</b>.
+     * <b>중립 톤</b>(§4c: 키워드만으로 악재 단정 금지), 둘 다 아니고 실적 공시면 브리핑 채널로 사실만.
+     * 반환: 새로 알린 건수, <b>공시를 확인하지 못했으면 -1</b>.
      *
      * <p>조회는 종목코드 우선(searchDisclosuresOrNull) — 예전엔 이름만으로 찾아, 이름이 매핑되지 않으면(우선주·표기 차이)
      * KOSPI 한정 최근 100건 전체검색으로 흘러 KOSDAQ 보유 종목의 중대 공시가 조용히 빠졌다(2026-10-03, §4c).
@@ -284,15 +286,20 @@ public class DartDisclosureMonitorService {
                 if (!isRecentReceipt(d.getRceptDt(), rceptNo, today)) continue;   // 창 밖 = 이미 알렸거나 너무 오래됨
 
                 String notableKeyword = d.isDangerous() ? null : matchNotableKeyword(d.getReportNm());
-                if (!d.isDangerous() && notableKeyword == null) continue;   // 위험도 주요도 아님
+                boolean risk = d.isDangerous() || notableKeyword != null;
+                if (!risk && !EarningsDisclosureService.isEarningsRelated(d.getReportNm())) continue;   // 위험도 주요도 실적도 아님
 
-                // 이미 알린 공시면 스킵 (위험/주요 공용 — 공시당 1회)
+                // 이미 알린 공시면 스킵 (위험/주요/실적 공용 — 공시당 1회)
                 String seen = redisCacheService.get(CACHE_SEEN, rceptNo, String.class);
                 if (seen != null) continue;
 
-                telegramService.sendRisk(d.isDangerous()
-                        ? buildMessage(stockName, d)
-                        : buildNotableMessage(stockName, d, notableKeyword));
+                if (risk) {
+                    telegramService.sendRisk(d.isDangerous()
+                            ? buildMessage(stockName, d)
+                            : buildNotableMessage(stockName, d, notableKeyword));
+                } else {
+                    telegramService.sendBriefing(buildEarningsMessage(stockName, d));
+                }
                 redisCacheService.put(CACHE_SEEN, rceptNo, "1", SEEN_TTL);
                 sent++;
             }
@@ -358,6 +365,21 @@ public class DartDisclosureMonitorService {
             sb.append(String.format("🔗 https://dart.fss.or.kr/dsaf001/main.do?rcpNo=%s\n", d.getRceptNo()));
         }
         sb.append("\nℹ️ 키워드 자동 감지 — 호재/악재 판단 아님, 공시 원문을 직접 확인하세요.");
+        return sb.toString();
+    }
+
+    /** 실적 공시 메시지 — 순수 함수(테스트 대상). 좋고 나쁨을 말하지 않는다: 목록 조회엔 숫자가 없다(원문 링크로 확인). */
+    static String buildEarningsMessage(String stockName, DartDisclosure d) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("📋 <b>실적 공시 (보유·관심 종목)</b>\n\n");
+        sb.append(String.format("<b>%s</b>\n", stockName));
+        sb.append(String.format("📄 %s\n", d.getReportNm().trim().replaceAll("\\s+", " ")));   // DART 제목은 뒤에 빈칸이 붙어 온다
+        sb.append(String.format("🏷️ %s\n", EarningsDisclosureService.typeLabel(d.getReportNm())));
+        if (d.getRceptDt() != null) {
+            sb.append(String.format("🕐 접수일: %s\n", d.getRceptDt()));
+        }
+        sb.append(String.format("🔗 https://dart.fss.or.kr/dsaf001/main.do?rcpNo=%s\n", d.getRceptNo()));
+        sb.append("\nℹ️ 숫자는 공시 원문에서 확인하세요.");
         return sb.toString();
     }
 

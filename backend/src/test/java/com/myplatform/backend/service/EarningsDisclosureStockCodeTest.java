@@ -5,8 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.util.Set;
-
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -41,18 +39,30 @@ class EarningsDisclosureStockCodeTest {
     }
 
     @Test
-    @DisplayName("재현: 관심종목 '카카오' 에 카카오게임즈 공시가 붙었다 — 종목코드가 있으면 코드로만 고른다")
-    void matchesByCodeWhenKnown() {
-        Set<String> names = Set.of("카카오");
-        Set<String> codes = Set.of("035720");
-        assertThat(EarningsDisclosureService.isWatched("293490", "카카오게임즈", names, codes)).isFalse();
-        assertThat(EarningsDisclosureService.isWatched("035720", "카카오", names, codes)).isTrue();
+    @DisplayName("실적 공시 판정 — '발행실적'·'공모실적'(공모 결과 보고)은 실적이 아니다. 제목은 운영 수집 행의 실제 이름")
+    void earningsTitles() {
+        for (String title : new String[]{"연결재무제표기준영업(잠정)실적(공정공시)              ", "[기재정정]영업(잠정)실적(공정공시)",
+                "매출액또는손익구조30%(대규모법인은15%)이상변동", "결산실적공시예고(안내공시)", "영업실적등에대한전망(공정공시)",
+                "분기보고서 (2026.09)", "반기보고서 (2026.06)", "[첨부정정]사업보고서 (2025.12)"}) {
+            assertThat(EarningsDisclosureService.isEarningsRelated(title)).as(title).isTrue();
+        }
+        for (String title : new String[]{"증권발행실적보고서", "[기재정정]증권발행실적보고서(합병등)", "소액공모실적보고서",
+                "임원ㆍ주요주주특정증권등소유상황보고서", "감사보고서제출", null}) {
+            assertThat(EarningsDisclosureService.isEarningsRelated(title)).as(String.valueOf(title)).isFalse();
+        }
     }
 
     @Test
-    @DisplayName("종목코드가 없는 옛 행은 종전처럼 이름으로 고른다")
-    void fallsBackToNameWithoutCode() {
-        assertThat(EarningsDisclosureService.isWatched(null, "카카오게임즈", Set.of("카카오"), Set.of())).isTrue();
-        assertThat(EarningsDisclosureService.isWatched(null, "HMM", Set.of("카카오"), Set.of())).isFalse();
+    @DisplayName("알림의 공시 종류 — 모르는 이름은 '실적 관련'으로만")
+    void typeLabels() {
+        assertThat(EarningsDisclosureService.typeLabel("연결재무제표기준영업(잠정)실적(공정공시)")).isEqualTo("잠정실적");
+        assertThat(EarningsDisclosureService.typeLabel("[기재정정]매출액또는손익구조30%(대규모법인은15%)이상변경")).isEqualTo("손익구조 변동");
+        assertThat(EarningsDisclosureService.typeLabel("결산실적공시예고(안내공시)")).isEqualTo("실적 발표 예고");
+        assertThat(EarningsDisclosureService.typeLabel("연결재무제표기준영업실적등에대한전망(공정공시)")).isEqualTo("실적 전망");
+        assertThat(EarningsDisclosureService.typeLabel("분기보고서 (2026.09)")).isEqualTo("분기보고서");
+        assertThat(EarningsDisclosureService.typeLabel("반기보고서 (2026.06)")).isEqualTo("반기보고서");
+        assertThat(EarningsDisclosureService.typeLabel("사업보고서 (2025.12)")).isEqualTo("사업보고서");
+        assertThat(EarningsDisclosureService.typeLabel("사업보고서제출기한연장신고서")).isEqualTo("제출기한 연장 신고");
+        assertThat(EarningsDisclosureService.typeLabel("기타경영사항(자율공시) (2026년 연간 경영실적 발표 일정)")).isEqualTo("실적 관련");
     }
 }

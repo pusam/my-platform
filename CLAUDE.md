@@ -219,7 +219,7 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 
 #### 알림·리포트·게이트 문구·로그·비밀값
 - **알림은 새 위험만** — 관심종목 공시는 최근 7일 접수분 중 안 보낸 것 전부(알림만 7일 — 상세 공시 목록·위험 감점은 3개월), DART 공시 감시도 최근 7일만(`isRecentReceipt`), '보낸 공시' 기억은 DART 공시 감시(`DartDisclosureMonitorService`)와 같은 `dartSeen`(10일 — 창보다 길어야 한 번만), 가격·수급은 종류별 하루 한 번, 'AI TOP PICK' 은 하루 한 번(`AiStockAnalysisService.shouldAlert`). 회귀 `WatchlistRiskAlertDedupTest`·`WatchlistDisclosureWindowTest`·`DartDisclosureMonitorRecencyTest`·`AiTopPickAlertDedupTest`. (§4c.51 ⑰ ⑱, §4c.52 ③ ④)
-- **실적공시의 종목코드는 DART 공시 목록 응답의 `stock_code` 그대로(`EarningsDisclosureService.stockCodeOf`) — DART 회사코드를 손으로 적지 말 것**(회사코드는 `DartService.getCorpCodeByStockCode`), 코드가 있으면 코드로만 고른다(`isWatched`). 장 마감 시장 상태 알림엔 폭락(CRASH)도 보낸다. 회귀 `EarningsDisclosureStockCodeTest`·`MarketStatusAlertCrashTest`. (§4c.56 ② ④)
+- **실적 공시 알림은 5분 공시 감시(`DartDisclosureMonitorService`, 보유·봇·관심) 하나 — '목표가 있는 관심종목'·'오늘 접수분'으로 좁히지 말 것**(판정 `EarningsDisclosureService.isEarningsRelated` — 증권발행실적보고서 제외). DART 종목코드는 응답의 `stock_code`(`stockCodeOf`), 회사코드는 `DartService.getCorpCodeByStockCode` — 손으로 적지 말 것. 장 마감 시장 상태 알림엔 폭락(CRASH)도 보낸다. 회귀 `DartDisclosureEarningsAlertTest`·`EarningsDisclosureStockCodeTest`·`MarketStatusAlertCrashTest`. (§4c.56 ② ④)
 - **시장 상태 문구는 `MarketTimingDto.MarketCondition` 의 문구 하나 — 응답에선 enum 이 이름 문자열이라 `.emoji` 로 읽지 말 것(`marketConditionText`), 텔레그램도 같은 문구(`TelegramNotificationService.marketConditionLabel`).** 보유 종목 알림은 '평단 대비 평가손실 −3%'(급락 아님)·Gemini 실패면 기사 제목·휴장일 미발송. 회귀 `TelegramMarketConditionLabelTest`·`PositionDropMonitorHonestyTest`. (§4c.48 ④ ⑤)
 - **주간 매매 리포트는 거래 0건 주에 Gemini 를 부르지 않고(`TradingDiaryService.noTradeReport`), 모의 횟수는 체결 기록(`virtual_trade_history`)에서 센다**(옛 0 행은 조회 때만 다시 센다 `tradeCountsMissing`). 모닝브리핑 연속 매수는 장 마감일을 적고, 07:30 기준 마지막 장 마감일이 아니면 경고(허용 지연 0거래일 — 체크리스트 1거래일과 다른 건 의도). 회귀 `TradingDiaryNoTradeReportTest`·`TradingDiaryVirtualCountTest`·`TradingDiaryStoredVirtualCountTest`·`MorningBriefingConsecutiveBasisTest`. (§4c.42 ④, §4c.48 ⑥, §4c.50 ②, §4c.52 ㉚)
 - **봇 성적 게이트(⑧)는 장이 닫힌 날 기록된 거래와 그날 산 물량의 매도를 빼고(`BotTradeOutcomes.build(trades, marketClosed)` → `closedDayExcluded`) 그 수를 판정 문구 앞에 붙인다** — 관제실 카드·크루 문맥·주간 텔레그램 모두. 행은 지우지 않는다. 회귀 `BotTradeOutcomesClosedDayTest`·`SignalWeeklyReportGateSectionTest`·`CrewContextBuilderTest`. (§4c.51 ㉗, §4c.52 ⑤)
@@ -314,21 +314,21 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 
 ## 코드 위치 힌트 (탐색 시작점)
 - 점수: `RecommendationService`, 결론+매매계획: `StockConclusionService`, 체크리스트: `BuyChecklistService`
-- 발굴 5트랙(모두 `RecommendationService` + `/api/recommendation/*` + `RecommendationDto`): 저평가 `getValueTop10`/value-top10, 성장 `getGrowthTop10`/growth-top10, 낙폭과대 `getOversoldTop10`/oversold-top10, 실적 `getEarningsTop10`/earnings-top10, 수급 `getSmartMoneyTop10`/smartmoney-top10. 프론트는 `StockTradingDashboardV2.vue` 발굴 리스트 서브탭(`discoverListTabs`/`ensureDiscoverListLoaded`).
+- 발굴 5트랙(모두 `RecommendationService` + `/api/recommendation/*` + `RecommendationDto`): 저평가 `getValueTop10`(주소 `value-top10`), 성장 `getGrowthTop10`, 낙폭과대 `getOversoldTop10`, 실적 `getEarningsTop10`, 수급 `getSmartMoneyTop10`. 프론트는 `StockTradingDashboardV2.vue` 발굴 리스트 서브탭(`discoverListTabs`/`ensureDiscoverListLoaded`).
 - 시그널 평가: 기록·집계 `SignalOutcomeService`(조건부 적중률 `getAccuracyByBand`·현재 산식 표본 `currentSample`·레거시 19:30 평가) · 교정 D+3 평가 `SignalD3EvaluationService`(평일 19:45:20, 게이트·화면 성적이 읽는 값)
 - 실적(어닝 서프라이즈): `EarningSurpriseService` — 입력 경로 2개(`detectFromQuarterly` 분기원본 / `detectFromDailySnapshots` 레거시 일별), 분류 산식은 `classify` 단일 출처. 분기 순수함수 `QuarterlyFinancials`(+`QuarterlyFinancialsTest`), 적재 `StockFinancialDataCollector.persistQuarterlyRows`, 테이블 `stock_quarterly_financial`(V55), 진단 `GET /api/diagnostics/earnings-source?compare=true`
-- 재료: `StockCatalystService` (V31, 네이버→Gemini→일캐시), API 는 `StockDetailController` `/api/stock/{code}/catalyst`
+- 재료: `StockCatalystService`(V31, 네이버→Gemini→일캐시), API `/api/stock/{code}/catalyst`
 - DART 재무(V64·V69): `dartfinancial/` — 수집 `DartControllingFinancialService`(평일 21:30, 분기 `fillQuarters`), 계산 `ControllingEarnings`·`DartQuarterly`(개별 분기), 표 `dart_controlling_financial`·`dart_company`(결산월), 적용 `StockFinancialDataCollector.controllingTtm`, 읽기 `QuarterlyFinancials.usableFromStored`
 - 유튜브 참고 의견(V61, 표시 전용): `youtubeopinion/` 패키지 — 등록·자막 `YoutubeOpinionAdminService`, 분석 `YoutubeOpinionAnalysisService`(규칙 `OpinionValidator`·`OpinionAggregator`·`TranscriptParser`·`StockMentionResolver`), 조회 `YoutubeOpinionQueryService`, API `/api/youtube-opinions/**`·`/api/admin/youtube-opinions/**`. 프론트 `YoutubeOpinion*.vue`·`utils/youtubeOpinion.js`
-- 유튜브 의견 Claude 작업자(V66): 서버 `OpinionAnalyzerSettings`(분석기 선택)·`YoutubeOpinionWorkerService`/`YoutubeOpinionWorkerController`(임대·보고), 로컬 `tools/youtube-claude-worker/`(`lib.mjs`·`runner.mjs`·`worker.mjs`, README 에 인증·과금 근거)
+- 유튜브 의견 Claude 작업자(V66): 서버 `OpinionAnalyzerSettings`(분석기 선택)·`YoutubeOpinionWorkerService`/`YoutubeOpinionWorkerController`(임대·보고), 로컬 `tools/youtube-claude-worker/`(README 에 인증·과금 근거)
 - 현재 산식 표본(화면 성적·게이트 단일 출처): `SignalSampleBoundary`(시작일·잠정/확정) → `SignalOutcomeService.currentSample`/`correctedView`/`currentTrackAggregates`/`currentMfeMae`. 투자자 일별 확정 판정 `InvestorDailyConfirmation`
-- 백테스트 API: `BacktestController` `/api/backtest/performance` (서비스는 기존 `BacktestService`)
+- 백테스트 API: `BacktestController` `/api/backtest/performance` (`BacktestService`)
 - 수급 확정치(V70): `InvestorFinalDataService`(16:15·18:10, 순위 재구성) · 파서·순위 `InvestorFinalRows`(순수) · 표 `investor_stock_daily` · 순위 행 기준 `investor_daily_trade.data_basis` · 이름표 `utils/marketDataLabels`
 - 공매도(거래 비중, 표시 전용): `shortselling/` — 수집·조회 `ShortSellingTradeService`(KIS 상위종목·일별추이), 파서 `ShortSaleRows`(순수), 표 `short_selling_trade`(V67), API `/api/short-selling/**`. 잔고 `ShortSellingService` 는 조회 전용, 화면 `InvestorAnalysisPage.vue` 공매도 탭
 - 모닝브리핑+재료워밍: `MorningBriefingService` (크론은 `StockAlertScheduler` 07:30)
 - 시세: `StockPriceService`, KIS: `KoreaInvestmentService`
 - 체결강도: `ScalpingAnalysisService` (ccnl 폴백 `getCcnlVolumePower`), 게이지: `VolumePowerGauge.vue`
-- 시장 진단(ADR): `MarketTimingService`, 섹터 거래대금: `SectorTradingService`
+- 섹터 거래대금: `SectorTradingService`
 - 시장 폭·ADR: `MarketBreadth`(순수, KIS 등락 수 파싱·ADR 유효일 규칙) → `MarketTimingService`(수집 16:30·화면·이력), 관제실 규칙 ⑮. 매매 사유 이름 `TradeReasonLabels`, 화면 이름표 `frontend/src/utils/marketDataLabels.js`
 - 시장 국면(V32): python `regime_service.py` ↔ Java `MarketRegimeClient`
 - 차트기법 신호(미검증 베타): python 지표 `app/indicators/*`(순수, `tests/test_indicators.py`) + `chart_pattern_service.py`/`sector_strength_service.py` + `routers/chart_patterns.py`. 파라미터 `ChartPatternConfig`(config.py). Java `ChartPatternClient`/`ChartSignalRanker`(순수, `ChartSignalRankerTest`)/`ChartSignalController`. 프론트(§ia.4): 타이밍 `TodayBriefingTab.vue`(`loadTimingCandidates`), 섹터강도 `StockTradingDashboardV2.vue`(`refreshSectorStrength`)
@@ -337,9 +337,8 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 - 봇 실주문: `RealTradeService`(체결확인 `confirmFill`/`resolveFill`, KIS주문성공+DB실패→killswitch), 재시작 정합성 `AutoTradingBotService.reconcilePositionsWithKis`/`computeReconciliation`, KIS 체결조회 `KoreaInvestmentService.inquireDailyCcld`(TTTC0081R)
 - 인증: `JwtAuthenticationFilter`·`JwtTokenProvider`(jwt-redis 모듈, 테스트 인프라 없음), `AuthController`/`AuthService`, 프론트 `utils/auth.js`·`utils/api.js`·`main.js`(라우터 가드)
 - 스케줄: `SchedulingConfig`, 락: `SchedulerLockService`
-- 판정 관제실: `controlroom/` 패키지(`ControlRoomSnapshotService`·`CrewOrchestrationService`·`CrewPrompts`, 파서 3종은 순수함수), 프론트 `views/ControlRoomView.vue`+`components/controlroom/`, 문서 `docs/CONTROL_ROOM.md`
+- 판정 관제실: `controlroom/` 패키지(`ControlRoomSnapshotService`·`CrewOrchestrationService`·`CrewPrompts`, 파서 3종은 순수함수), 프론트 `views/ControlRoomView.vue`+`components/controlroom/`
 - 프론트 시간대 판정: `StockTradingDashboardV2.vue` 의 `currentPhaseKey`(장 시작 `tradingStartsAt`·휴장 `marketClosedToday` 는 서버 값)
-- 최대 화면: `StockDetailDashboard.vue`
 - 종목상세 주가 차트: **lightweight-charts 렌더러 `components/v2/HtsChart.vue`**. 시리즈 변환 순수함수 `utils/htsChartData.js`(일봉 date/분봉 KST epoch time 규약). 데이터/계산 계층은 `composables/useChartCalculations.js`(채널·꼬리는 `utils/trendChannel.js`·`utils/candleAnatomy.js`, 백엔드 `TrendChannelCalculator`·V49 스냅샷과 산식 동기 — 변경 시 화면↔보드↔검증 어긋남). 당일 분봉('1일' 탭)=`IntradayChartService`(`/api/stock/{code}/intraday-candles`). 마이그레이션 이력: `docs/GUIDE_HTS_CHART_MIGRATION.md`.
 
 ## 프론트 IA (P-IA 3단계, 2026-06-11)

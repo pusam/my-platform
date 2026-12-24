@@ -19,7 +19,7 @@ import java.time.Duration;
  *
  * [스케줄]
  * - 매일 08:00 (장 시작 전) - DART 실적공시 수집
- * - 매일 16:30 (장 마감 후) - DART 실적공시 수집 + 관심종목 알림
+ * - 매일 16:30 (장 마감 후) - DART 실적공시 수집(알림은 5분 공시 감시 {@code DartDisclosureMonitorService} 가 보낸다)
  * - 서버 시작 시 1회 자동 수집
  */
 @Component
@@ -55,28 +55,25 @@ public class EarningsDisclosureScheduler {
     }
 
     /**
-     * 매일 16:30 - 장 마감 후 실적공시 수집 + 관심종목 알림
+     * 매일 16:30 - 장 마감 후 실적공시 수집
      */
     @Scheduled(scheduler = "batchScheduler", cron = "0 30 16 * * MON-FRI", zone = "Asia/Seoul")
-    public void collectAfternoonAndNotify() {
+    public void collectAfternoon() {
         if (marketCalendar.isMarketClosed()) {
-            log.info("[실적공시] 16:30 휴장일 — 수집/알림 스킵");
+            log.info("[실적공시] 16:30 휴장일 — 수집 스킵");
             return;
         }
         if (!schedulerLockService.tryLock("earnings.afternoon", Duration.ofMinutes(30))) {
-            log.debug("[실적공시] 16:30 다른 인스턴스에서 진행 중 — 스킵 (텔레그램 중복 방지)");
+            log.debug("[실적공시] 16:30 다른 인스턴스에서 진행 중 — 스킵");
             return;
         }
-        log.info("=== [실적공시] 16:30 자동 수집 + 알림 시작 ===");
+        log.info("=== [실적공시] 16:30 자동 수집 시작 ===");
         try {
             int collected = earningsService.collectEarningsDisclosures();
-            log.info("[실적공시] 16:30 수집 완료: {}건", collected);
-
-            int notified = earningsService.checkAndNotifyWatchlist();
-            log.info("=== [실적공시] 16:30 완료 - 수집: {}건, 알림: {}건 ===", collected, notified);
+            log.info("=== [실적공시] 16:30 수집 완료: {}건 ===", collected);
         } catch (Exception e) {
-            log.error("=== [실적공시] 16:30 수집/알림 실패: {} ===", e.getMessage(), e);
-            ScheduledJobRun.markFailed("실적공시 수집·알림", e);
+            log.error("=== [실적공시] 16:30 수집 실패: {} ===", e.getMessage(), e);
+            ScheduledJobRun.markFailed("실적공시 수집", e);
         }
     }
 

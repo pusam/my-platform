@@ -27,6 +27,7 @@ import java.util.stream.Collectors;
  * - DB 저장 및 조회
  * - 관심종목 필터링
  * - 캘린더 데이터 제공
+ * - 알림은 여기서 보내지 않는다 — 보유·관심 종목의 실적 공시는 5분 공시 감시({@link DartDisclosureMonitorService})가 한 번 알린다(2026-12-24)
  */
 @Service
 @Slf4j
@@ -34,7 +35,6 @@ public class EarningsDisclosureService {
 
     private final EarningsDisclosureRepository earningsRepository;
     private final StockWatchlistRepository watchlistRepository;
-    private final TelegramNotificationService telegramService;
     private final GeminiService geminiService;
 
     @Value("${dart.api.key:}")
@@ -50,6 +50,8 @@ public class EarningsDisclosureService {
             "연결재무제표기준영업", "별도재무제표기준영업",
             "영업실적", "실적"
     );
+    /** 이름에 '실적'이 들었지만 실적이 아닌 공시 — 증권발행실적보고서·소액공모실적보고서는 공모 결과 보고다(수집 행의 4분의 1이 이것이었다). */
+    private static final List<String> NOT_EARNINGS = List.of("발행실적", "공모실적");
 
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
@@ -57,11 +59,9 @@ public class EarningsDisclosureService {
     public EarningsDisclosureService(
             EarningsDisclosureRepository earningsRepository,
             StockWatchlistRepository watchlistRepository,
-            TelegramNotificationService telegramService,
             GeminiService geminiService) {
         this.earningsRepository = earningsRepository;
         this.watchlistRepository = watchlistRepository;
-        this.telegramService = telegramService;
         this.geminiService = geminiService;
 
         var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
@@ -191,10 +191,25 @@ public class EarningsDisclosureService {
     }
 
     /**
-     * 실적 관련 공시인지 판별
+     * 실적 관련 공시인지 판별 — 순수. 수집과 알림({@link DartDisclosureMonitorService})이 같은 정의를 쓴다.
      */
-    private boolean isEarningsRelated(String reportNm) {
-        return EARNINGS_KEYWORDS.stream().anyMatch(reportNm::contains);
+    static boolean isEarningsRelated(String reportNm) {
+        return reportNm != null && NOT_EARNINGS.stream().noneMatch(reportNm::contains)
+                && EARNINGS_KEYWORDS.stream().anyMatch(reportNm::contains);
+    }
+
+    /** 알림에 적는 공시 종류 — 순수. 제목은 그대로 같이 나가니 모르는 이름은 '실적 관련'으로만 말한다. */
+    static String typeLabel(String reportNm) {
+        String title = reportNm == null ? "" : reportNm;
+        if (title.contains("제출기한연장")) return "제출기한 연장 신고";
+        if (title.contains("(잠정)실적") || title.contains("잠정실적")) return "잠정실적";
+        if (title.contains("손익구조")) return "손익구조 변동";
+        if (title.contains("실적공시예고")) return "실적 발표 예고";
+        if (title.contains("전망")) return "실적 전망";
+        if (title.contains("분기보고서")) return "분기보고서";
+        if (title.contains("반기보고서")) return "반기보고서";
+        if (title.contains("사업보고서")) return "사업보고서";
+        return "실적 관련";
     }
 
     /**
@@ -248,15 +263,6 @@ public class EarningsDisclosureService {
     static String stockCodeOf(JsonNode item) {
         String code = item.path("stock_code").asText("").trim();
         return code.isEmpty() ? null : code;
-    }
-
-    /**
-     * 이 공시가 관심종목인가. 종목코드가 있으면 코드로만 고른다 — 이름 포함으로 고르면 '카카오' 관심종목에 카카오게임즈 공시가 붙는다.
-     * 코드가 없는 옛 행만 이름으로 고른다. 순수.
-     */
-    static boolean isWatched(String stockCode, String corpName, Set<String> watchedNames, Set<String> watchedCodes) {
-        if (stockCode != null) return watchedCodes.contains(stockCode);
-        return corpName != null && watchedNames.stream().anyMatch(corpName::contains);
     }
 
     // ======================== 조회 API ========================
@@ -351,79 +357,6 @@ public class EarningsDisclosureService {
 
         return disclosures.stream()
                 .collect(Collectors.groupingBy(EarningsDisclosure::getDisclosureType, Collectors.counting()));
-    }
-
-    // ======================== 알림 ========================
-
-    /**
-     * 관심종목 실적공시 알림 발송
-     * - 스케줄러에서 호출
-     */
-    public int checkAndNotifyWatchlist() {
-        // 오늘 날짜 공시 확인
-        String today = LocalDate.now().format(DATE_FMT);
-        List<EarningsDisclosure> todayDisclosures = earningsRepository
-                .findByRceptDtBetweenOrderByRceptDtDesc(today, today);
-
-        if (todayDisclosures.isEmpty()) {
-            return 0;
-        }
-
-        // 모든 사용자의 관심종목 조회
-        List<StockWatchlist> allWatchlists = watchlistRepository
-                .findByIsActiveAndAlertTriggeredAndTargetPriceIsNotNull(true, false);
-
-        // 관심종목 이름 Set
-        Set<String> watchlistNames = allWatchlists.stream()
-                .map(StockWatchlist::getStockName)
-                .collect(Collectors.toSet());
-
-        Set<String> watchlistCodes = allWatchlists.stream()
-                .map(StockWatchlist::getStockCode)
-                .collect(Collectors.toSet());
-
-        int notified = 0;
-        for (EarningsDisclosure d : todayDisclosures) {
-            if (isWatched(d.getStockCode(), d.getCorpName(), watchlistNames, watchlistCodes)) {
-                sendEarningsAlert(d);
-                notified++;
-            }
-        }
-
-        return notified;
-    }
-
-    private void sendEarningsAlert(EarningsDisclosure d) {
-        String typeLabel = switch (d.getDisclosureType()) {
-            case "PRELIMINARY" -> "잠정실적";
-            case "QUARTERLY" -> "분기보고서";
-            case "SEMI_ANNUAL" -> "반기보고서";
-            case "ANNUAL" -> "사업보고서";
-            default -> "실적공시";
-        };
-
-        String formattedDate = d.getRceptDt().substring(0, 4) + "." +
-                d.getRceptDt().substring(4, 6) + "." +
-                d.getRceptDt().substring(6, 8);
-
-        String message = String.format(
-            """
-            <b>📋 실적공시 알림</b>
-
-            🏢 <b>%s</b>
-            📄 %s
-            🏷️ 유형: <b>%s</b>
-            📅 공시일: %s
-
-            🔗 <a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=%s">DART에서 보기</a>
-
-            ━━━━━━━━━━━━━━━━
-            🤖 MyPlatform 실적공시 알림
-            """,
-            d.getCorpName(), d.getReportNm(), typeLabel, formattedDate, d.getRceptNo()
-        );
-
-        telegramService.sendMessage(message);
     }
 
     // ======================== 실적 요약 ========================
