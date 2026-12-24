@@ -120,29 +120,8 @@ public final class DataAnomalyRules {
                 maxPeriodEnd + " (" + days + "일 경과)");
     }
 
-    // ==================== ④ 수집 배치 정체 ====================
-
-    /** 마지막 수집이 이 시간을 넘으면 배치 정체로 본다(하루 2회 배치 기준 여유값). */
-    static final long COLLECT_STALE_HOURS = 36;
-
-    /**
-     * 마지막 수집 시각이 너무 오래됐는지 — 회계 기간과 무관하게 <b>배치 자체의 생사</b>를 본다.
-     *
-     * <p>{@code staleQuarterlyData} 와 짝이다. 저쪽은 "데이터가 옛것", 이쪽은 "배치가 안 돈다" —
-     * 분기 사이엔 새 회계기간이 없어 저쪽이 안 울려도 배치는 멈춰 있을 수 있다.
-     */
-    public static Anomaly staleCollection(java.time.LocalDateTime lastCollectedAt,
-                                          java.time.LocalDateTime now) {
-        if (lastCollectedAt == null || now == null) return null;
-        long hours = java.time.temporal.ChronoUnit.HOURS.between(lastCollectedAt, now);
-        if (hours <= COLLECT_STALE_HOURS) return null;
-        return new Anomaly(WARNING, "quarterly-collection-stale",
-                "분기 재무 수집이 " + hours + "시간째 멈춤",
-                "재무 배치는 평일 08:30 / 15:38 이라 " + COLLECT_STALE_HOURS + "시간을 넘으면 정체다"
-                        + "(연휴면 정상일 수 있다). 회계기간 노후와 별개 신호 — 분기 사이엔 새 기간이 없어도 "
-                        + "배치는 돌아야 한다. 확인 — docker compose logs backend | grep 재무수집.",
-                lastCollectedAt + " (" + hours + "시간 경과)");
-    }
+    // ④ 수집 배치 정체(2026-08-27)는 심박으로 옮겼다(2026-12-24, §7.3) — 분기 행의 마지막 저장 시각으로 재던 규칙인데, KIS 재무 API 가
+    //    끝난 뒤의 유일한 길인 DART 저녁 회차는 새 보고서가 없으면 저장할 것이 없어 12/4 부터 매일 '멈춤'이라고 했다.
 
     // ==================== ⑤ 배치 심박 ====================
 
@@ -367,18 +346,20 @@ public final class DataAnomalyRules {
      *
      * <p>목록이 비어 있으면 null — 콜드스타트(부트스트랩)를 사망으로 위장하지 않는다(§4c).
      *
-     * @param recentDesc 최근 일별 집계, 날짜 내림차순
+     * @param recentDesc     최근 일별 집계, 날짜 내림차순
+     * @param closedWeekdays 마지막 유입일 뒤로 장이 닫힌 평일 수 — 휴장일엔 분류하지 않으므로 그만큼 더 기다린다(2026-12-24)
      */
-    public static Anomaly catalystStall(List<CatalystDayStat> recentDesc, LocalDate today) {
+    public static Anomaly catalystStall(List<CatalystDayStat> recentDesc, LocalDate today, int closedWeekdays) {
         if (recentDesc == null || recentDesc.isEmpty() || today == null) return null;
 
         LocalDate latest = recentDesc.get(0).date();
         long silentDays = java.time.temporal.ChronoUnit.DAYS.between(latest, today);
-        if (silentDays > CATALYST_STALE_DAYS) {
+        long allowedDays = CATALYST_STALE_DAYS + closedWeekdays;
+        if (silentDays > allowedDays) {
             return new Anomaly(WARNING, "catalyst-inflow-stale",
                     "재료 분류 유입이 " + silentDays + "일째 없음 (최신 " + latest + ")",
                     "분류 실패는 캐시하지 않는 설계(§4b)라 네이버/Gemini 가 죽으면 행 자체가 안 쌓인다. "
-                            + "주말+공휴일 연휴는 " + CATALYST_STALE_DAYS + "일까지 정상. "
+                            + "주말+공휴일 연휴는 " + allowedDays + "일까지 정상. "
                             + "확인 — docker compose logs backend | grep -E \"재료|Gemini|Naver\" 로 "
                             + "429/circuit open/키 미배선 여부를 볼 것(2026-07-01 장애의 세 원인 참조).",
                     "최신 catalyst_date=" + latest + " (" + silentDays + "일 경과)");

@@ -241,4 +241,13 @@ class MarketCalendarServiceTest {
             assertThat(svc.minusTradingDays(svc.plusTradingDays(d, 3), 3)).isEqualTo(d);
         }
     }
+
+    @Test
+    @DisplayName("두 날 사이의 '장이 닫힌 평일' — 주말은 세지 않는다(연말 연휴 2일, 성탄절 1일, 평소 주 0일)")
+    void closedWeekdaysBetween() {
+        assertThat(svc.closedWeekdaysBetween(LocalDate.of(2026, 12, 30), LocalDate.of(2027, 1, 4))).isEqualTo(2);
+        assertThat(svc.closedWeekdaysBetween(LocalDate.of(2026, 12, 24), LocalDate.of(2026, 12, 28))).isEqualTo(1);
+        assertThat(svc.closedWeekdaysBetween(LocalDate.of(2026, 12, 4), LocalDate.of(2026, 12, 9))).isZero();
+        assertThat(svc.closedWeekdaysBetween(LocalDate.of(2026, 12, 31), LocalDate.of(2026, 12, 31))).isZero();
+    }
 }

@@ -120,38 +120,6 @@ class DataAnomalyRulesTest {
     }
 
     @Nested
-    @DisplayName("수집 배치 정체")
-    class StaleCollection {
-
-        private static final LocalDateTime NOW = LocalDateTime.of(2026, 8, 27, 10, 0);
-
-        @Test
-        @DisplayName("오늘 아침 수집이면 조용하다")
-        void freshIsSilent() {
-            assertThat(DataAnomalyRules.staleCollection(
-                    LocalDateTime.of(2026, 8, 27, 9, 2), NOW)).isNull();
-        }
-
-        @Test
-        @DisplayName("36시간을 넘으면 울린다 — 하루 2회 배치 기준")
-        void staleFires() {
-            DataAnomalyRules.Anomaly a = DataAnomalyRules.staleCollection(
-                    LocalDateTime.of(2026, 8, 25, 9, 0), NOW);
-            assertThat(a).isNotNull();
-            assertThat(a.severity()).isEqualTo(DataAnomalyRules.WARNING);
-            // 회계기간 노후와 다른 신호라는 것을 문장이 말해 줘야 한다
-            assertThat(a.detail()).contains("별개 신호");
-        }
-
-        @Test
-        @DisplayName("어제 오후 수집은 아직 정상 — 주말·연휴 오탐 방지")
-        void yesterdayIsSilent() {
-            assertThat(DataAnomalyRules.staleCollection(
-                    LocalDateTime.of(2026, 8, 26, 15, 40), NOW)).isNull();
-        }
-    }
-
-    @Nested
     @DisplayName("정렬")
     class Sorting {
 
@@ -428,7 +396,7 @@ class DataAnomalyRulesTest {
         void healthyBaselineIsSilent() {
             List<DataAnomalyRules.CatalystDayStat> days = List.of(
                     day(0, 27, 6), day(3, 13, 5), day(4, 7, 2), day(5, 12, 6));
-            assertThat(DataAnomalyRules.catalystStall(days, TODAY)).isNull();
+            assertThat(DataAnomalyRules.catalystStall(days, TODAY, 0)).isNull();
         }
 
         @Test
@@ -436,7 +404,7 @@ class DataAnomalyRulesTest {
         void reproducesTheAllNoneIncident() {
             List<DataAnomalyRules.CatalystDayStat> days = List.of(
                     day(0, 27, 27), day(1, 25, 25), day(2, 28, 28));
-            DataAnomalyRules.Anomaly a = DataAnomalyRules.catalystStall(days, TODAY);
+            DataAnomalyRules.Anomaly a = DataAnomalyRules.catalystStall(days, TODAY, 0);
 
             assertThat(a).isNotNull();
             assertThat(a.key()).isEqualTo("catalyst-all-none");
@@ -449,7 +417,7 @@ class DataAnomalyRulesTest {
         void ninetyPercentTwoDaysFires() {
             List<DataAnomalyRules.CatalystDayStat> days = List.of(
                     day(0, 20, 19), day(1, 10, 9));
-            assertThat(DataAnomalyRules.catalystStall(days, TODAY)).isNotNull();
+            assertThat(DataAnomalyRules.catalystStall(days, TODAY, 0)).isNotNull();
         }
 
         @Test
@@ -457,7 +425,7 @@ class DataAnomalyRulesTest {
         void singleAllNoneDayIsSilent() {
             List<DataAnomalyRules.CatalystDayStat> days = List.of(
                     day(0, 20, 20), day(1, 25, 6), day(2, 27, 8));
-            assertThat(DataAnomalyRules.catalystStall(days, TODAY)).isNull();
+            assertThat(DataAnomalyRules.catalystStall(days, TODAY, 0)).isNull();
         }
 
         @Test
@@ -465,14 +433,14 @@ class DataAnomalyRulesTest {
         void thinDaysAreExcluded() {
             List<DataAnomalyRules.CatalystDayStat> days = List.of(
                     day(0, 3, 3), day(1, 4, 4), day(2, 2, 2));
-            assertThat(DataAnomalyRules.catalystStall(days, TODAY)).isNull();
+            assertThat(DataAnomalyRules.catalystStall(days, TODAY, 0)).isNull();
         }
 
         @Test
         @DisplayName("유입 정지 — 최신 분류가 4일보다 오래면 울린다(행 자체가 안 쌓이는 죽음)")
         void inflowStaleFires() {
             List<DataAnomalyRules.CatalystDayStat> days = List.of(day(5, 27, 6));
-            DataAnomalyRules.Anomaly a = DataAnomalyRules.catalystStall(days, TODAY);
+            DataAnomalyRules.Anomaly a = DataAnomalyRules.catalystStall(days, TODAY, 0);
 
             assertThat(a).isNotNull();
             assertThat(a.key()).isEqualTo("catalyst-inflow-stale");
@@ -483,14 +451,24 @@ class DataAnomalyRulesTest {
         void holidayGapIsSilent() {
             List<DataAnomalyRules.CatalystDayStat> days = List.of(
                     day(3, 27, 6), day(4, 25, 7));
-            assertThat(DataAnomalyRules.catalystStall(days, TODAY)).isNull();
+            assertThat(DataAnomalyRules.catalystStall(days, TODAY, 0)).isNull();
+        }
+
+        @Test
+        @DisplayName("재현: 휴장일이 붙은 연휴(12/31·1/1 + 주말) 뒤 월요일 아침은 정상이다 — 그 뒤에도 안 쌓이면 울린다")
+        void closedWeekdaysExtendTheLimit() {
+            List<DataAnomalyRules.CatalystDayStat> days = List.of(
+                    new DataAnomalyRules.CatalystDayStat(LocalDate.of(2026, 12, 30), 27, 6),
+                    new DataAnomalyRules.CatalystDayStat(LocalDate.of(2026, 12, 29), 25, 7));
+            assertThat(DataAnomalyRules.catalystStall(days, LocalDate.of(2027, 1, 4), 2)).isNull();
+            assertThat(DataAnomalyRules.catalystStall(days, LocalDate.of(2027, 1, 6), 2)).isNotNull();
         }
 
         @Test
         @DisplayName("데이터가 아예 없으면 조용하다 — 콜드스타트를 사망으로 위장하지 않는다(§4c)")
         void emptyIsSilent() {
-            assertThat(DataAnomalyRules.catalystStall(List.of(), TODAY)).isNull();
-            assertThat(DataAnomalyRules.catalystStall(null, TODAY)).isNull();
+            assertThat(DataAnomalyRules.catalystStall(List.of(), TODAY, 0)).isNull();
+            assertThat(DataAnomalyRules.catalystStall(null, TODAY, 0)).isNull();
         }
     }
 

@@ -217,6 +217,20 @@ public class MarketCalendarService {
     }
 
     /**
+     * 두 날 사이에 낀 '평일인데 장이 닫힌 날' 수 — {@code fromExclusive} 다음 날부터 {@code toInclusive} 까지(2026-12-24).
+     *
+     * <p>달력일로 재는 '오래됨' 임계들은 주말까지만 셈에 넣고 정해졌다. 연말·설·추석처럼 휴장일이 붙은 연휴엔 거래일에만 도는 잡이
+     * 멈춘 것처럼 보이므로, 그만큼 더 기다리게 할 때 쓴다.
+     */
+    public int closedWeekdaysBetween(LocalDate fromExclusive, LocalDate toInclusive) {
+        int closed = 0;
+        for (LocalDate d = fromExclusive.plusDays(1); !d.isAfter(toInclusive); d = d.plusDays(1)) {
+            if (d.getDayOfWeek().getValue() <= 5 && isMarketClosed(d)) closed++;
+        }
+        return closed;
+    }
+
+    /**
      * {@code now} 기준 <b>마지막으로 정규장이 끝난 거래일</b> — 공용 단일 출처(2026-09-17 감사 F2/F4/F5).
      *
      * <p>오늘이 거래일이고 아직 {@link #MARKET_CLOSE}(15:40) 전이면 <b>직전 거래일</b>, 휴장일이면 직전

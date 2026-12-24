@@ -54,19 +54,28 @@ public class BatchHeartbeatService {
     /** 수급 확정치 재구성 — 멈추면 수급이 조용히 가집계로 남는다(2026-11-05). */
     public static final String JOB_INVESTOR_FINAL = "investor-final";
 
-    /** 감시 대상 명세 — maxAge 는 주말/정상 갭을 감안한 완충 임계(클래스 주석 참조). */
-    record JobSpec(String key, String label, Duration maxAge) {}
+    /** DART 저녁 회차(평일 21:30) — KIS 재무 API 가 끝난 뒤 분기 실적이 들어오는 유일한 길이다(2026-12-24). */
+    public static final String JOB_DART_FINANCIAL = "dart-financial";
+
+    /**
+     * 감시 대상 명세 — maxAge 는 주말/정상 갭을 감안한 완충 임계(클래스 주석 참조).
+     *
+     * @param skipsClosedDays 휴장일엔 돌지 않는 잡 — 임계에 그 사이 장이 닫힌 평일 수를 더한다({@link #allowance})
+     */
+    record JobSpec(String key, String label, Duration maxAge, boolean skipsClosedDays) {}
 
     static final List<JobSpec> JOBS = List.of(
-            new JobSpec(JOB_SIGNAL_EVALUATION, "시그널 평가(평일 19:30)", Duration.ofDays(4)),
-            new JobSpec(JOB_DISCOVERY_RESET, "발굴 일일 리셋(평일 08:00)", Duration.ofDays(2)),
-            new JobSpec(JOB_WEEKLY_REPORT, "시그널 주간 리포트(일 18:00)", Duration.ofDays(9)),
-            new JobSpec(JOB_D3_EVALUATION, "교정 D+3 평가(평일 19:45)", Duration.ofDays(4)),
-            new JobSpec(JOB_INVESTOR_FINAL, "수급 확정치(평일 16:15·18:10)", Duration.ofDays(4)));
+            new JobSpec(JOB_SIGNAL_EVALUATION, "시그널 평가(평일 19:30)", Duration.ofDays(4), false),
+            new JobSpec(JOB_DISCOVERY_RESET, "발굴 일일 리셋(평일 08:00)", Duration.ofDays(2), false),
+            new JobSpec(JOB_WEEKLY_REPORT, "시그널 주간 리포트(일 18:00)", Duration.ofDays(9), false),
+            new JobSpec(JOB_D3_EVALUATION, "교정 D+3 평가(평일 19:45)", Duration.ofDays(4), false),
+            new JobSpec(JOB_INVESTOR_FINAL, "수급 확정치(거래일 16:15·18:10)", Duration.ofDays(4), true),
+            new JobSpec(JOB_DART_FINANCIAL, "DART 재무(평일 21:30)", Duration.ofDays(4), false));
 
     private final StringRedisTemplate redis;   // null 허용 — Redis 비활성(dev) 시 심박 비활성
     private final ObjectProvider<TelegramNotificationService> telegramProvider;
     private final SchedulerLockService schedulerLockService;
+    private final MarketCalendarService marketCalendar;
     private final Clock clock;
 
     /** 잡별 일 1회 경고 스로틀 (in-memory — 재기동 시 리셋되어 최대 1회 중복 경고, 무해). */
@@ -76,10 +85,12 @@ public class BatchHeartbeatService {
             @Autowired(required = false) @Qualifier("cacheRedisTemplate") StringRedisTemplate redis,
             ObjectProvider<TelegramNotificationService> telegramProvider,
             SchedulerLockService schedulerLockService,
+            MarketCalendarService marketCalendar,
             Clock clock) {
         this.redis = redis;
         this.telegramProvider = telegramProvider;
         this.schedulerLockService = schedulerLockService;
+        this.marketCalendar = marketCalendar;
         this.clock = clock;
         log.info("[배치심박] dead-man switch {} (감시 {}개 잡)", redis != null ? "활성" : "비활성(Redis 없음)", JOBS.size());
     }
@@ -117,7 +128,7 @@ public class BatchHeartbeatService {
                 continue;
             }
             Instant last = parseInstant(job.key(), raw);
-            switch (judge(last, now, job.maxAge())) {
+            switch (judge(last, now, allowance(job, last, now))) {
                 case MISSING -> log.info("[배치심박] {} 심박 없음 — 콜드스타트/최초 도입으로 간주(경고 아님, §4c). "
                         + "다음 성공 실행이 심박을 만든다.", job.label());
                 case STALE -> alertStale(job, last, now);
@@ -146,8 +157,9 @@ public class BatchHeartbeatService {
             }
             try {
                 Instant last = parseInstant(job.key(), redis.opsForValue().get(KEY_PREFIX + job.key()));
+                Duration allowed = allowance(job, last, now);
                 out.add(new HeartbeatView(job.key(), job.label(), last,
-                        judge(last, now, job.maxAge()).name(), job.maxAge().toDays()));
+                        judge(last, now, allowed).name(), allowed.toDays()));
             } catch (Exception e) {
                 out.add(new HeartbeatView(job.key(), job.label(), null, "UNKNOWN", job.maxAge().toDays()));
             }
@@ -162,6 +174,18 @@ public class BatchHeartbeatService {
                                 String verdict, long maxAgeDays) {}
 
     enum Verdict { OK, MISSING, STALE }
+
+    /**
+     * 이 잡이 지금 조용해도 되는 최대 기간 — 휴장일에 돌지 않는 잡은 마지막 성공 뒤로 장이 닫힌 평일 수만큼 더 기다린다(2026-12-24).
+     *
+     * <p>임계 4일은 주말 + 공휴일 하루까지만 버틴다. 12/30(수) 18:10 다음 회차가 1/4(월) 16:15 라 그날 09:05 점검은 4.6일 = '배치 사망감지'
+     * 텔레그램이 나갈 조건이었다(설 연휴 뒤도 같다). 임계를 통째로 늘리면 평소 주에 정말 멈춘 것을 그만큼 늦게 안다.
+     */
+    private Duration allowance(JobSpec job, Instant last, Instant now) {
+        if (!job.skipsClosedDays() || last == null) return job.maxAge();
+        return job.maxAge().plusDays(marketCalendar.closedWeekdaysBetween(
+                LocalDate.ofInstant(last, clock.getZone()), LocalDate.ofInstant(now, clock.getZone())));
+    }
 
     /**
      * 심박 판정 — 순수 함수(테스트 대상).
@@ -195,8 +219,8 @@ public class BatchHeartbeatService {
                         + "• 마지막 성공: %s (%.1f일 경과, 임계 %d일)\n"
                         + "• 크론 사망/연속 실패 의심 — 스케줄러 스레드·컨테이너 로그 확인 필요\n"
                         + "• \"에러 알림이 없었다\"는 성공의 근거가 아님 (dead-man switch)",
-                job.label(), last, elapsedDays, job.maxAge().toDays());
-        log.error("[배치심박] {} 마지막 성공 {} — 임계 {}일 초과", job.label(), last, job.maxAge().toDays());
+                job.label(), last, elapsedDays, allowance(job, last, now).toDays());
+        log.error("[배치심박] {} 마지막 성공 {} — 임계 {}일 초과", job.label(), last, allowance(job, last, now).toDays());
         TelegramNotificationService telegram = telegramProvider.getIfAvailable();
         if (telegram != null) {
             try {

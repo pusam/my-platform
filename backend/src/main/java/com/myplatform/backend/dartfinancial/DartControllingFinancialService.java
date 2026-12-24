@@ -111,6 +111,13 @@ public class DartControllingFinancialService {
 
     private final AtomicBoolean running = new AtomicBoolean(false);
 
+    /**
+     * dead-man switch(2026-12-24) — KIS 재무 API 가 끝난 뒤 분기 실적은 이 회차로만 들어온다. 새 보고서가 없는 날엔 저장할 것이 없어
+     * '마지막 저장 시각'으로는 멈춘 것과 구분되지 않으므로, 회차가 끝났다는 사실을 남긴다. 없으면(단위테스트·Redis 없음) 건너뛴다.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.myplatform.backend.service.BatchHeartbeatService heartbeat;
+
     /** 마지막 회차의 3개월 칸·기준 차이 집계 — [다시 받음, 값 있음, 누적 바뀜, 값 다른 분기, 새 분기, 없어지는 분기, 종목]. 테스트용. */
     volatile int[] lastBasisTally = new int[7];
 
@@ -123,7 +130,18 @@ public class DartControllingFinancialService {
     /** 평일 21:30 — 저녁 크론(19:00~20:20)이 끝난 뒤, 그날 접수된 보고서까지. */
     @Scheduled(scheduler = "batchScheduler", cron = "0 30 21 * * MON-FRI", zone = "Asia/Seoul")
     public void scheduledCollect() {
-        collect();
+        Summary s = collect();
+        if (heartbeat != null && finished(s)) {
+            heartbeat.recordSuccess(com.myplatform.backend.service.BatchHeartbeatService.JOB_DART_FINANCIAL);
+        }
+    }
+
+    /**
+     * 회차가 제대로 끝났나 — 예산 소진은 다음 회차가 잇는 정상 종료다. 중단(키·한도 오류)이나, 부른 것이 전부 실패한 회차(DART 장애)는 아니다.
+     */
+    static boolean finished(Summary s) {
+        if (s == null || (s.abortReason() != null && !"CALL_BUDGET".equals(s.abortReason()))) return false;
+        return s.failed() == 0 || s.ok() + s.noData() > 0;
     }
 
     /**

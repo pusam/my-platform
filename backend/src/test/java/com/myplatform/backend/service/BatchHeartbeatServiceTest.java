@@ -50,8 +50,15 @@ class BatchHeartbeatServiceTest {
         when(redis.opsForValue()).thenReturn(valueOps);
         when(lockService.tryLock(anyString(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         when(telegramProvider.getIfAvailable()).thenReturn(telegram);
-        service = new BatchHeartbeatService(redis, telegramProvider, lockService,
-                Clock.fixed(NOW, KST));
+        service = at(NOW);
+    }
+
+    private BatchHeartbeatService at(Instant now) {
+        return new BatchHeartbeatService(redis, telegramProvider, lockService, new MarketCalendarService(), Clock.fixed(now, KST));
+    }
+
+    private BatchHeartbeatService at(String kst) {
+        return at(java.time.LocalDateTime.parse(kst).atZone(KST).toInstant());
     }
 
     // ==================== judge (순수) ====================
@@ -154,10 +161,51 @@ class BatchHeartbeatServiceTest {
     @Test
     @DisplayName("Redis 미구성(dev) → recordSuccess/checkHeartbeats 전부 no-op")
     void noRedisNoOp() {
-        BatchHeartbeatService noRedis = new BatchHeartbeatService(null, telegramProvider, lockService,
+        BatchHeartbeatService noRedis = new BatchHeartbeatService(null, telegramProvider, lockService, new MarketCalendarService(),
                 Clock.fixed(NOW, KST));
         noRedis.recordSuccess(BatchHeartbeatService.JOB_SIGNAL_EVALUATION);
         noRedis.checkHeartbeats();
         verify(telegram, never()).sendRisk(anyString());
+    }
+
+    // ==================== 휴장일이 낀 연휴 (2026-12-24) ====================
+
+    /** 연말 휴장 전 마지막 수급 확정 회차 — 2026-12-30(수) 18:10. */
+    private static final String LAST_RUN_OF_2026 = "2026-12-30T09:10:20Z";
+
+    @Test
+    @DisplayName("재현: 연말 휴장(12/31·1/1)과 주말을 지난 월요일 아침 — 휴장일에 돌지 않는 수급 확정치를 '사망'이라 하지 않는다")
+    void closedDaysDoNotLookLikeDeath() {
+        stubHeartbeat(BatchHeartbeatService.JOB_INVESTOR_FINAL, LAST_RUN_OF_2026);
+        at("2027-01-04T09:05").checkHeartbeats();
+        verify(telegram, never()).sendRisk(anyString());
+    }
+
+    @Test
+    @DisplayName("연휴 뒤에 정말 멈췄으면 알린다 — 거래일 회차를 이틀 놓친 아침부터(평소 주의 금요일 뒤와 같다)")
+    void deathAfterTheHolidayIsStillReported() {
+        stubHeartbeat(BatchHeartbeatService.JOB_INVESTOR_FINAL, LAST_RUN_OF_2026);
+        at("2027-01-05T09:05").checkHeartbeats();
+        verify(telegram, never()).sendRisk(anyString());
+        at("2027-01-06T09:05").checkHeartbeats();
+        verify(telegram, times(1)).sendRisk(contains("수급 확정치"));
+    }
+
+    @Test
+    @DisplayName("휴장일이 없는 주는 그대로 — 금요일 저녁 뒤 월·화를 놓치면 수요일 아침에 알린다")
+    void ordinaryWeekIsUnchanged() {
+        stubHeartbeat(BatchHeartbeatService.JOB_INVESTOR_FINAL, "2026-12-04T09:10:20Z");
+        at("2026-12-08T09:05").checkHeartbeats();
+        verify(telegram, never()).sendRisk(anyString());
+        at("2026-12-09T09:05").checkHeartbeats();
+        verify(telegram, times(1)).sendRisk(contains("수급 확정치"));
+    }
+
+    @Test
+    @DisplayName("휴장일에도 도는 잡(시그널 평가)의 임계는 늘지 않는다 — 12/31·1/1 회차도 돌았어야 한다")
+    void jobsThatRunOnClosedDaysKeepTheirLimit() {
+        stubHeartbeat(BatchHeartbeatService.JOB_SIGNAL_EVALUATION, "2026-12-30T10:30:00Z");
+        at("2027-01-04T09:05").checkHeartbeats();
+        verify(telegram, times(1)).sendRisk(contains("시그널 평가"));
     }
 }

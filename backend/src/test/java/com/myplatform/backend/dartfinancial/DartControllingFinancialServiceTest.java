@@ -680,6 +680,32 @@ class DartControllingFinancialServiceTest {
     }
 
     @Test
+    @DisplayName("저녁 회차가 끝나면 심박을 남긴다 — 새 보고서가 없어 저장이 0건인 날도(그날을 '멈춤'이라 하지 않게)")
+    void finishedRunLeavesAHeartbeat() {
+        com.myplatform.backend.service.BatchHeartbeatService heartbeat = mock(com.myplatform.backend.service.BatchHeartbeatService.class);
+        ReflectionTestUtils.setField(service, "heartbeat", heartbeat);
+        universe("023590");
+        corp("023590", "00176914");
+        service.scheduledCollect();   // 보고서가 없다(013) — 저장할 실적 없음
+        verify(heartbeat).recordSuccess(com.myplatform.backend.service.BatchHeartbeatService.JOB_DART_FINANCIAL);
+    }
+
+    @Test
+    @DisplayName("한도 초과로 중단됐거나 부른 것이 전부 실패한 회차는 심박을 남기지 않는다")
+    void brokenRunLeavesNoHeartbeat() {
+        com.myplatform.backend.service.BatchHeartbeatService heartbeat = mock(com.myplatform.backend.service.BatchHeartbeatService.class);
+        ReflectionTestUtils.setField(service, "heartbeat", heartbeat);
+        universe("023590");
+        corp("023590", "00176914");
+        responses.put("company/00176914", "{\"status\":\"000\",\"acc_mt\":\"12\"}");
+        responses.put("00176914/2026/11012/CFS", "THROW");
+        service.scheduledCollect();
+        responses.put("00176914/2026/11012/CFS", "{\"status\":\"020\",\"message\":\"요청 제한을 초과하였습니다.\"}");
+        service.scheduledCollect();
+        verify(heartbeat, org.mockito.Mockito.never()).recordSuccess(anyString());
+    }
+
+    @Test
     @DisplayName("기업개황이 한도 초과(020)면 회차를 멈춘다 — 보고서도 부르지 않는다")
     void companyRateLimitAborts() {
         universe("023590", "005930");

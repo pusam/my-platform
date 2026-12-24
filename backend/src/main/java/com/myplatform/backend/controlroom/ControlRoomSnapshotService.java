@@ -265,8 +265,6 @@ public class ControlRoomSnapshotService {
                     financialDataRepository.countFutureDatedRows()));
             found.add(DataAnomalyRules.staleQuarterlyData(
                     quarterlyRepository.findMaxPeriodEnd().orElse(null), today));
-            found.add(DataAnomalyRules.staleCollection(
-                    quarterlyRepository.findMaxCollectedAt().orElse(null), now));
 
             // 배치 심박 — dead-man switch 결과를 화면으로(2026-08-28). 텔레그램에만 가던 것.
             BatchHeartbeatService heartbeat = heartbeatProvider == null ? null : heartbeatProvider.getIfAvailable();
@@ -288,12 +286,13 @@ public class ControlRoomSnapshotService {
                     stockStatusService.getLastSyncTime(), bootedAt, now));
 
             // 재료 분류 파이프라인 정지 — 2026-07-01 "7일 연속 100% NONE" 재발 감지.
-            found.add(DataAnomalyRules.catalystStall(
-                    catalystRepository.findDailyStatsSince(today.minusDays(10)).stream()
-                            .map(d -> new DataAnomalyRules.CatalystDayStat(
-                                    d.getDate(), d.getTotal(), d.getNoneCount()))
-                            .toList(),
-                    today));
+            {
+                List<DataAnomalyRules.CatalystDayStat> days = catalystRepository.findDailyStatsSince(today.minusDays(10)).stream()
+                        .map(d -> new DataAnomalyRules.CatalystDayStat(d.getDate(), d.getTotal(), d.getNoneCount()))
+                        .toList();
+                found.add(DataAnomalyRules.catalystStall(days, today, days.isEmpty() || marketCalendar == null
+                        ? 0 : marketCalendar.closedWeekdaysBetween(days.get(0).date(), today)));
+            }
 
             // 대조군 유입 정지 — 시그널은 흐르는데 CONTROL_RANDOM 짝이 0이면 비교창이 영영 안 열린다.
             {
