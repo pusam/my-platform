@@ -268,6 +268,10 @@ services:
     image: nginx:1.30.9-alpine
     container_name: myplatform-nginx
     restart: unless-stopped
+    # 12시간마다 스스로 다시 읽는다(2026-12-24, §5.18) — certbot 이 갱신한 인증서는 nginx 가 다시 읽어야 쓰인다. 읽히는 때가 배포(재생성)와
+    # 두 달에 한 번 도는 서버 크론뿐이라, 그 사이 배포가 없으면 파일은 새것인데 만료된 인증서를 내준다(이 nginx 를 쓰는 사이트 전부).
+    # 설정이나 인증서가 깨져 있으면 reload 가 실패하고 옛것을 계속 쓴다. exec 라 nginx 가 1번 프로세스다(종료 신호를 그대로 받는다).
+    command: ["/bin/sh", "-c", "(while sleep 12h; do nginx -s reload; done) & exec nginx -g 'daemon off;'"]
     logging: *default-logging
     ports:
       # 80: ACME 챌린지 + HTTPS 리다이렉트  /  443: 실제 서비스

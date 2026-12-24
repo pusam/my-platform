@@ -22,7 +22,7 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
   - 실제로 쓰는 명령: `./gradlew :backend:test -PskipFrontend --offline --tests "*이름"` — `-PskipFrontend` 가 없으면 npm 프론트 빌드까지 돈다. Windows 에서 Gradle 이 뜨지 않으면 `JAVA_TOOL_OPTIONS="-Djdk.net.unixdomain.tmpdir=C:/tmp/jdkuds"` 를 붙인다.
 - **프론트(Vue/Vite)**: vitest(`vitest.config.js` — vite.config 와 분리, jsdom).
   - 테스트: `cd frontend && npm test` (= `vitest run`) / watch: `npm run test:watch`
-  - 빌드: `cd frontend && npm run build` (lint 스크립트는 아직 없음)
+  - 빌드: `cd frontend && npm run build`
   - 테스트 파일 규약: `src/**/*.{test,spec}.js`. 브라우저 API 스텁은 `vitest.setup.js`.
 - **python-backend(FastAPI)**: `cd python-backend && pytest`
 
@@ -281,6 +281,7 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 - **진단 API(`/api/diagnostics`)·python API(`/api/v2`)는 nginx 가 403 으로 막는다 — 이 블록을 지우거나 프록시로 되돌리지 말 것**(다시 열려면 로그인·권한부터). 밖에서 403 은 고장이 아니다(점검은 서버 안에서). 회귀 `NginxExternalBlockTest`. (§5.14)
 - **API 권한은 세 층 — 공개 목록(`ApiAccessPolicyTest.PUBLIC`)·서버 안 요청(`InternalCaller`)·관리자.** 새 공개 주소는 이유와 함께 목록에, 수집·배치를 일으키는 쓰기 주소는 `SecurityConfig`·`ApiAccessPolicyTest.ADMIN_ONLY` 에 같이(`@PreAuthorize` 는 무효 — URL 규칙만). nginx 의 새 프록시 location 엔 `X-Real-IP` 필수, 주소는 컨테이너 이름(`myplatform-backend` — `backend` 는 jewelry-leads 로도 풀린다). 진단 시세 스캔 168시간·1,000건 상한은 올리지 말 것. 회귀 `ApiAccessPolicyTest`·`InternalCallerTest`·`PriceScalingDiagnosticServiceTest`·`NginxExternalBlockTest`·`UpstreamContainerNameTest`·프론트 `collectButtonsAdminOnly`. (§5.15, §5.17)
 - **금·은 시세 `GET /api/gold/price`·`/api/silver/price` 는 서버 안 목록(`ApiAccessPolicyTest.INTERNAL`)이다 — 같은 서버의 jewelry-leads 가 토큰 없이 읽는다(이 저장소엔 부르는 코드가 없다). 닫지도, `/api/gold/**`·공개로 넓히지도 말 것 — `InternalCaller` 를 좁힐 때도 볼 것.** (§5.16)
+- **nginx 는 12시간마다 스스로 reload 한다(compose `command`) — 빼면 갱신된 인증서를 못 읽는다.** 회귀 `NginxCertificateReloadTest`. (§5.18)
 
 ### 6. 인증/세션·실시간 동시성 (2026-06-22 점검)
 - **인증 필터는 Access Token 만 통과**: `JwtAuthenticationFilter` 는 `validateAccessToken`(type 검사) 사용 — `validateToken`(서명·만료만)으로 되돌리면 REFRESH 토큰을 Authorization 헤더로 보내 API 통과(보안 결함). 레거시 type=null 토큰은 여전히 허용.
@@ -315,25 +316,25 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 ## 코드 위치 힌트 (탐색 시작점)
 - 점수: `RecommendationService`, 결론+매매계획: `StockConclusionService`, 체크리스트: `BuyChecklistService`
 - 발굴 5트랙(모두 `RecommendationService` + `/api/recommendation/*` + `RecommendationDto`): 저평가 `getValueTop10`(주소 `value-top10`), 성장 `getGrowthTop10`, 낙폭과대 `getOversoldTop10`, 실적 `getEarningsTop10`, 수급 `getSmartMoneyTop10`. 프론트는 `StockTradingDashboardV2.vue` 발굴 리스트 서브탭(`discoverListTabs`/`ensureDiscoverListLoaded`).
-- 시그널 평가: 기록·집계 `SignalOutcomeService`(조건부 적중률 `getAccuracyByBand`·현재 산식 표본 `currentSample`·레거시 19:30 평가) · 교정 D+3 평가 `SignalD3EvaluationService`(평일 19:45:20, 게이트·화면 성적이 읽는 값)
+- 시그널 평가: 기록·집계 `SignalOutcomeService`(조건부 적중률 `getAccuracyByBand`·현재 산식 표본 `currentSample`·레거시 19:30 평가) · 교정 D+3 평가 `SignalD3EvaluationService`(게이트·화면 성적이 읽는 값)
 - 실적(어닝 서프라이즈): `EarningSurpriseService` — 입력 경로 2개(`detectFromQuarterly` 분기원본 / `detectFromDailySnapshots` 레거시 일별), 분류 산식은 `classify` 단일 출처. 분기 순수함수 `QuarterlyFinancials`, 적재 `StockFinancialDataCollector.persistQuarterlyRows`, 테이블 `stock_quarterly_financial`(V55), 진단 `GET /api/diagnostics/earnings-source?compare=true`
 - 재료: `StockCatalystService`(V31, 네이버→Gemini→일캐시), API `/api/stock/{code}/catalyst`
 - DART 재무(V64·V69): `dartfinancial/` — 수집 `DartControllingFinancialService`(평일 21:30, 분기 `fillQuarters`), 계산 `ControllingEarnings`·`DartQuarterly`(개별 분기), 표 `dart_controlling_financial`·`dart_company`(결산월), 적용 `StockFinancialDataCollector.controllingTtm`, 읽기 `QuarterlyFinancials.usableFromStored`
 - 유튜브 참고 의견(V61, 표시 전용): `youtubeopinion/` — 등록·자막 `YoutubeOpinionAdminService`, 분석 `YoutubeOpinionAnalysisService`(규칙 `OpinionValidator`·`OpinionAggregator`·`TranscriptParser`·`StockMentionResolver`), 조회 `YoutubeOpinionQueryService`, API `/api/youtube-opinions/**`·`/api/admin/youtube-opinions/**`. 프론트 `YoutubeOpinion*.vue`·`utils/youtubeOpinion.js`
-- 유튜브 의견 Claude 작업자(V66): 서버 `OpinionAnalyzerSettings`(분석기 선택)·`YoutubeOpinionWorkerService`/`YoutubeOpinionWorkerController`(임대·보고), 로컬 `tools/youtube-claude-worker/`(README 에 인증·과금 근거)
+- 유튜브 의견 Claude 작업자(V66): 서버 `OpinionAnalyzerSettings`(분석기 선택)·`YoutubeOpinionWorkerService`/`YoutubeOpinionWorkerController`(임대·보고), 로컬 `tools/youtube-claude-worker/`
 - 현재 산식 표본(화면 성적·게이트 단일 출처): `SignalSampleBoundary`(시작일·잠정/확정) → `SignalOutcomeService.currentSample`/`correctedView`/`currentTrackAggregates`/`currentMfeMae`. 투자자 일별 확정 판정 `InvestorDailyConfirmation`
-- 백테스트 API: `BacktestController` `/api/backtest/performance` (`BacktestService`)
+- 백테스트 API: `BacktestController` `/api/backtest/performance`
 - 수급 확정치(V70): `InvestorFinalDataService`(16:15·18:10, 순위 재구성) · 파서·순위 `InvestorFinalRows`(순수) · 표 `investor_stock_daily` · 순위 행 기준 `investor_daily_trade.data_basis` · 이름표 `utils/marketDataLabels`
 - 공매도(거래 비중, 표시 전용): `shortselling/` — 수집·조회 `ShortSellingTradeService`(KIS 상위종목·일별추이), 파서 `ShortSaleRows`(순수), 표 `short_selling_trade`(V67), API `/api/short-selling/**`. 잔고 `ShortSellingService` 는 조회 전용, 화면 `InvestorAnalysisPage.vue` 공매도 탭
 - 모닝브리핑+재료워밍: `MorningBriefingService` (크론은 `StockAlertScheduler` 07:30)
 - 시세: `StockPriceService`, KIS: `KoreaInvestmentService`
 - 체결강도: `ScalpingAnalysisService` (ccnl 폴백 `getCcnlVolumePower`), 게이지: `VolumePowerGauge.vue`
 - 섹터 거래대금: `SectorTradingService`
-- 시장 폭·ADR: `MarketBreadth`(순수, KIS 등락 수 파싱·ADR 유효일 규칙) → `MarketTimingService`(수집 16:30·화면·이력), 관제실 규칙 ⑮. 매매 사유 이름 `TradeReasonLabels`, 화면 이름표 `frontend/src/utils/marketDataLabels.js`
+- 시장 폭·ADR: `MarketBreadth`(순수) → `MarketTimingService`(수집 16:30·화면·이력), 관제실 규칙 ⑮. 매매 사유 이름 `TradeReasonLabels`, 화면 이름표 `frontend/src/utils/marketDataLabels.js`
 - 시장 국면(V32): python `regime_service.py` ↔ Java `MarketRegimeClient`
-- 차트기법 신호(미검증 베타): python 지표 `app/indicators/*`(순수, `tests/test_indicators.py`) + `chart_pattern_service.py`/`sector_strength_service.py` + `routers/chart_patterns.py`. 파라미터 `ChartPatternConfig`(config.py). Java `ChartPatternClient`/`ChartSignalRanker`(순수, `ChartSignalRankerTest`)/`ChartSignalController`. 프론트(§ia.4): 타이밍 `TodayBriefingTab.vue`(`loadTimingCandidates`), 섹터강도 `StockTradingDashboardV2.vue`(`refreshSectorStrength`)
+- 차트기법 신호(미검증 베타): python 지표 `app/indicators/*` + `chart_pattern_service.py`/`sector_strength_service.py` + `routers/chart_patterns.py`. 파라미터 `ChartPatternConfig`(config.py). Java `ChartPatternClient`/`ChartSignalRanker`/`ChartSignalController`. 프론트(§ia.4): 타이밍 `TodayBriefingTab.vue`(`loadTimingCandidates`), 섹터강도 `StockTradingDashboardV2.vue`(`refreshSectorStrength`)
 - 봇: `AutoTradingBotService`, 성과: `BotPerformanceService`
-- 봇 성적 게이트(⑧): 판정 `controlroom/BotGateRules`(순수), 입력 `BotTradeOutcomes`(순수, FIFO 로 매수 사유=전략), 조립 `BotPerformanceService.trustGateSummary` → 관제실 `ControlRoomSnapshotService.botGate`·주간 텔레그램 `SignalWeeklyReportService.gateSection`
+- 봇 성적 게이트(⑧): 판정 `controlroom/BotGateRules`(순수), 입력 `BotTradeOutcomes`(순수), 조립 `BotPerformanceService.trustGateSummary` → 관제실 `ControlRoomSnapshotService.botGate`·주간 텔레그램 `SignalWeeklyReportService.gateSection`
 - 봇 실주문: `RealTradeService`(체결확인 `confirmFill`/`resolveFill`, KIS주문성공+DB실패→killswitch), 재시작 정합성 `AutoTradingBotService.reconcilePositionsWithKis`/`computeReconciliation`, KIS 체결조회 `KoreaInvestmentService.inquireDailyCcld`(TTTC0081R)
 - 인증: `JwtAuthenticationFilter`·`JwtTokenProvider`(jwt-redis 모듈, 테스트 인프라 없음), `AuthController`/`AuthService`, 프론트 `utils/auth.js`·`utils/api.js`·`main.js`(라우터 가드)
 - 스케줄: `SchedulingConfig`, 락: `SchedulerLockService`
