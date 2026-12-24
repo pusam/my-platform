@@ -3,7 +3,7 @@ package com.myplatform.backend.service;
 import com.myplatform.backend.repository.AiStrategySnapshotRepository;
 import com.myplatform.backend.repository.AlertHistoryRepository;
 import com.myplatform.backend.repository.BotTradingPositionRepository;
-import com.myplatform.backend.repository.InvestorDailyTradeRepository;
+import com.myplatform.backend.repository.InvestorStockDailyRepository;
 import com.myplatform.backend.repository.StockWatchlistRepository;
 import com.myplatform.backend.scheduler.DailyReportScheduler;
 import org.junit.jupiter.api.DisplayName;
@@ -103,7 +103,7 @@ class HolidayWasteGateTest {
 
         private WatchlistRiskMonitorService service(boolean closed) {
             return new WatchlistRiskMonitorService(watchlist, mock(AlertHistoryRepository.class), mock(StockPriceService.class),
-                    mock(DartService.class), mock(InvestorDailyTradeRepository.class), mock(TelegramNotificationService.class),
+                    mock(DartService.class), mock(InvestorStockDailyRepository.class), mock(TelegramNotificationService.class),
                     locks, calendar(closed), mock(RedisCacheService.class));
         }
 

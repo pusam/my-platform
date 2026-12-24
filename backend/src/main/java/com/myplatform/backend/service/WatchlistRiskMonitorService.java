@@ -4,10 +4,10 @@ import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.RiskAnalysisDto;
 import com.myplatform.backend.dto.StockPriceDto;
 import com.myplatform.backend.entity.AlertHistory;
-import com.myplatform.backend.entity.InvestorDailyTrade;
+import com.myplatform.backend.entity.InvestorStockDaily;
 import com.myplatform.backend.entity.StockWatchlist;
 import com.myplatform.backend.repository.AlertHistoryRepository;
-import com.myplatform.backend.repository.InvestorDailyTradeRepository;
+import com.myplatform.backend.repository.InvestorStockDailyRepository;
 import com.myplatform.backend.repository.StockWatchlistRepository;
 import com.myplatform.core.util.DateTimeUtil;
 import lombok.*;
@@ -38,7 +38,7 @@ public class WatchlistRiskMonitorService {
     private final AlertHistoryRepository alertHistoryRepository;
     private final StockPriceService stockPriceService;
     private final DartService dartService;
-    private final InvestorDailyTradeRepository investorTradeRepository;
+    private final InvestorStockDailyRepository investorStockDailyRepository;   // 종목별 외국인·기관 확정치(16:15)
     private final TelegramNotificationService telegramService;
     private final SchedulerLockService schedulerLockService;
     private final MarketCalendarService marketCalendar;   // 휴장일 게이트(2026-10-07)
@@ -48,6 +48,8 @@ public class WatchlistRiskMonitorService {
 
     private static final String ALERT_TYPE_RISK = "WATCHLIST_RISK";
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
+    /** 외국인 순매도 전환으로 볼 크기(억원) — 직전 거래일은 순매수였는데 오늘 이만큼 이상 팔았을 때. */
+    private static final BigDecimal SELLOFF_NET_EOK = new BigDecimal("-50");
 
     // 리스크 레벨
     public enum RiskLevel {
@@ -208,50 +210,42 @@ public class WatchlistRiskMonitorService {
         }
     }
 
+    /**
+     * 외국인 순매도 전환 — 종목별 확정치({@code investor_stock_daily}, 16:15 수집)로 본다(2026-12-24). 예전엔 투자자 순위표의 BUY 행만
+     * 읽었는데 그 행은 그날 순매수 상위라 음수가 없다 — '−50억 이하'가 성립할 수 없어 만든 뒤(3월) 한 번도 나가지 않았다.
+     */
     private void checkForeignSelloff(String stockCode, List<RiskDetail> risks) {
         try {
-            LocalDate today = LocalDate.now();
-            LocalDate twoDaysAgo = today.minusDays(3); // 주말 고려해서 3일
-
-            List<InvestorDailyTrade> trades = investorTradeRepository
-                    .findByStockCodeAndDateRange(stockCode, twoDaysAgo, today);
-
-            if (trades.isEmpty()) return;
-
-            // 외국인 매수(BUY) 데이터에서 순매수 금액 추출 (날짜별)
-            Map<LocalDate, BigDecimal> foreignNetBuy = new HashMap<>();
-            for (InvestorDailyTrade t : trades) {
-                if ("FOREIGN".equals(t.getInvestorType()) && "BUY".equals(t.getTradeType())) {
-                    foreignNetBuy.put(t.getTradeDate(), t.getNetBuyAmount());
-                }
-            }
-
-            if (foreignNetBuy.size() < 2) return;
-
-            // 날짜 정렬 (최신 순)
-            List<LocalDate> dates = foreignNetBuy.keySet().stream()
-                    .sorted(Comparator.reverseOrder())
-                    .toList();
-
-            BigDecimal todayAmount = foreignNetBuy.get(dates.get(0));    // 당일(최신)
-            BigDecimal yesterdayAmount = foreignNetBuy.get(dates.get(1)); // 전일
-
-            if (todayAmount == null || yesterdayAmount == null) return;
-
-            // 전일 순매수(양수)였는데 당일 -50억 이하로 전환
-            if (yesterdayAmount.compareTo(BigDecimal.ZERO) > 0
-                    && todayAmount.compareTo(new BigDecimal("-50")) <= 0) {
-
-                risks.add(RiskDetail.builder()
-                        .type("FOREIGN_SELLOFF")
-                        .level(RiskLevel.WARNING)
-                        .message(String.format("외국인 순매도 급전환 %s억", todayAmount))
-                        .detail(String.format("전일 +%s억 → 당일 %s억", yesterdayAmount, todayAmount))
-                        .build());
-            }
+            LocalDate today = DateTimeUtil.kstNow().toLocalDate();
+            LocalDate previous = marketCalendar.minusTradingDays(today, 1);
+            RiskDetail selloff = foreignSelloff(today, previous,
+                    investorStockDailyRepository.findByStockCodeAndTradeDateBetween(stockCode, previous, today));
+            if (selloff != null) risks.add(selloff);
         } catch (Exception e) {
             log.debug("[리스크모니터] 외국인 매매 조회 실패 [{}]: {}", stockCode, e.getMessage());
         }
+    }
+
+    /**
+     * 전환 판정 — 순수. 오늘과 직전 거래일의 확정치가 둘 다 있을 때만 말한다: 오늘 값이 없으면(16:15 전) 어제의 전환을 '오늘' 일로 되풀이하게 되고,
+     * 직전 거래일 값이 없으면 전환인지 알 수 없다(§4c).
+     */
+    static RiskDetail foreignSelloff(LocalDate today, LocalDate previous, List<InvestorStockDaily> rows) {
+        BigDecimal todayNet = null;
+        BigDecimal previousNet = null;
+        for (InvestorStockDaily row : rows) {
+            if (today.equals(row.getTradeDate())) todayNet = row.getForeignNet();
+            else if (row.getTradeDate() != null && row.getTradeDate().equals(previous)) previousNet = row.getForeignNet();
+        }
+        if (todayNet == null || previousNet == null) return null;
+        if (previousNet.signum() <= 0 || todayNet.compareTo(SELLOFF_NET_EOK) > 0) return null;
+        return RiskDetail.builder()
+                .type("FOREIGN_SELLOFF")
+                .level(RiskLevel.WARNING)
+                .message(String.format("외국인 순매도 전환 %,.0f억", todayNet))
+                .detail(String.format("장 마감 확정치 — 직전 거래일(%d/%d) +%,.0f억 → 오늘 %,.0f억",
+                        previous.getMonthValue(), previous.getDayOfMonth(), previousNet, todayNet))
+                .build();
     }
 
     private void checkVolumeDrop(String stockCode, StockPriceDto price, List<RiskDetail> risks) {

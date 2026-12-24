@@ -5,7 +5,7 @@ import com.myplatform.backend.dto.StockPriceDto;
 import com.myplatform.backend.entity.AlertHistory;
 import com.myplatform.backend.entity.StockWatchlist;
 import com.myplatform.backend.repository.AlertHistoryRepository;
-import com.myplatform.backend.repository.InvestorDailyTradeRepository;
+import com.myplatform.backend.repository.InvestorStockDailyRepository;
 import com.myplatform.backend.repository.StockWatchlistRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -92,7 +92,7 @@ class WatchlistRiskAlertDedupTest {
         TelegramNotificationService telegram = mock(TelegramNotificationService.class);
         MarketCalendarService calendar = new MarketCalendarService();
         WatchlistRiskMonitorService svc = new WatchlistRiskMonitorService(watchlist, history, prices, dart,
-                mock(InvestorDailyTradeRepository.class), telegram, mock(SchedulerLockService.class), calendar,
+                mock(InvestorStockDailyRepository.class), telegram, mock(SchedulerLockService.class), calendar,
                 mock(RedisCacheService.class));
 
         svc.monitorWatchlistRisks();   // 10:00 — 하락 -3.5% 는 오늘 처음이라 알림(석 달 전 공시는 새 위험 아님)
@@ -143,7 +143,7 @@ class WatchlistRiskAlertDedupTest {
         TelegramNotificationService telegram = mock(TelegramNotificationService.class);
 
         WatchlistRiskMonitorService svc = new WatchlistRiskMonitorService(watchlist, history, prices, dart,
-                mock(InvestorDailyTradeRepository.class), telegram, mock(SchedulerLockService.class), new MarketCalendarService(),
+                mock(InvestorStockDailyRepository.class), telegram, mock(SchedulerLockService.class), new MarketCalendarService(),
                 mock(RedisCacheService.class));
         svc.monitorWatchlistRisks();
         sentAt.replaceAll((k, at) -> at.minusMinutes(61));   // 1시간 뒤
@@ -160,7 +160,7 @@ class WatchlistRiskAlertDedupTest {
         when(watchlist.findByIsActiveTrue()).thenReturn(List.of());
         TelegramNotificationService telegram = mock(TelegramNotificationService.class);
         new WatchlistRiskMonitorService(watchlist, mock(AlertHistoryRepository.class), mock(StockPriceService.class),
-                mock(DartService.class), mock(InvestorDailyTradeRepository.class), telegram,
+                mock(DartService.class), mock(InvestorStockDailyRepository.class), telegram,
                 mock(SchedulerLockService.class), new MarketCalendarService(), mock(RedisCacheService.class)).monitorWatchlistRisks();
         verify(telegram, never()).sendRisk(anyString());
     }

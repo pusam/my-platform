@@ -3,7 +3,7 @@ package com.myplatform.backend.service;
 import com.myplatform.backend.dto.RiskAnalysisDto;
 import com.myplatform.backend.entity.StockWatchlist;
 import com.myplatform.backend.repository.AlertHistoryRepository;
-import com.myplatform.backend.repository.InvestorDailyTradeRepository;
+import com.myplatform.backend.repository.InvestorStockDailyRepository;
 import com.myplatform.backend.repository.StockWatchlistRepository;
 import com.myplatform.core.util.DateTimeUtil;
 import org.junit.jupiter.api.DisplayName;
@@ -57,7 +57,7 @@ class WatchlistDisclosureWindowTest {
         when(dart.searchDisclosuresByStockCode(anyString(), any())).thenReturn(dangerous);
         when(dart.filterDangerousDisclosures(anyList())).thenReturn(dangerous);
         when(history.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        return new WatchlistRiskMonitorService(watchlist, history, prices, dart, mock(InvestorDailyTradeRepository.class),
+        return new WatchlistRiskMonitorService(watchlist, history, prices, dart, mock(InvestorStockDailyRepository.class),
                 telegram, mock(SchedulerLockService.class), calendar, redis);
     }
 
