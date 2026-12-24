@@ -102,7 +102,7 @@ dbq "SELECT id, stock_code, buy_at, evaluated_at, bm_price_at_buy, hit
 dbq "SELECT week_start, week_end, weekly_n, cumulative_n, supply_inverted, generated_at
      FROM myplatform.signal_weekly_accuracy ORDER BY week_start DESC LIMIT 6;"
 ```
-- **기대**: 최근 주(직전 일요일 기준)까지 **주당 1행**, week_start 연속(주 단위로 빠짐 없이). `cumulative_n` 은 단조 증가(phase-38 컷오프 이후 누적). `weekly_n` 은 평가완료 board 시그널 수라 표본 적을 수 있음(0도 가능 — 그 주 평가분 없음).
+- **기대**: 최근 주(직전 일요일 기준)까지 **주당 1행**, week_start 연속(주 단위로 빠짐 없이). `cumulative_n` 은 단조 증가(표본 시작일 이후 누적 — 2026-12-27 저장분에서 한 번 줄어든다, §4c.34). `weekly_n` 은 평가완료 board 시그널 수라 표본 적을 수 있음(0도 가능 — 그 주 평가분 없음).
 - **이상 시**: 최근 주 누락 → 일요일 크론/락 점검. `cumulative_n` 감소/정체 지속 → 평가 파이프라인(signal_outcome) 유입 정지 의심(§1 병행).
 
 ---

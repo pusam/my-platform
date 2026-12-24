@@ -50,17 +50,34 @@ class SignalWeeklyReportServiceTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
 
+    /** 표본 시작일 — 이 클래스의 고정 날짜(6월 말~8월)가 다 들어오게 이르게 둔다. 경계를 보는 테스트만 바꾼다. */
+    private String sampleSince = "2026-06-25";
+
     private SignalWeeklyReportService service(LocalDate today) {
         Clock clock = Clock.fixed(today.atStartOfDay(KST).toInstant(), KST);
         return new SignalWeeklyReportService(outcomeRepository, weeklyRepository,
-                schedulerLockService, telegramProvider, objectMapper, clock, null, null, null);
+                schedulerLockService, telegramProvider, objectMapper, clock, null, outcomes(), null);
+    }
+
+    /** 진짜 {@link SignalOutcomeService} — 표본 규칙(경계·교정값·보드 격리·최초 1건)이 이 리포트에도 그대로 걸리는지 본다. */
+    @SuppressWarnings("unchecked")
+    private ObjectProvider<SignalOutcomeService> outcomes() {
+        ObjectProvider<SignalSampleBoundary> boundary = org.mockito.Mockito.mock(ObjectProvider.class);
+        when(boundary.getIfAvailable()).thenReturn(new SignalSampleBoundary(sampleSince, true));
+        ObjectProvider<SignalOutcomeService> provider = org.mockito.Mockito.mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(SignalOutcomeCurrentSampleTest.service(outcomeRepository, boundary));
+        return provider;
+    }
+
+    private void sample(List<SignalOutcome> rows) {
+        when(outcomeRepository.findD3OkSince(any(), any())).thenReturn(rows);
     }
 
     @BeforeEach
     void setup() {
         lenient().when(telegramProvider.getIfAvailable()).thenReturn(null); // 텔레그램 미설정
-        lenient().when(outcomeRepository.findEvaluatedBetween(any(), any())).thenReturn(new ArrayList<>());
-        lenient().when(outcomeRepository.findEvaluatedSince(any())).thenReturn(new ArrayList<>());
+        lenient().when(outcomeRepository.findD3OkSince(any(), any())).thenReturn(new ArrayList<>());
+        lenient().when(outcomeRepository.findBoardSignalsBetween(any(), any())).thenReturn(new ArrayList<>());
         lenient().when(weeklyRepository.findByWeekStart(any())).thenReturn(java.util.Optional.empty());
         lenient().when(weeklyRepository.findTop12ByOrderByWeekStartDesc()).thenReturn(new ArrayList<>());
     }
@@ -68,8 +85,8 @@ class SignalWeeklyReportServiceTest {
     @Test
     @DisplayName("일요일 실행 → weekEnd=직전 완료 주 일요일 (오늘 끝나는 주 아님 — 수~금이 아직 미평가라 월·화만 담기던 P1-C)")
     void weekBoundary_sunday() {
-        // 2026-07-05 = 일요일 → 대상 주 = 06-22(월)~06-28(일). 그 주 금요일 시그널까지 수요일(7/1)
-        // 평가 완료라 온전한 주다. 오늘 끝나는 주(6/29~7/5)를 잡으면 월·화 시그널만 평가돼 있다.
+        // 2026-07-05 = 일요일 → 대상 주 = 06-22(월)~06-28(일). 그 주 금요일 시그널까지 목요일(7/2) 저녁에
+        // 평가 완료라 온전한 주다. 오늘 끝나는 주(6/29~7/5)를 잡으면 월요일 시그널만 평가돼 있다.
         LocalDate sunday = LocalDate.of(2026, 7, 5);
         assertThat(sunday.getDayOfWeek().getValue()).isEqualTo(7);
 
@@ -77,13 +94,12 @@ class SignalWeeklyReportServiceTest {
 
         assertThat(dto.getWeekEnd()).isEqualTo(LocalDate.of(2026, 6, 28));
         assertThat(dto.getWeekStart()).isEqualTo(LocalDate.of(2026, 6, 22)); // 월요일
-        verify(outcomeRepository).findEvaluatedBetween(LocalDate.of(2026, 6, 22), LocalDate.of(2026, 6, 28));
     }
 
     @Test
-    @DisplayName("수요일 수동 실행 → 직전 일요일 종료 주는 아직 미평가(금요일 시그널이 수요일 저녁 평가) → 한 주 더 뒤로 (A-9)")
+    @DisplayName("수요일 수동 실행 → 직전 일요일 종료 주는 아직 미평가(금요일 시그널이 목요일 저녁 평가) → 한 주 더 뒤로 (A-9)")
     void weekBoundary_midweekGoesBackOneMore() {
-        // 2026-07-08 = 수요일. 6/29~7/5 주의 금요일(7/3) 시그널은 7/8(수) 19:30 평가 — 아직 미완이므로
+        // 2026-07-08 = 수요일. 6/29~7/5 주의 금요일(7/3) 시그널은 7/9(목) 19:45 평가 — 아직 미완이므로
         // 그 주를 집계하면 "월·화 표본만 담긴 스냅샷"이 UPSERT 로 영속화된다(P1-C 의 수동 경로 재현).
         LocalDate wed = LocalDate.of(2026, 7, 8);
         assertThat(wed.getDayOfWeek().getValue()).isEqualTo(3);
@@ -95,15 +111,84 @@ class SignalWeeklyReportServiceTest {
     }
 
     @Test
-    @DisplayName("목요일 수동 실행 → 직전 일요일 종료 주가 온전(수요일 저녁 평가 완료) → 그 주 유지")
-    void weekBoundary_thursdayKeepsLastWeek() {
+    @DisplayName("재현(2026-12-24): 목요일 18:30 엔 직전 주 금요일 신호가 아직 평가 전이다(교정 평가는 목 19:45) → 한 주 더 뒤로, 금요일부터 그 주")
+    void weekBoundary_thursdayGoesBackFridayKeepsLastWeek() {
         LocalDate thu = LocalDate.of(2026, 7, 9);
         assertThat(thu.getDayOfWeek().getValue()).isEqualTo(4);
+        assertThat(SignalWeeklyReportService.resolveTargetWeekEnd(thu)).isEqualTo(LocalDate.of(2026, 6, 28));
 
-        WeeklySignalAccuracyDto dto = service(thu).generateWeeklyReport("manual");
+        WeeklySignalAccuracyDto dto = service(thu.plusDays(1)).generateWeeklyReport("manual");
 
         assertThat(dto.getWeekEnd()).isEqualTo(LocalDate.of(2026, 7, 5));
         assertThat(dto.getWeekStart()).isEqualTo(LocalDate.of(2026, 6, 29));
+    }
+
+    @Test
+    @DisplayName("재현(2026-12-24): 표본은 화면·게이트와 같은 것 — 시작일 이전 신호와 옛 평가값은 들어가지 않는다")
+    void usesTheCurrentSampleNotTheOldEra() {
+        // 12/20 메시지: '누적 575건' 중 340건이 11/20 이전 점수 산식의 신호였고, 값은 19:30 배치 시점 가격(옛 평가)이었다.
+        sampleSince = "2026-11-20";
+        SignalOutcome oldEra = d3("OLD", LocalDate.of(2026, 8, 3), 16, false, "-9.0");
+        SignalOutcome thisWeek = d3("NEW1", LocalDate.of(2026, 12, 15), 16, true, "2.0");
+        SignalOutcome earlier = d3("NEW2", LocalDate.of(2026, 12, 1), 16, true, "4.0");
+        sample(List.of(oldEra, thisWeek, earlier));
+
+        WeeklySignalAccuracyDto dto = service(LocalDate.of(2026, 12, 27)).generateWeeklyReport("system");
+
+        assertThat(dto.getSampleSince()).isEqualTo(LocalDate.of(2026, 11, 20));
+        assertThat(dto.getWeeklyN()).isEqualTo(1);
+        assertThat(dto.getCumulativeN()).as("시작일 이전 1건은 빠진다").isEqualTo(2);
+        assertThat(supply(dto).getCumulativeHitRate()).as("교정 평가 — 옛 평가는 둘 다 미적중").isEqualByComparingTo("100.00");
+        assertThat(supply(dto).getCumulativeAvgAlpha()).isEqualByComparingTo("3.00");
+    }
+
+    @Test
+    @DisplayName("평가를 못 한 그 주 신호는 세어서 말한다 — 휴장일이 낀 주는 주 후반이 일요일까지 확정되지 않는다")
+    void countsSignalsNotEvaluatedYet() {
+        sampleSince = "2026-11-20";
+        SignalOutcome done = d3("A", LocalDate.of(2026, 12, 23), 12, true, "1.0");
+        SignalOutcome pending = d3("B", LocalDate.of(2026, 12, 24), 12, true, "1.0");
+        pending.setD3Status(null);
+        SignalOutcome promoted = d3("A", LocalDate.of(2026, 12, 23), 12, true, "1.0");   // 같은 날 승격 행 — 신호는 하나다
+        promoted.setSignalType("STRONG_BUY");
+        promoted.setCreatedAt(LocalDate.of(2026, 12, 23).atTime(14, 0));
+        sample(List.of(done));
+        when(outcomeRepository.findBoardSignalsBetween(LocalDate.of(2026, 12, 21), LocalDate.of(2026, 12, 27)))
+                .thenReturn(List.of(done, pending, promoted));
+
+        WeeklySignalAccuracyDto dto = service(LocalDate.of(2027, 1, 3)).generateWeeklyReport("system");
+
+        assertThat(dto.getWeeklyN()).isEqualTo(1);
+        assertThat(dto.getWeeklyNotEvaluatedN()).isEqualTo(1);
+        assertThat(service(LocalDate.of(2027, 1, 3)).buildTelegramSummary(dto, List.of(), false))
+                .contains("이번 주 1건(평가를 못 한 1건 제외)").contains("누적 1건(2026-11-20~ 현재 점수 산식)");
+    }
+
+    @Test
+    @DisplayName("표본 시작일이 미정이면 옛 성적으로 채우지 않는다 — 0건이고 문구도 '검증 중'")
+    void unsetBoundarySaysVerifying() {
+        sampleSince = "";
+        sample(strongSupply(10, true, "2.0"));
+
+        WeeklySignalAccuracyDto dto = service(LocalDate.of(2026, 12, 27)).generateWeeklyReport("system");
+
+        assertThat(dto.getSampleSince()).isNull();
+        assertThat(dto.getCumulativeN()).isZero();
+        assertThat(service(LocalDate.of(2026, 12, 27)).buildTelegramSummary(dto, List.of(), false))
+                .contains("검증 중").doesNotContain("카테고리별 적중률");
+    }
+
+    @Test
+    @DisplayName("재현(2026-12-24): 그 점수대 신호가 하나도 없으면 '적중 0%' 가 아니라 '해당 신호 없음'")
+    void noSignalIsNotZeroPercent() {
+        sampleSince = "2026-11-20";
+        sample(List.of(d3("A", LocalDate.of(2026, 12, 15), 16, true, "2.0")));
+
+        SignalWeeklyReportService svc = service(LocalDate.of(2026, 12, 27));
+        String text = svc.buildTelegramSummary(svc.generateWeeklyReport("system"), List.of(), false);
+
+        assertThat(text).contains("• 수급: 적중 100.00%").contains("• 실적: 해당 신호 없음");
+        assertThat(text).doesNotContain("적중 0% ").doesNotContain("적중 0.00% / alpha -");
     }
 
     @Test
@@ -114,7 +199,7 @@ class SignalWeeklyReportServiceTest {
         SignalWeeklyAccuracy future = snap(LocalDate.of(2026, 6, 29), true);   // 미래 주 — 제외돼야
         SignalWeeklyAccuracy past = snap(LocalDate.of(2026, 6, 15), false);    // 과거 주 — 포함
         when(weeklyRepository.findTop12ByOrderByWeekStartDesc()).thenReturn(List.of(future, past));
-        when(outcomeRepository.findEvaluatedSince(any())).thenReturn(strongSupply(10, false, "-2.0"));
+        sample(strongSupply(10, false, "-2.0"));
 
         WeeklySignalAccuracyDto dto = service(sunday).generateWeeklyReport("system");
 
@@ -128,7 +213,7 @@ class SignalWeeklyReportServiceTest {
         LocalDate sunday = LocalDate.of(2026, 7, 5);
         List<SignalOutcome> weeklyRaw = List.of(
                 sig("BUY", 12), sig("STRONG_BUY", 12), sig("AI_BUY", 12), sig("SURGE_HOT", 12));
-        when(outcomeRepository.findEvaluatedBetween(any(), any())).thenReturn(weeklyRaw);
+        sample(weeklyRaw);
 
         WeeklySignalAccuracyDto dto = service(sunday).generateWeeklyReport("system");
 
@@ -143,21 +228,20 @@ class SignalWeeklyReportServiceTest {
         SignalOutcome buy = sig("BUY", 12);
         SignalOutcome upgraded = sig("STRONG_BUY", 12);
         upgraded.setStockCode(buy.getStockCode());   // 같은 종목·같은 날 — 장중 등급 승격 시나리오
-        buy.setCreatedAt(java.time.LocalDateTime.of(2026, 6, 24, 11, 30));
-        upgraded.setCreatedAt(java.time.LocalDateTime.of(2026, 6, 24, 20, 5));
-        when(outcomeRepository.findEvaluatedBetween(any(), any())).thenReturn(List.of(buy, upgraded));
+        buy.setCreatedAt(java.time.LocalDateTime.of(2026, 6, 26, 11, 30));
+        upgraded.setCreatedAt(java.time.LocalDateTime.of(2026, 6, 26, 17, 0));
+        sample(List.of(buy, upgraded));
 
         WeeklySignalAccuracyDto dto = service(sunday).generateWeeklyReport("system");
 
-        assertThat(dto.getWeeklyN()).isEqualTo(1);   // 2행이 아니라 1건(마지막 기록)
+        assertThat(dto.getWeeklyN()).isEqualTo(1);   // 2행이 아니라 1건(최초 기록)
     }
 
     @Test
     @DisplayName("UPSERT — 스냅샷 저장 시 week/weeklyN/cumulativeN/generatedBy 세팅")
     void persist_upsert() {
         LocalDate sunday = LocalDate.of(2026, 7, 5);
-        when(outcomeRepository.findEvaluatedBetween(any(), any()))
-                .thenReturn(List.of(sig("BUY", 12), sig("STRONG_BUY", 12)));
+        sample(List.of(sig("BUY", 12), sig("STRONG_BUY", 12)));
 
         service(sunday).generateWeeklyReport("manual");
 
@@ -178,7 +262,7 @@ class SignalWeeklyReportServiceTest {
         LocalDate weekStart = LocalDate.of(2026, 6, 22);
 
         // 누적: 강세수급 10건·alpha 음수 → supplyInverted=true
-        when(outcomeRepository.findEvaluatedSince(any())).thenReturn(strongSupply(10, false, "-2.0"));
+        sample(strongSupply(10, false, "-2.0"));
 
         // 이전 스냅샷 2개: 하나는 이번 주 자신(제외돼야), 하나는 지난 주(true)
         SignalWeeklyAccuracy self = snap(weekStart, true);
@@ -196,21 +280,32 @@ class SignalWeeklyReportServiceTest {
     /** 타입별 서로 다른 종목코드 — 같은 종목·같은 날 중복은 dedupPerStockDay 로 1건이 되므로(P2-F)
      *  "서로 다른 시그널 N건" 픽스처는 종목을 갈라야 한다(중복 시나리오는 전용 테스트에서 명시적으로). */
     private SignalOutcome sig(String type, Integer supply) {
-        return SignalOutcome.builder()
-                .signalType(type).stockCode("T-" + type).signalDate(LocalDate.of(2026, 6, 24))
-                .signalScore(60).priceAtSignal(new BigDecimal("10000"))
-                .supplyDemandAtSignal(supply).pctChange3d(new BigDecimal("1.00"))
-                .alpha3d(new BigDecimal("1.0")).hit(true).build();
+        SignalOutcome s = d3("T-" + type, LocalDate.of(2026, 6, 26), supply, true, "1.0");
+        s.setSignalType(type);
+        return s;
+    }
+
+    /** 교정 D+3 평가가 끝난 BUY 행 — 옛 평가값은 일부러 미적중·−9% 로 둬서 어느 쪽을 읽는지 드러낸다. */
+    private static SignalOutcome d3(String code, LocalDate date, Integer supply, boolean hit, String alpha) {
+        SignalOutcome s = SignalOutcome.builder()
+                .signalType("BUY").stockCode(code).signalDate(date)
+                .signalScore(60).priceAtSignal(new BigDecimal("10000")).supplyDemandAtSignal(supply)
+                .hit(false).pctChange3d(new BigDecimal("-9.00")).alpha3d(new BigDecimal("-9.0"))
+                .evaluatedAt(date.plusDays(5).atTime(19, 30))
+                .d3Status("OK").d3Hit(hit).d3PctChange(new BigDecimal(hit ? "1.00" : "-1.00")).d3Alpha(new BigDecimal(alpha))
+                .d3EvaluatedAt(date.plusDays(6).atTime(19, 45)).build();
+        s.setCreatedAt(date.atTime(11, 30));
+        return s;
+    }
+
+    private static WeeklySignalAccuracyDto.CategoryTrend supply(WeeklySignalAccuracyDto dto) {
+        return dto.getCategoryTrends().stream().filter(t -> "supplyDemand".equals(t.getKey())).findFirst().orElseThrow();
     }
 
     private List<SignalOutcome> strongSupply(int n, boolean hit, String alpha) {
         List<SignalOutcome> rows = new ArrayList<>();
         for (int i = 0; i < n; i++) {
-            rows.add(SignalOutcome.builder()
-                    .signalType("BUY").stockCode(String.format("S%05d", i)).signalDate(LocalDate.of(2026, 6, 20))
-                    .signalScore(60).priceAtSignal(new BigDecimal("10000"))
-                    .supplyDemandAtSignal(16).pctChange3d(new BigDecimal("1.00"))
-                    .alpha3d(new BigDecimal(alpha)).hit(hit).build());
+            rows.add(d3(String.format("S%05d", i), LocalDate.of(2026, 6, 26), 16, hit, alpha));
         }
         return rows;
     }

@@ -573,7 +573,7 @@ DashboardHeader · TodayBriefingTab · StockConclusionCard · QuickSummaryBar ·
 
 **"2-4주 뒤 수동 재측정"을 주간 자동 배치로 상설화** — 어떤 신호가 실제 수익을 내는지 측정하는 상시 피드백 루프. **종합점수 산식·가중치 무변경(측정 전용).** 4 독립 커밋:
 
-- **측정 축 = 카테고리(4) × regime(BULL/BEAR/SIDEWAYS/UNKNOWN) × 점수밴드**, 지표 = 적중률/평균 alpha_3d/표본수. `SignalOutcomeService.aggregateCategories`(카테고리별 임계 실적≥20·수급≥15·기술≥13·섹터≥14, c85f304) + `aggregateBands` **재사용** — regime 버킷별로 재호출하는 **2D 파티션**(`WeeklyAccuracyAggregator`, 순수함수+테스트 11케이스). **regime_at_signal NULL = UNKNOWN 버킷 정직 분리**(pykrx 깨졌던 구간). `CategoryStat.avgAlpha` additive(측정 지표, 기존 테스트 무영향).
+- **측정 축 = 카테고리(4) × regime(BULL/BEAR/SIDEWAYS/UNKNOWN) × 점수밴드**, 지표 = 적중률/평균 alpha_3d/표본수. `SignalOutcomeService.aggregateCategories`(카테고리별 임계 실적≥20·수급≥15·기술≥13·섹터≥6(2026-12-24, 옛 14), c85f304 — 표본은 2026-12-24부터 화면과 같은 `currentSample` §4c.34) + `aggregateBands` **재사용** — regime 버킷별로 재호출하는 **2D 파티션**(`WeeklyAccuracyAggregator`, 순수함수+테스트 11케이스). **regime_at_signal NULL = UNKNOWN 버킷 정직 분리**(pykrx 깨졌던 구간). `CategoryStat.avgAlpha` additive(측정 지표, 기존 테스트 무영향).
 - **⚠ 2D 파티션 결정 근거**: 완전 3중 크로스탭(regime×카테고리×밴드, ≤64셀)은 현재 표본(n≈88)에선 **거의 전셀 표본부족이라 무의미**. `report_json`에 전체가 담기므로 **표본 축적 후 3D 집계 추가는 스키마 무변경으로 가능** — 그때 도입.
 - **표본부족(§4c)**: 셀 n<10 = `insufficientSample=true` 명시 + n 병기(숨기지 않고 위장 금지). hitRate/alpha는 계산하되 신뢰 낮음 표기.
 - **추세**: 이번 주 vs 누적 전체 델타(악화 감지, 양쪽 표본 충분할 때만). **누적 경고**: "수급 역상관 지속 N주째"(강세-수급 avg alpha<0 & n충분 = 주간 플래그 → 직전 스냅샷 연속 카운트).

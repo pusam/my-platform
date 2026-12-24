@@ -23,7 +23,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * 게이트(⑦)의 <b>행 선택</b>이 교정 평가 쿼리로 바뀌었는지(2026-09-21 전환) — 집계 순수 함수와 별개로,
- * {@code trustGate(from)} 이 {@code findEvaluatedSince}(레거시 evaluated_at 기준)를 더는 부르지 않는다.
+ * {@code trustGate(from)} 이 레거시 evaluated_at 기준이 아니라 {@code findD3OkSince} 를 읽는다.
  */
 class SignalOutcomeTrustGateWiringTest {
 
@@ -44,7 +44,7 @@ class SignalOutcomeTrustGateWiringTest {
     }
 
     @Test
-    @DisplayName("trustGate 는 findD3OkSince(교정 OK 행)를 읽고 findEvaluatedSince 는 부르지 않는다 — 시작일은 phase-38 컷오프로 클램프")
+    @DisplayName("trustGate 는 findD3OkSince(교정 OK 행)를 읽는다 — 시작일은 phase-38 컷오프로 클램프")
     void readsCorrectedRowsOnly() {
         SignalOutcomeRepository repo = mock(SignalOutcomeRepository.class);
         when(repo.findD3OkSince(any(), anyString())).thenReturn(List.of(
@@ -61,7 +61,6 @@ class SignalOutcomeTrustGateWiringTest {
         verify(repo).findD3OkSince(from.capture(), status.capture());
         assertThat(from.getValue()).isEqualTo(SignalOutcomeService.PHASE38_CUTOFF);
         assertThat(status.getValue()).isEqualTo(SignalD3Evaluator.Status.OK.name());
-        verify(repo, never()).findEvaluatedSince(any());
 
         assertThat(v.rows()).isEqualTo(1);
         assertThat(v.controlRows()).isEqualTo(1);

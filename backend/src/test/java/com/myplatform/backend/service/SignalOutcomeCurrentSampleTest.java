@@ -75,7 +75,6 @@ class SignalOutcomeCurrentSampleTest {
         LocalDate d = LocalDate.now().minusDays(10);
         SignalOutcome legacy = row(1, "BUY", "A", d, 70, true, true, "3.00", d.atTime(11, 30));
         SignalOutcomeRepository repo = mock(SignalOutcomeRepository.class);
-        when(repo.findEvaluatedSince(any())).thenReturn(List.of(legacy));
         when(repo.findD3OkSince(any(), anyString())).thenReturn(List.of(legacy));
 
         SignalBandAccuracyDto dto = service(repo, boundary("", false)).getAccuracyByBand(90);
@@ -94,7 +93,6 @@ class SignalOutcomeCurrentSampleTest {
         SignalOutcome upgradeSameDay = row(4, "STRONG_BUY", "C", b.plusDays(2), 72, true, true, "3.00", b.plusDays(2).atTime(14, 0));
         List<SignalOutcome> all = List.of(beforeBoundary, legacyHitD3Miss, legacyMissD3Hit, upgradeSameDay);
         SignalOutcomeRepository repo = mock(SignalOutcomeRepository.class);
-        when(repo.findEvaluatedSince(any())).thenReturn(all);
         when(repo.findD3OkSince(any(), anyString())).thenReturn(all);
 
         SignalBandAccuracyDto dto = service(repo, boundary(b.toString(), false)).getAccuracyByBand(90);

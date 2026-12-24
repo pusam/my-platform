@@ -704,7 +704,8 @@ public class SignalOutcomeService {
     static final int EARNINGS_STRONG_THRESHOLD = 20;     // 20=53.8% > 19=42.7% (19/20 중 상위 격리)
     static final int SUPPLY_STRONG_THRESHOLD = 15;       // 과다매수=혼잡 tier(역상관, 20=21.4%) — 강세 bucket이 낮은 hitRate=정상
     static final int TECHNICAL_STRONG_THRESHOLD = 13;    // 11~13 표본·변별 집중(13=+7.20 최고), board TECH_STRONG=13 정합
-    static final int SECTOR_STRONG_THRESHOLD = 14;       // AI테마 sweet spot(14=65%·+6.86%, ≥15 표본 없음)
+    // 만점이 18(테마 가산 10 포함)이던 때의 14 와 같은 비율 — 10/6 에 만점이 8(SECTOR_SCORE_MAX)이 된 뒤 14 는 닿을 수 없어 늘 0건이었다(2026-12-24).
+    static final int SECTOR_STRONG_THRESHOLD = 6;
 
     /**
      * phase-38 anti-추격 튜닝(과열 페널티 단계화·tie-break changeRate asc·BULL 섹터 승수 1.0·신규진입 감점 복원)
@@ -715,13 +716,6 @@ public class SignalOutcomeService {
 
     /** 보드 종합점수 시그널 타입 — 다른 소스(AI/Composite/Surge)와 점수 스케일이 달라 격리(혼합 집계 방지). */
     static final Set<String> BOARD_SIGNAL_TYPES = Set.of("STRONG_BUY", "BUY");
-
-    /** 집계 시작일 — 요청 창(now-days)과 phase-38 컷오프 중 늦은 쪽(현재 점수만). 순수 함수(테스트 대상). */
-    static LocalDate resolveAccuracyFrom(int days, LocalDate now) {
-        int d = days < 1 ? 90 : days;
-        LocalDate from = now.minusDays(d);
-        return from.isBefore(PHASE38_CUTOFF) ? PHASE38_CUTOFF : from;
-    }
 
     /** 보드 종합점수 시그널만(STRONG_BUY/BUY) 격리 — 순수 함수(테스트 대상). 다른 소스는 점수 스케일이 달라 제외. */
     static List<SignalOutcome> filterBoardSignals(List<SignalOutcome> rows) {
@@ -998,7 +992,7 @@ public class SignalOutcomeService {
                 .build();
     }
 
-    private static List<SignalOutcome> correctedViews(List<SignalOutcome> rows) {
+    static List<SignalOutcome> correctedViews(List<SignalOutcome> rows) {
         return rows.stream().map(SignalOutcomeService::correctedView).collect(Collectors.toList());
     }
 

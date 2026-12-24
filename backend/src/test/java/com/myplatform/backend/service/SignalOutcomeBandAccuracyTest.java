@@ -101,15 +101,6 @@ class SignalOutcomeBandAccuracyTest {
     }
 
     @Test
-    @DisplayName("resolveAccuracyFrom — phase-38 컷오프(6/25) 이전이면 컷오프로 클램프, 이후면 그대로")
-    void resolveAccuracyFrom_clampsToPhase38() {
-        LocalDate now = LocalDate.of(2026, 7, 10);
-        assertThat(SignalOutcomeService.resolveAccuracyFrom(90, now)).isEqualTo(LocalDate.of(2026, 6, 25)); // 4/11 → 클램프
-        assertThat(SignalOutcomeService.resolveAccuracyFrom(5, now)).isEqualTo(LocalDate.of(2026, 7, 5));   // 컷오프 이후 그대로
-        assertThat(SignalOutcomeService.resolveAccuracyFrom(0, now)).isEqualTo(LocalDate.of(2026, 6, 25));  // days<1→90→클램프
-    }
-
-    @Test
     @DisplayName("bands: 점수 78 hit / 점수 90 miss → 75~84 구간 100%, 85~100 구간 0%")
     void bands_separateByScore() {
         List<BandStat> bands = SignalOutcomeService.aggregateBands(List.of(
@@ -241,17 +232,25 @@ class SignalOutcomeBandAccuracyTest {
     }
 
     @Test
-    @DisplayName("categories: 카테고리별 임계 경계 — 섹터≥14/실적≥20/기술≥13/수급≥15만 강세로 잡힘 (P1-6 측정 정합)")
+    @DisplayName("재현(2026-12-24): '강세' 기준은 그 카테고리가 실제로 받을 수 있는 점수 안에 있다 — 섹터 만점이 8점이 된 뒤 14점은 영영 0건")
+    void categories_thresholdIsReachable() {
+        assertThat(SignalOutcomeService.SECTOR_STRONG_THRESHOLD).isLessThanOrEqualTo(RecommendationService.SECTOR_SCORE_MAX);
+        assertThat(SignalOutcomeService.EARNINGS_STRONG_THRESHOLD).isLessThanOrEqualTo(20);
+        assertThat(SignalOutcomeService.TECHNICAL_STRONG_THRESHOLD).isLessThanOrEqualTo(20);
+    }
+
+    @Test
+    @DisplayName("categories: 카테고리별 임계 경계 — 섹터≥6/실적≥20/기술≥13/수급≥15만 강세로 잡힘 (P1-6 측정 정합)")
     void categories_perCategoryThreshold() {
         // 경계 바로 위 = 강세(각 1건 잡혀야)
         SignalOutcome strong = outcome(80, true, "4.00");
-        strong.setSectorMomentumAtSignal(14);   // ≥14
+        strong.setSectorMomentumAtSignal(6);    // ≥6
         strong.setEarningsAtSignal(20);          // ≥20
         strong.setTechnicalAtSignal(13);         // ≥13
         strong.setSupplyDemandAtSignal(15);      // ≥15
         // 경계 바로 아래 = 약세(하나도 안 잡혀야) — 단일 15였다면 실적19·기술14 등이 잘못 잡히거나 빠졌음
         SignalOutcome weak = outcome(60, false, "-1.00");
-        weak.setSectorMomentumAtSignal(13);      // 14 미만
+        weak.setSectorMomentumAtSignal(5);       // 6 미만
         weak.setEarningsAtSignal(19);            // 20 미만 (단일15면 잘못 강세)
         weak.setTechnicalAtSignal(12);           // 13 미만
         weak.setSupplyDemandAtSignal(14);        // 15 미만
@@ -262,7 +261,7 @@ class SignalOutcomeBandAccuracyTest {
 
         // 각 카테고리: 경계 위 1건만(약세행 제외) + strongThreshold 카테고리별
         assertThat(byKey.get("sectorMomentum").getTotalSignals()).isEqualTo(1);
-        assertThat(byKey.get("sectorMomentum").getStrongThreshold()).isEqualTo(14);
+        assertThat(byKey.get("sectorMomentum").getStrongThreshold()).isEqualTo(6);
         assertThat(byKey.get("earnings").getTotalSignals()).isEqualTo(1);
         assertThat(byKey.get("earnings").getStrongThreshold()).isEqualTo(20);
         assertThat(byKey.get("technical").getTotalSignals()).isEqualTo(1);

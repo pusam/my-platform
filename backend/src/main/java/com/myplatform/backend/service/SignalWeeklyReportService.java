@@ -41,8 +41,6 @@ import java.util.stream.Collectors;
 @Slf4j
 public class SignalWeeklyReportService {
 
-    /** 누적 기준을 phase-38 컷오프까지 확장하기 위한 충분히 큰 days (resolveAccuracyFrom 이 컷오프로 클램프). */
-    private static final int CUMULATIVE_LOOKBACK_DAYS = 3650;
     private static final String WEEKLY_LOCK = "signal.weekly-report";
 
     private final SignalOutcomeRepository outcomeRepository;
@@ -180,17 +178,14 @@ public class SignalWeeklyReportService {
         LocalDate weekEnd = resolveTargetWeekEnd(today);
         LocalDate weekStart = weekEnd.minusDays(6);
 
-        // 대상 주 = signalDate 가 [weekStart, weekEnd] & 평가완료 & board(STRONG_BUY/BUY) 격리.
-        // 같은 종목·같은 날 BUY→STRONG_BUY 승격 2행은 마지막 기록으로 dedup(P2-F, getAccuracyByBand 동일 기준).
-        List<SignalOutcome> weeklyRows = SignalOutcomeService.dedupPerStockDay(
-                SignalOutcomeService.filterBoardSignals(
-                        outcomeRepository.findEvaluatedBetween(weekStart, weekEnd)));
-
-        // 누적 = phase-38 컷오프 이후 board 시그널 전체(현재 산식 점수만). getAccuracyByBand 와 동일 기준.
-        LocalDate cumulativeFrom = SignalOutcomeService.resolveAccuracyFrom(CUMULATIVE_LOOKBACK_DAYS, today);
-        List<SignalOutcome> cumulativeRows = SignalOutcomeService.dedupPerStockDay(
-                SignalOutcomeService.filterBoardSignals(
-                        outcomeRepository.findEvaluatedSince(cumulativeFrom)));
+        // 표본은 화면·관제실 게이트와 같은 것 하나(2026-12-24, §4c.34) — 표본 시작일 이후 · 보드 신호 · 교정 D+3 OK · 종목·날짜당 최초 1건.
+        // 예전엔 6/25 이후 전부를 옛 평가값(19:30 배치 시점 가격)으로 모아, 절반 넘게 옛 점수 산식의 신호인 숫자가 같은 메시지 아래쪽의
+        // '믿고 맡겨도 되나'(현재 산식)와 나란히 나갔다.
+        SignalOutcomeService.CurrentSample sample = currentSample();
+        List<SignalOutcome> cumulativeRows = SignalOutcomeService.correctedViews(sample.rows());
+        List<SignalOutcome> weeklyRows = cumulativeRows.stream()
+                .filter(s -> !s.getSignalDate().isBefore(weekStart) && !s.getSignalDate().isAfter(weekEnd))
+                .collect(Collectors.toList());
 
         // 직전 스냅샷들의 supplyInverted 플래그 (대상 주 이전만, 최신 먼저) — 스트릭 계산 입력.
         // ⚠ "자기 자신 제외"(!equals)가 아니라 isBefore 여야 한다(리뷰 A-10): 주 선택이 요일별로
@@ -204,6 +199,8 @@ public class SignalWeeklyReportService {
         WeeklySignalAccuracyDto dto = WeeklyAccuracyAggregator.assembleReport(
                 weekStart, weekEnd, weeklyRows, cumulativeRows, priorSupplyInverted);
         dto.setGeneratedAt(LocalDateTime.now(clock));
+        dto.setSampleSince(sample.from());
+        dto.setWeeklyNotEvaluatedN(notEvaluatedInWeek(sample.from(), weekStart, weekEnd, weeklyRows.size()));
         boolean supplyInverted = WeeklyAccuracyAggregator.isSupplyInverted(cumulativeRows);
 
         persistSnapshot(weekStart, weekEnd, dto, supplyInverted, triggeredBy);
@@ -214,18 +211,32 @@ public class SignalWeeklyReportService {
         return dto;
     }
 
+    /** 표본을 못 읽으면 빈 리포트를 만들지 않는다 — '이번 주 0건' 은 신호가 없었다는 말이 된다(§4c). */
+    private SignalOutcomeService.CurrentSample currentSample() {
+        SignalOutcomeService svc = signalOutcomeProvider == null ? null : signalOutcomeProvider.getIfAvailable();
+        if (svc == null) throw new IllegalStateException("시그널 집계 서비스 미가용");
+        return svc.currentSample(0);
+    }
+
+    /** 그 주 보드 신호(종목·날짜당 1건) 중 평가가 아직 안 끝났거나 할 수 없던 수. */
+    private int notEvaluatedInWeek(LocalDate sampleSince, LocalDate weekStart, LocalDate weekEnd, int evaluated) {
+        if (sampleSince == null || sampleSince.isAfter(weekEnd)) return 0;
+        LocalDate from = sampleSince.isAfter(weekStart) ? sampleSince : weekStart;
+        int all = SignalOutcomeService.dedupPerStockDay(outcomeRepository.findBoardSignalsBetween(from, weekEnd)).size();
+        return Math.max(0, all - evaluated);
+    }
+
     /**
      * 오늘 기준 "마지막으로 온전히 평가 가능한 주"의 일요일. <b>순수 함수(테스트 대상)</b>.
      *
-     * <p>후보 = 오늘 이전 마지막 일요일. 그 주 금요일 시그널의 3거래일 평가는 다음 주 수요일 19:30 —
-     * 오늘이 그 수요일 이후(목요일~)가 아니면 아직 미평가 행이 남은 주이므로 한 주 더 물러난다.
-     * 일요일 크론(후보+7일)은 항상 통과 → 크론 동작은 종전과 동일하고, 평일 수동 트리거만
-     * "부분 평가 주를 영속화"하지 않게 된다. 휴장일로 평가가 하루 이틀 밀리는 주는 남은 한계
-     * (그 주는 pending 행이 소수 빠진 채 집계 — UPSERT 재실행으로 보정 가능).
+     * <p>후보 = 오늘 이전 마지막 일요일. 그 주 금요일 시그널의 D+3 은 다음 주 수요일이고, 그날 종가는 목요일 아침에야 굳어 교정 평가는
+     * 목요일 19:45 에 돈다(§4c.32) — 오늘이 그 목요일 이후(금요일~)가 아니면 아직 미평가 행이 남은 주이므로 한 주 더 물러난다.
+     * 일요일 크론(후보+7일)은 항상 통과한다. 휴장일로 평가가 밀리는 주는 남은 한계 — 빠진 신호 수를 리포트가 말한다
+     * ({@link WeeklySignalAccuracyDto#getWeeklyNotEvaluatedN()}, UPSERT 재실행으로 보정 가능).
      */
     static LocalDate resolveTargetWeekEnd(LocalDate today) {
         LocalDate candidate = today.with(DayOfWeek.SUNDAY).minusWeeks(1);
-        if (!today.isAfter(candidate.plusDays(3))) candidate = candidate.minusWeeks(1);
+        if (!today.isAfter(candidate.plusDays(4))) candidate = candidate.minusWeeks(1);
         return candidate;
     }
 
@@ -378,10 +389,19 @@ public class SignalWeeklyReportService {
         StringBuilder sb = new StringBuilder();
         sb.append("📊 <b>주간 시그널 예측력 측정</b> (").append(dto.getWeekStart())
                 .append(" ~ ").append(dto.getWeekEnd()).append(")\n");
-        sb.append(String.format("• 표본: 이번 주 %d건 / 누적 %d건%n", dto.getWeeklyN(), dto.getCumulativeN()));
-
-        sb.append("\n<b>카테고리별 적중률 (누적, 강세 표본)</b>\n");
-        for (CategoryTrend t : dto.getCategoryTrends()) {
+        if (dto.getSampleSince() == null) {
+            sb.append("• 표본 시작일 미정 — 현재 점수 산식의 성적 없음(검증 중)\n");
+        } else {
+            sb.append(String.format("• 표본: 이번 주 %d건%s / 누적 %d건(%s~ 현재 점수 산식)%n", dto.getWeeklyN(),
+                    dto.getWeeklyNotEvaluatedN() > 0 ? "(평가를 못 한 " + dto.getWeeklyNotEvaluatedN() + "건 제외)" : "",
+                    dto.getCumulativeN(), dto.getSampleSince()));
+            sb.append("\n<b>카테고리별 적중률 (누적, 강세 표본)</b>\n");
+        }
+        for (CategoryTrend t : dto.getSampleSince() == null ? List.<CategoryTrend>of() : dto.getCategoryTrends()) {
+            if (t.getCumulativeN() == 0) {   // 0건의 적중률 0 은 값이 아니다
+                sb.append("• ").append(t.getLabel()).append(": 해당 신호 없음\n");
+                continue;
+            }
             String hit = t.getCumulativeHitRate() == null ? "-" : t.getCumulativeHitRate().toPlainString() + "%";
             String alpha = t.getCumulativeAvgAlpha() == null ? "-" : t.getCumulativeAvgAlpha().toPlainString() + "%";
             sb.append(String.format("• %s: 적중 %s / alpha %s (n=%d)%s%n",

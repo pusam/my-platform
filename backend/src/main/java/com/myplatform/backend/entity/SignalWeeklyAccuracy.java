@@ -46,7 +46,7 @@ public class SignalWeeklyAccuracy {
     @Column(name = "weekly_n", nullable = false)
     private int weeklyN;
 
-    /** phase-38 컷오프 이후 누적 board 시그널 수. */
+    /** 표본 시작일 이후 누적 board 시그널 수(2026-12-27 저장분부터 — 그 전 행은 phase-38 컷오프 이후). */
     @Column(name = "cumulative_n", nullable = false)
     private int cumulativeN;
 

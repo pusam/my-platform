@@ -179,14 +179,6 @@ public interface SignalOutcomeRepository extends JpaRepository<SignalOutcome, Lo
     List<Object[]> aggregateMfeMae(@Param("type") String signalType,
                                    @Param("from") LocalDate from);
 
-    /** 평가 완료된 시그널 전체 — 점수 구간/카테고리 조건부 적중률 집계 입력 (서비스에서 순수 함수로 집계). */
-    @Query("""
-        SELECT s FROM SignalOutcome s
-         WHERE s.evaluatedAt IS NOT NULL
-           AND s.signalDate >= :from
-        """)
-    List<SignalOutcome> findEvaluatedSince(@Param("from") LocalDate from);
-
     /**
      * V59 교정 평가가 OK 로 끝난 행 — 신뢰 게이트(⑦) 입력(2026-09-21 전환).
      *
@@ -236,18 +228,15 @@ public interface SignalOutcomeRepository extends JpaRepository<SignalOutcome, Lo
     List<SignalOutcome> findD3OkBetween(@Param("from") LocalDate from, @Param("toExclusive") LocalDate toExclusive,
                                         @Param("ok") String ok);
 
-    /**
-     * 평가 완료된 시그널 — signalDate 가 [from, to] 닫힌 구간. 주간 측정(P1-6 상설화) 입력.
-     * 서비스에서 순수 함수(regime 파티션별 카테고리/밴드)로 집계.
-     */
+    /** 보드 신호(STRONG_BUY/BUY) 전부 — 평가 여부와 무관, [from, to] 닫힌 구간. 주간 리포트가 '아직 평가 못 한 신호 수'를 세려고 읽는다. */
     @Query("""
         SELECT s FROM SignalOutcome s
-         WHERE s.evaluatedAt IS NOT NULL
+         WHERE s.signalType IN ('STRONG_BUY', 'BUY')
            AND s.signalDate >= :from
            AND s.signalDate <= :to
         """)
-    List<SignalOutcome> findEvaluatedBetween(@Param("from") LocalDate from,
-                                             @Param("to") LocalDate to);
+    List<SignalOutcome> findBoardSignalsBetween(@Param("from") LocalDate from,
+                                                @Param("to") LocalDate to);
 
     /**
      * 종목별 신호 이력 (최근 N일) — 종목 상세 "📜 신호 이력" 입력. 평가 전(pending) 행 포함

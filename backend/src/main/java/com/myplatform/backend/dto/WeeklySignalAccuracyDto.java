@@ -33,9 +33,14 @@ public class WeeklySignalAccuracyDto {
     private LocalDate weekEnd;
     private LocalDateTime generatedAt;
 
-    /** 이번 주 평가완료 board(STRONG_BUY/BUY) 시그널 수. */
+    /** 현재 산식 표본의 시작일 — 화면·관제실 게이트와 같은 값. 미정이면 null(집계 0건, '검증 중'). */
+    private LocalDate sampleSince;
+
+    /** 이번 주 평가완료 board(STRONG_BUY/BUY) 시그널 수 — 현재 산식 표본(교정 D+3 OK, 종목·날짜당 최초 1건). */
     private int weeklyN;
-    /** phase-38 컷오프 이후 누적 board 시그널 수. */
+    /** 이번 주 신호 중 평가가 아직 안 끝났거나 할 수 없던 수 — 휴장일이 낀 주는 주 후반 신호가 일요일까지 확정되지 않는다. */
+    private int weeklyNotEvaluatedN;
+    /** 표본 시작일 이후 누적 board 시그널 수 — 현재 산식 표본. */
     private int cumulativeN;
 
     /** 이번 주 grid — regime 파티션별 카테고리/밴드 stats. */
