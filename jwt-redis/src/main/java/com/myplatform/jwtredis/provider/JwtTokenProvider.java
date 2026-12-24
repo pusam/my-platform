@@ -4,6 +4,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtBuilder;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.UnsupportedJwtException;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -133,9 +134,25 @@ public class JwtTokenProvider {
         }
     }
 
+    /** 이보다 긴 토큰은 열어 보지 않는다 — 우리가 발급하는 토큰은 수백 자다. */
+    private static final int MAX_TOKEN_LENGTH = 4_096;
+
+    /**
+     * 우리가 만들 수 없는 모양(지나치게 긴 것·압축 표시가 붙은 것)은 열어 보지 않고 거절한다(2026-12-24).
+     * 라이브러리(jjwt 0.11.5)는 압축된 본문을 서명 확인 전에 푼다 — 이 두 줄을 빼지 말 것.
+     */
     private Claims parseClaims(String token) {
+        if (token != null && token.length() > MAX_TOKEN_LENGTH) {
+            throw new UnsupportedJwtException("토큰이 너무 길다");
+        }
         return Jwts.parserBuilder()
                 .setSigningKey(getSigningKey())
+                .setCompressionCodecResolver(header -> {
+                    if (header.getCompressionAlgorithm() != null) {
+                        throw new UnsupportedJwtException("압축된 토큰은 받지 않는다");
+                    }
+                    return null;
+                })
                 .build()
                 .parseClaimsJws(token)
                 .getBody();
