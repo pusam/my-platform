@@ -208,9 +208,7 @@ public class InvestorSurgeService {
             for (InvestorIntradaySnapshot snapshot : snapshots) {
                 InvestorIntradaySnapshot prev = prevSnapshots.get(snapshot.getStockCode());
                 if (prev != null) {
-                    BigDecimal amountChange = snapshot.getNetBuyAmount()
-                            .subtract(prev.getNetBuyAmount());
-                    snapshot.setAmountChange(amountChange);
+                    snapshot.setAmountChange(newBuying(snapshot, prev));
 
                     Integer rankChange = prev.getRankNum() - snapshot.getRankNum(); // 양수면 순위 상승
                     snapshot.setRankChange(rankChange);
@@ -237,6 +235,29 @@ public class InvestorSurgeService {
             ScheduledJobRun.markFailed("장중 수급 스냅샷 " + investorType, e);
         }
         return snapshots;
+    }
+
+    /** 이 안의 차이는 반올림이다(억) — 집계가 멈춘 시각의 38,516행 중 99.98% 가 0.02억 안이었다(운영 11/24~12/24). */
+    private static final BigDecimal CHANGE_ROUNDING_EOK = new BigDecimal("0.05");
+
+    /**
+     * 직전 스냅샷 뒤로 <b>새로 산 만큼</b>(억, 판 것이면 음수) — 금액의 차이에서 주가가 움직인 몫을 뺀다(2026-12-24). 순수.
+     *
+     * <p>KIS 가집계의 순매수 금액은 '집계된 주수 × 지금 주가'다. 집계는 하루 네 번쯤(10·11·13·14시대)만 들어오는데 금액은 주가를 따라
+     * 계속 변한다. 금액의 차이를 그대로 쓰면 집계가 멈춘 뒤에도 주가가 오를 때마다 '최근 +N억'이 생긴다 — 12/23 삼성전자는 주수가
+     * 14:20 부터 그대로인데 쌍끌이 알림이 14:52·15:32·16:12 에 나갔다. 운영 23거래일 알림 985건 중 128건(15시 이후는 거의 전부)이
+     * 이런 것이었고, 30분 재발송 금지에 걸려 진짜 유입 13건(12/23 09:50 외국인 삼성전자 +683억 등)이 빠졌다.
+     *
+     * <p>가격을 모르면 주가 몫을 떼어 낼 수 없으니 종전처럼 금액의 차이다.
+     */
+    static BigDecimal newBuying(InvestorIntradaySnapshot now, InvestorIntradaySnapshot prev) {
+        BigDecimal price = now.getCurrentPrice(), prevPrice = prev.getCurrentPrice();
+        if (price == null || prevPrice == null || price.signum() <= 0 || prevPrice.signum() <= 0) {
+            return now.getNetBuyAmount().subtract(prev.getNetBuyAmount());
+        }
+        BigDecimal revalued = prev.getNetBuyAmount().multiply(price).divide(prevPrice, 2, RoundingMode.HALF_UP);
+        BigDecimal change = now.getNetBuyAmount().subtract(revalued);
+        return change.abs().compareTo(CHANGE_ROUNDING_EOK) <= 0 ? BigDecimal.ZERO : change;
     }
 
     /**
@@ -959,8 +980,12 @@ public class InvestorSurgeService {
         return commonCodes;
     }
 
+    /** 장중 수급은 가집계다(§4c.7) — 알림도 그렇게 말한다(2026-12-24). */
+    private static final String TALLY_NOTE = "ℹ️ 장중 가집계 — 확정치는 장 마감 뒤에 나옵니다";
+
     /**
-     * 쌍끌이 종목 알림 발송
+     * 쌍끌이 종목 알림 발송 — '강력 매수'라 부르지 않는다(2026-12-24): 이 플랫폼에서 그 말은 종합추천 75점 이상의 등급이고,
+     * 이 알림은 가집계 금액 조건일 뿐이다.
      */
     private void sendCommonSurgeAlert(InvestorIntradaySnapshot foreign, InvestorIntradaySnapshot institution) {
         BigDecimal foreignNetBuy = foreign.getNetBuyAmount() != null ? foreign.getNetBuyAmount() : BigDecimal.ZERO;
@@ -988,16 +1013,16 @@ public class InvestorSurgeService {
 
         String message = String.format(
             """
-            <b>🚨 [강력 매수] %s (쌍끌이)</b>
+            <b>🤝 [쌍끌이] %s — 외국인·기관 동시 순매수</b>
 
             %s 강도: <b>%s</b>
-            🤝 외국인+기관 동시 순매수!
 
-            💰 합산 순매수: <b>%s억</b> (최근 +%s억)
-               🌍 외국인: %s억 (+%s억)
-               🏢 기관: %s억 (+%s억)
+            💰 합산 순매수: <b>%s억</b> (이번 집계 %s)
+               🌍 외국인: %s억 (%s)
+               🏢 기관: %s억 (%s)
 
             💵 현재가: <b>%s원</b> (%s)
+            %s
 
             ⏰ %s
             ━━━━━━━━━━━━━━━━
@@ -1007,13 +1032,14 @@ public class InvestorSurgeService {
             intensityEmoji,
             intensity,
             formatAmount(totalNetBuy),
-            formatAmount(totalChange),
+            signedAmount(totalChange),
             formatAmount(foreignNetBuy),
-            formatAmount(foreignChange),
+            signedAmount(foreignChange),
             formatAmount(instNetBuy),
-            formatAmount(instChange),
+            signedAmount(instChange),
             formatPrice(foreign.getCurrentPrice()),
             formatChangeRate(foreign.getChangeRate()),
+            TALLY_NOTE,
             DateTimeUtil.kstNow().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
         );
 
@@ -1040,8 +1066,9 @@ public class InvestorSurgeService {
             🔥 강도: <b>HOT</b>
             %s 주체: <b>%s 단독 집중 매수</b>
 
-            💰 순매수: <b>%s억</b> (최근 +%s억)
+            💰 순매수: <b>%s억</b> (이번 집계 %s)
             💵 현재가: <b>%s원</b> (%s)
+            %s
 
             ⏰ %s
             ━━━━━━━━━━━━━━━━
@@ -1053,9 +1080,10 @@ public class InvestorSurgeService {
             investorEmoji,
             investorName,
             formatAmount(netBuy),
-            formatAmount(amountChange),
+            signedAmount(amountChange),
             formatPrice(snapshot.getCurrentPrice()),
             formatChangeRate(snapshot.getChangeRate()),
+            TALLY_NOTE,
             DateTimeUtil.kstNow().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
         );
 
@@ -1104,6 +1132,12 @@ public class InvestorSurgeService {
     private String formatAmount(BigDecimal amount) {
         if (amount == null) return "0";
         return String.format("%,.0f", amount);
+    }
+
+    /** 부호를 붙인 금액 — 판 쪽은 '-14억'(예전엔 늘 '+'를 앞에 붙여 '+-14억'이 나갔다, 2026-12-24). */
+    private static String signedAmount(BigDecimal amount) {
+        long eok = amount == null ? 0 : amount.setScale(0, RoundingMode.HALF_UP).longValue();
+        return eok == 0 ? "0억" : String.format("%+,d억", eok);
     }
 
     /**
