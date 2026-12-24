@@ -2,6 +2,7 @@ package com.myplatform.backend.service;
 
 import com.myplatform.backend.entity.StockPriceHistory;
 import com.myplatform.backend.repository.SignalOutcomeRepository;
+import com.myplatform.backend.repository.StockMasterRepository;
 import com.myplatform.backend.repository.StockPriceHistoryRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -31,11 +32,16 @@ class ControlGroupUniverseWiringTest {
     private static final LocalDate DAY = LocalDate.of(2026, 11, 12);   // 목요일 — 직전 거래일 11/11
 
     private StockPriceHistoryRepository repo;
+    private StockMasterRepository master;
     private MarketCalendarService calendar;
 
     @SuppressWarnings("unchecked")
     private ControlGroupService service(double floor) {
         repo = mock(StockPriceHistoryRepository.class);
+        master = mock(StockMasterRepository.class);
+        List<String> equities = new ArrayList<>(codes("OK", 60));
+        equities.addAll(List.of("THIN", "OLD", "A", "B"));
+        when(master.findActiveEquityCodes()).thenReturn(equities);
         calendar = mock(MarketCalendarService.class);
         when(calendar.minusTradingDays(DAY, 1)).thenReturn(DAY.minusDays(1));
         ObjectProvider<StockPriceService> prices = mock(ObjectProvider.class);
@@ -43,7 +49,7 @@ class ControlGroupUniverseWiringTest {
         ObjectProvider<ControlGroupService> self = mock(ObjectProvider.class);
         ObjectProvider<MarketCalendarService> cal = mock(ObjectProvider.class);
         when(cal.getIfAvailable()).thenReturn(calendar);
-        ControlGroupService s = new ControlGroupService(mock(SignalOutcomeRepository.class), repo, prices, status, self, cal);
+        ControlGroupService s = new ControlGroupService(mock(SignalOutcomeRepository.class), repo, master, prices, status, self, cal);
         ReflectionTestUtils.setField(s, "minAvgTradedValueEok", floor);
         return s;
     }
@@ -125,5 +131,27 @@ class ControlGroupUniverseWiringTest {
 
         assertThat(resolve(s)).containsExactly("A", "B");
         verify(repo, never()).findByStockCodesSince(anyList(), any());
+    }
+
+    @Test
+    @DisplayName("재현: ETF·ETN 은 대조군이 아니다 — 추천에 나올 수 없는 레버리지·인버스 상품이 비교 기준에 섞여 있었다(11/20~ 303건 중 13건)")
+    void fundsAreNotControls() {
+        ControlGroupService s = service(0);
+        when(repo.findActiveStockCodesWithMinHistory(anyLong(), any())).thenReturn(List.of("A", "114800", "0195S0", "B"));
+
+        assertThat(resolve(s)).containsExactly("A", "B");
+    }
+
+    @Test
+    @DisplayName("종목마스터를 못 읽으면(실패·빈 목록) 이번엔 뽑지 않고 캐시하지 않는다 — 주식인지 모르는 채로 뽑지 않는다")
+    void unknownMasterMeansNoControl() {
+        ControlGroupService s = service(0);
+        when(repo.findActiveStockCodesWithMinHistory(anyLong(), any())).thenReturn(List.of("A", "B"));
+        when(master.findActiveEquityCodes()).thenReturn(List.of());
+        assertThat(resolve(s)).isEmpty();
+
+        when(master.findActiveEquityCodes()).thenThrow(new IllegalStateException("DB"));
+        assertThat(resolve(s)).isEmpty();
+        assertThat(s.currentUniverseSize()).isEqualTo(-1);
     }
 }

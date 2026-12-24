@@ -3,6 +3,7 @@ package com.myplatform.backend.service;
 import com.myplatform.backend.dto.StockPriceDto;
 import com.myplatform.backend.entity.SignalOutcome;
 import com.myplatform.backend.repository.SignalOutcomeRepository;
+import com.myplatform.backend.repository.StockMasterRepository;
 import com.myplatform.backend.repository.StockPriceHistoryRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,7 +39,9 @@ import java.util.Set;
  *       종목을 대조군에 넣으면 "점수의 기여"가 아니라 "유니버스 차이"를 재게 된다.
  *       <b>⚠ 측정 표본 경계 = 2026-09-01</b>: 그 전 대조군엔 저유동·수집중단 종목이 섞여 base rate 가
  *       낮다(edge 과대 방향) — 비교창을 섞지 말 것. 11/11 장 마감 뒤 배포부터는 추천 후보와 같은 거래대금
- *       하한({@link LiquidityFloor}, 20일 평균 5억)도 통과해야 한다 — 대조군 표본도 11/12 부터다.</li>
+ *       하한({@link LiquidityFloor}, 20일 평균 5억)도 통과해야 한다 — 대조군 표본도 11/12 부터다.
+ *       <b>주식만</b>(2026-12-24): 일봉 표에는 ETF·ETN(레버리지·인버스 포함)도 있어 비교 기준에 섞였다 — 종목마스터의
+ *       KOSPI/KOSDAQ 종목에서만 뽑고, 이미 쌓인 ETF 행은 읽을 때 뺀다({@code SignalOutcomeRepository.findD3OkSince}).</li>
  *   <li><b>같은 평가 경로</b> — signal_outcome 에 저장하므로 기존 평가 배치가 동일한 hit 정의로 채운다.</li>
  * </ul>
  *
@@ -86,6 +89,7 @@ public class ControlGroupService {
 
     private final SignalOutcomeRepository repository;
     private final StockPriceHistoryRepository priceHistoryRepository;
+    private final StockMasterRepository stockMasterRepository;
     private final ObjectProvider<StockPriceService> priceProvider;
     private final ObjectProvider<StockStatusService> statusProvider;
     private final ObjectProvider<ControlGroupService> selfProvider;
@@ -188,6 +192,18 @@ public class ControlGroupService {
         // 최근성 조건(R2): 마지막 봉이 7일 이내 — 수집 끊긴 종목은 시그널 유니버스에 없다.
         List<String> codes = priceHistoryRepository.findActiveStockCodesWithMinHistory(
                 UNIVERSE_MIN_HISTORY, date.minusDays(UNIVERSE_RECENT_DAYS));
+        java.util.Set<String> equities;
+        try {
+            equities = new java.util.HashSet<>(stockMasterRepository.findActiveEquityCodes());
+        } catch (Exception e) {
+            log.warn("[대조군] 종목마스터 조회 실패 — 주식인지 알 수 없어 이번엔 대조군을 뽑지 않는다: {}", e.getMessage());
+            return List.of();
+        }
+        if (equities.isEmpty()) {
+            log.warn("[대조군] 종목마스터가 비어 있다 — 주식인지 알 수 없어 이번엔 대조군을 뽑지 않는다");
+            return List.of();
+        }
+        codes = codes.stream().filter(equities::contains).toList();
         StockStatusService status = statusProvider.getIfAvailable();
         if (status != null) {
             try {

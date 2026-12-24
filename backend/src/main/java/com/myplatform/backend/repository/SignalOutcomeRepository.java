@@ -194,12 +194,17 @@ public interface SignalOutcomeRepository extends JpaRepository<SignalOutcome, Lo
      * 교정 배치가 봉으로 채운 행(구 평가 없음)도 표본이고, 반대로 구 평가는 있는데 교정이 봉 결측·지수 없음으로
      * 끝난 행은 구값으로 메우지 않는다(§4c). {@code d3PctChange IS NOT NULL} 은 OK 인데 값이 없는 행이 있으면
      * 그건 저장 결함이라 집계에서 빼는 방어다.
+     *
+     * <p>대조군(CONTROL_RANDOM)은 종목마스터의 KOSPI/KOSDAQ 종목만(2026-12-24) — 레버리지·인버스 ETF 가 뽑힌 행이 이미 쌓여 있다.
+     * 마스터는 상장폐지된 코드도 지우지 않으므로 뽑힌 뒤 상장폐지된 주식은 그대로 남는다(생존편향 없음).
      */
     @Query("""
         SELECT s FROM SignalOutcome s
          WHERE s.d3Status = :ok
            AND s.d3PctChange IS NOT NULL
            AND s.signalDate >= :from
+           AND (s.signalType <> 'CONTROL_RANDOM'
+                OR s.stockCode IN (SELECT m.stockCode FROM StockMaster m WHERE m.market IN ('KOSPI', 'KOSDAQ')))
         """)
     List<SignalOutcome> findD3OkSince(@Param("from") LocalDate from, @Param("ok") String ok);
 
@@ -225,6 +230,8 @@ public interface SignalOutcomeRepository extends JpaRepository<SignalOutcome, Lo
            AND s.d3PctChange IS NOT NULL
            AND s.signalDate >= :from
            AND s.signalDate < :toExclusive
+           AND (s.signalType <> 'CONTROL_RANDOM'
+                OR s.stockCode IN (SELECT m.stockCode FROM StockMaster m WHERE m.market IN ('KOSPI', 'KOSDAQ')))
         """)
     List<SignalOutcome> findD3OkBetween(@Param("from") LocalDate from, @Param("toExclusive") LocalDate toExclusive,
                                         @Param("ok") String ok);

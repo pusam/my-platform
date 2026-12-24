@@ -1,6 +1,7 @@
 package com.myplatform.backend.repository;
 
 import com.myplatform.backend.entity.SignalOutcome;
+import com.myplatform.backend.entity.StockMaster;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,6 +63,8 @@ class SignalOutcomeRepositoryD3Test {
 
     @Autowired
     SignalOutcomeRepository repo;
+    @Autowired
+    StockMasterRepository masterRepo;
 
     private SignalOutcome insert(String code, LocalDate date, String status, LocalDateTime attemptedAt) {
         SignalOutcome s = SignalOutcome.builder()
@@ -203,6 +206,11 @@ class SignalOutcomeRepositoryD3Test {
                 .containsExactlyInAnyOrder(okNoLegacy.getStockCode(), okWithLegacy.getStockCode());
     }
 
+    /** 종목마스터의 상장 주식 — 대조군은 주식만 비교에 쓴다. */
+    private void equity(String code, String market, boolean active) {
+        masterRepo.saveAndFlush(StockMaster.builder().stockCode(code).stockName(code).market(market).isActive(active).build());
+    }
+
     private SignalOutcome insertControlRow(String code, LocalDate date, String d3Pct) {
         SignalOutcome s = SignalOutcome.builder()
                 .signalType("CONTROL_RANDOM").stockCode(code).stockName(code).signalDate(date)
@@ -223,6 +231,8 @@ class SignalOutcomeRepositoryD3Test {
         insertGateRow("L4", boundary.minusDays(2), "MISSING_BARS", null, true);   // 교정 실패 — 제외
         insertGateRow("L5", FROM.minusDays(1), "OK", "-3.0000", true);      // 시작일 이전 — 제외
         // 무작위 대조군 — 짝지은 비교의 반대편도 같은 쿼리·같은 경계를 탄다(시그널만 자르고 대조군은 안 자르면 짝이 어긋난다)
+        equity("C1", "KOSPI", true);
+        equity("C2", "KOSDAQ", true);
         insertControlRow("C1", boundary.minusDays(1), "-1.0000");          // 경계 이전 — 참고치 쪽
         insertControlRow("C2", boundary, "0.5000");                        // 경계 당일 — 현재 쪽
 
@@ -232,6 +242,25 @@ class SignalOutcomeRepositoryD3Test {
         assertThat(legacy).extracting(SignalOutcome::getStockCode)
                 .containsExactlyInAnyOrder(before.getStockCode(), "C1");
         assertThat(current).extracting(SignalOutcome::getStockCode).containsExactlyInAnyOrder("L2", "L3", "C2");
+    }
+
+    @Test
+    @DisplayName("재현: ETF 대조군 행은 비교에 쓰지 않는다 — 이미 쌓인 행도(지우지 않고 읽을 때 뺀다). 뒤에 상장폐지된 주식은 남긴다")
+    void fundControlRowsAreNotRead() {
+        LocalDate d = LocalDate.of(2026, 11, 26);
+        equity("K1", "KOSPI", true);
+        equity("Q1", "KOSDAQ", false);                  // 뽑힌 뒤 상장폐지 — 나쁜 결과를 빼면 생존편향
+        equity("E1", "ETF", true);
+        insertControlRow("K1", d, "1.0000");
+        insertControlRow("Q1", d, "-30.0000");
+        insertControlRow("E1", d, "14.2602");
+        insertControlRow("0195S0", d, "39.8261");       // 마스터에 없는 코드(ETF)
+        insertGateRow("S1", d, "OK", "2.0000", false);  // 추천 신호는 마스터와 무관하게 그대로
+
+        assertThat(repo.findD3OkSince(d, "OK")).extracting(SignalOutcome::getStockCode)
+                .containsExactlyInAnyOrder("K1", "Q1", "S1");
+        assertThat(repo.findD3OkBetween(d, d.plusDays(1), "OK")).extracting(SignalOutcome::getStockCode)
+                .containsExactlyInAnyOrder("K1", "Q1", "S1");
     }
 
     @Test
