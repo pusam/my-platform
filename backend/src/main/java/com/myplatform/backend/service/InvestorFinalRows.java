@@ -21,7 +21,8 @@ import java.util.function.Function;
  * {@code frgn_ntby_tr_pbmn}(외국인)·{@code orgn_ntby_tr_pbmn}(기관계)·{@code fund_ntby_tr_pbmn}(기금) 순매수 거래 대금.
  *
  * <p><b>금액 단위는 샘플에 없다</b> — 짐작하지 않는다. 프로그램매매({@link ProgramTradeRows})와 같이 같은 행의 거래 대금 ÷
- * (거래량 × 종가)로 판정한다: ≈1 이면 원, ≈1e-6 이면 백만원. 그 밖이면 그 응답은 쓰지 않는다(§4c).
+ * (거래량 × 종가)로 판정한다: ≈1 이면 원, ≈1e-6 이면 백만원. 그런 행이 하나도 없으면 그 응답은 쓰지 않는다(§4c).
+ * 한 행만 보면 안 된다 — 권리락(무상증자·분할·병합)이 있으면 그 전 날짜는 종가만 고쳐 오고 거래량은 옛 주식 수 그대로다(2026-12-24).
  */
 final class InvestorFinalRows {
 
@@ -57,10 +58,7 @@ final class InvestorFinalRows {
         List<JsonNode> nodes = new ArrayList<>();
         output.forEach(nodes::add);
         Double ratio = unitRatio(nodes);
-        BigDecimal wonPerUnit = ratio == null ? BigDecimal.ONE
-                : (ratio >= 0.5 && ratio <= 2.0) ? BigDecimal.ONE
-                : (ratio >= 0.5e-6 && ratio <= 2.0e-6) ? MILLION
-                : null;
+        BigDecimal wonPerUnit = ratio == null ? BigDecimal.ONE : wonPerUnit(ratio);
         if (wonPerUnit == null) return new Parsed(List.of(), ratio, false);
 
         List<Row> rows = new ArrayList<>();
@@ -79,28 +77,38 @@ final class InvestorFinalRows {
         return new Parsed(rows, ratio, true);
     }
 
-    /** 거래량이 가장 큰 행의 대금 ÷ (거래량 × 종가) — 판정할 행이 없으면 null(모든 금액이 0 인 응답). */
+    /** 비율이 말하는 단위 — 원 또는 백만원, 어느 쪽도 아니면 null. */
+    private static BigDecimal wonPerUnit(double ratio) {
+        if (ratio >= 0.5 && ratio <= 2.0) return BigDecimal.ONE;
+        if (ratio >= 0.5e-6 && ratio <= 2.0e-6) return MILLION;
+        return null;
+    }
+
+    /**
+     * 대금 ÷ (거래량 × 종가) — 거래량이 큰 행부터 보아 단위를 말해 주는 첫 비율. 그런 행이 없으면 거래량이 가장 큰 행의 비율
+     * (판정 불가를 로그에 남길 값), 볼 행이 없으면 null(모든 금액이 0 인 응답).
+     */
     static Double unitRatio(List<JsonNode> nodes) {
+        Double largest = null;
         for (String[] pair : UNIT_PAIRS) {
-            JsonNode best = null;
-            BigDecimal bestVol = BigDecimal.ZERO;
+            List<JsonNode> judgeable = new ArrayList<>();
             for (JsonNode n : nodes) {
                 BigDecimal amount = decimal(n, pair[0]);
                 BigDecimal vol = decimal(n, pair[1]);
                 BigDecimal close = decimal(n, "stck_clpr");
                 if (amount == null || vol == null || close == null) continue;
                 if (amount.signum() == 0 || vol.signum() == 0 || close.signum() <= 0) continue;
-                if (vol.abs().compareTo(bestVol) > 0) {
-                    best = n;
-                    bestVol = vol.abs();
-                }
+                judgeable.add(n);
             }
-            if (best != null) {
-                BigDecimal denom = bestVol.multiply(decimal(best, "stck_clpr"));
-                return decimal(best, pair[0]).abs().divide(denom, 12, RoundingMode.HALF_UP).doubleValue();
+            judgeable.sort(Comparator.comparing((JsonNode n) -> decimal(n, pair[1]).abs()).reversed());
+            for (JsonNode n : judgeable) {
+                double ratio = decimal(n, pair[0]).abs()
+                        .divide(decimal(n, pair[1]).abs().multiply(decimal(n, "stck_clpr")), 12, RoundingMode.HALF_UP).doubleValue();
+                if (wonPerUnit(ratio) != null) return ratio;
+                if (largest == null) largest = ratio;
             }
         }
-        return null;
+        return largest;
     }
 
     // ==================== 순위 ====================

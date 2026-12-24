@@ -74,6 +74,54 @@ class InvestorFinalRowsTest {
         assertThat(p.rows()).isEmpty();
     }
 
+    /** 백만원 단위 행 — 그날 실제 체결가 {@code tradedPrice} 로 거래됐고, KIS 가 지금 주는 종가는 {@code close}. */
+    private static String adjustedRow(String date, long buyVolume, long tradedPrice, long close, long foreignNetMillion) {
+        return "{\"stck_bsop_date\":\"" + date + "\",\"stck_clpr\":\"" + close + "\",\"acml_vol\":\"" + buyVolume * 4 + "\","
+                + "\"frgn_ntby_tr_pbmn\":\"" + foreignNetMillion + "\",\"frgn_ntby_qty\":\"" + foreignNetMillion * 1_000_000 / tradedPrice + "\","
+                + "\"frgn_shnu_vol\":\"" + buyVolume + "\",\"frgn_shnu_tr_pbmn\":\"" + buyVolume * tradedPrice / 1_000_000 + "\"}";
+    }
+
+    /**
+     * 슈피겐코리아(192440) — 1주당 2주 무상증자, 권리락 12/14. 그 전 날짜는 종가만 1/3 로 고쳐 오고 거래량은 옛 주식 수 그대로라
+     * 거래가 가장 많던 11/30 행의 비율이 3e-6 이었다. 그 한 행 때문에 종목 전체가 12/14 부터 비었다(2026-12-24 확인).
+     */
+    @Test
+    @DisplayName("재현: 권리락 전 날짜의 종가만 고쳐 와도 종목을 버리지 않는다 — 비율이 맞는 행으로 단위를 안다")
+    void adjustedClosesBeforeExRightsDoNotDropTheStock() throws Exception {
+        InvestorFinalRows.Parsed p = InvestorFinalRows.parse(body(
+                adjustedRow("20261215", 9_000, 12_560, 12_560, 35) + ","
+                        + adjustedRow("20261201", 20_000, 34_900, 11_633, -107) + ","
+                        + adjustedRow("20261130", 80_000, 36_100, 12_033, 477)));
+
+        assertThat(p.unitKnown()).as("비율 %s", p.unitRatio()).isTrue();
+        assertThat(p.rows()).extracting(InvestorFinalRows.Row::foreignNet)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("0.35"), new BigDecimal("-1.07"), new BigDecimal("4.77"));
+    }
+
+    @Test
+    @DisplayName("재현: 주식을 합친 종목(병합·감자)도 같다 — 그 전 종가가 10배로 온다")
+    void adjustedClosesBeforeReverseSplit() throws Exception {
+        InvestorFinalRows.Parsed p = InvestorFinalRows.parse(body(
+                adjustedRow("20261215", 9_000, 12_560, 12_560, 35) + ","
+                        + adjustedRow("20261130", 800_000, 1_200, 12_000, 477)));
+
+        assertThat(p.unitKnown()).isTrue();
+        assertThat(p.rows()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("§4c — 비율이 맞는 행이 하나도 없으면 그대로 쓰지 않는다")
+    void noRowInBandStaysUnknown() throws Exception {
+        InvestorFinalRows.Parsed p = InvestorFinalRows.parse(body(
+                adjustedRow("20261201", 20_000, 34_900, 11_633, -107) + ","
+                        + adjustedRow("20261130", 80_000, 36_100, 12_033, 477)));
+
+        assertThat(p.unitKnown()).isFalse();
+        assertThat(p.unitRatio()).isCloseTo(3e-6, org.assertj.core.data.Offset.offset(1e-8));
+        assertThat(p.rows()).isEmpty();
+    }
+
     @Test
     @DisplayName("매수 대금 칸이 없으면 순매수 금액·수량으로 판정한다")
     void unitFromNetFields() throws Exception {
