@@ -256,6 +256,7 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 - **봇 진입 가격 sanity 가드(`PriceSanityGuard.judge` + `passesPriceSanity`)는 진입가가 전일 종가 대비 ±50% 를 넘으면 주문만 막는다(가격은 보정하지 않는다).** 앵커는 반드시 `StockPriceHistory`(J=KRX 단독) 종가 — KIS 응답 역산(prdy_vrss)이나 UN 소스로 바꾸지 말 것(배수 오염 때 같이 틀어진다), 임계 50% 를 낮추지 말 것(상한가 추종 오탐). 앵커 결측·4일 초과 노후는 UNKNOWN = 통과(신규 상장은 사각 — 인지된 한계). (§4d.5)
 - **KIS 잔고 조회는 단일 비행(`RealTradeService.getBalanceInfo`) — 잠금 안에서 한 번만 KIS 에 가고, force(매매 직전)도 같은 잠금을 쓰되 캐시는 무시한다.** 잠금을 빼거나 force 를 캐시 재사용으로 바꾸지 말 것. 알림·워밍 모니터는 `tryGetPortfolio()` 로 조회 실패와 보유 0 을 구분한다(`getPortfolio()` 는 실패도 빈 목록) — 새 소비처도 `tryGetPortfolio`. 회귀 `RealTradeBalanceSingleFlightTest`. (§4d.6)
 - **일일 손실 서킷브레이커는 신규 진입만 막는다 — 매도 경로에 넣지 말 것**(`DailyLossBreakerService.judge` + `entryBlockedByDailyLossBreaker`, V38, `bot_config` 행 `daily_loss_breaker`). ① 다른 킬스위치와 상태·로직을 섞지 않는다(다음 거래일 자동 해제 + ADMIN 해제) ② SELL 기록만 합산(추정치 금지 — 기록은 체결 확인·`reconcileSellFill` 정정 뒤 값) ③ BLOCKED-before-null(발동 뒤 조회 실패에도 차단, 미발동 조회 실패는 진입 허용 + 리스크 알림) ④ trip 은 전용 행 + 조건부 UPDATE(`trading_bot` 행 금지) ⑤ VIRTUAL 계좌는 읽기 조회만(`getOrCreateActiveAccount` 금지) ⑥ 수동 매수는 게이트 밖. (§4d.7)
+- **실전 주문은 신TR(매수 `TTTC0012U`·매도 `TTTC0011U`), `/uapi/hashkey` 는 부르지 않는다, 잔고 조회는 `INQR_DVSN=01`** — KIS 문서·공지(구TR 은 예고 없이 막힌다). 회귀 `KoreaInvestmentOrderRequestTest`. (§4d.8)
 
 ### 4e. 유튜브 참고 의견은 표시 전용 — 산식·봇·시그널 미편입 (2026-09-28, V61)
 - 흐름: 관리자가 영상(허용된 YouTube 주소의 ID)·게시 시각·자막 출처·출연자 등록 → 타임스탬프 자막 등록 → 분석 요청(Gemini) → 결정적 검증(`OpinionValidator`) → `yt_*` 테이블 → 화면은 저장 결과만 읽는다(`YoutubeOpinionQueryService`, 목록은 묶음 조회). 패키지 `youtubeopinion/`, 순수 규칙은 전부 테스트 有.
@@ -328,7 +329,6 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 - 공매도(거래 비중, 표시 전용): `shortselling/` — 수집·조회 `ShortSellingTradeService`(KIS 상위종목·일별추이), 파서 `ShortSaleRows`(순수), 표 `short_selling_trade`(V67)
 - 체결강도: `ScalpingAnalysisService` (ccnl 폴백 `getCcnlVolumePower`), 게이지: `VolumePowerGauge.vue`
 - 시장 폭·ADR: `MarketBreadth`(순수) → `MarketTimingService`(수집 16:30·화면·이력), 관제실 규칙 ⑮. 매매 사유 이름 `TradeReasonLabels`, 화면 이름표 `frontend/src/utils/marketDataLabels.js`
-- 차트기법 신호(미검증 베타): python 지표 `app/indicators/*` + `chart_pattern_service.py`/`sector_strength_service.py` + `routers/chart_patterns.py`. Java `ChartPatternClient`/`ChartSignalRanker`/`ChartSignalController`. 프론트는 §ia.4
 - 봇 성적 게이트(⑧): 판정 `controlroom/BotGateRules`(순수), 입력 `BotTradeOutcomes`(순수), 조립 `BotPerformanceService.trustGateSummary` → 관제실 `ControlRoomSnapshotService.botGate`·주간 텔레그램 `SignalWeeklyReportService.gateSection`
 - 봇 실주문: `RealTradeService`(체결확인 `confirmFill`/`resolveFill`, KIS주문성공+DB실패→killswitch), 재시작 정합성 `AutoTradingBotService.reconcilePositionsWithKis`/`computeReconciliation`
 - 인증: `JwtAuthenticationFilter`·`JwtTokenProvider`(jwt-redis 모듈), `AuthController`/`AuthService`, 프론트 `utils/auth.js`·`utils/api.js`·`main.js`(라우터 가드)

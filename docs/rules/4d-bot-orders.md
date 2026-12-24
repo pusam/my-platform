@@ -21,3 +21,11 @@
 #### §4d.7
 
 - **일일 손실 서킷브레이커**(`DailyLossBreakerService.judge` + `entryBlockedByDailyLossBreaker`, V38, 2026-07-06): 당일 봇 **실현손익 합산**(VirtualTradeHistory SELL 확정 기록만, REAL=999999/VIRTUAL=활성 가상계좌) ≤ -한도(기본 300,000원, `bot_config` 행 `daily_loss_breaker`) → **신규 진입만 차단, 기존 포지션 손절/청산/모니터링은 계속** — 이 **비대칭이 핵심**(출혈 확대만 방지, 탈출은 막지 않음). 매도 경로에 이 게이트 추가 금지. **불변식**: ① 기존 killswitch(불확실성·영구)·-3%/-1.5% 자산 킬스위치와 **별개 상태·로직 재사용 금지** — trippedDate 날짜 비교로 다음 거래일 자동 해제(리셋 잡 없음) + ADMIN 수동 해제(`POST /api/paper-trading/bot/daily-loss-breaker/release`). ② **확정 기록만 합산**(§4c) — 부분/미체결 잔량은 resolveFill 재시도 후 기록 시점 반영, 추정치 카운트 금지. ③ judge 판정 순서 = **BLOCKED-before-null**: 발동 후 조회 실패(DB 블립)에도 차단 유지, 미발동 조회 실패만 fail-open+RISK 알림(10분 스로틀). 순서 바꾸면 발동 상태가 블립에 풀림. ④ trip 영속 = **전용 bot_config 행 + 조건부 UPDATE**(rowsAffected==1일 때만 알림/감사 1회) — 'trading_bot' 행으로 옮기면 saveBotState load-modify-save 가 trippedDate 클로버. ⑤ VIRTUAL 계좌 해석은 **읽기 전용 조회만**(getOrCreateActiveAccount 금지 — 쓰기·중복 생성 race). ⑥ 수동 매수 엔드포인트(`/api/paper-trading/buy` 등)는 **의도적 미게이트**(봇 아님·운영자 판단).
+
+#### §4d.8
+
+**KIS 요청은 지금 문서대로 보낸다(2026-12-24)** — KIS 공지 게시판(128건)과 API 문서를 우리 요청과 하나씩 대조했더니 셋이 어긋나 있었다. ① **주문 거래 코드가 구TR**(매수 `TTTC0802U`·매도 `TTTC0801U`)이었다. 문서는 "구TR은 사전고지 없이 막힐 수 있으므로 반드시 신TR로 변경"이라고 한다 — 매수 `TTTC0012U`·매도 `TTTC0011U`(`KoreaInvestmentService.TR_ORDER_BUY`·`TR_ORDER_SELL`). 본문 필수 칸은 같고 거래소 구분(`EXCG_ID_DVSN_CD`)은 비우면 KRX 다. ② **주문마다 `/uapi/hashkey` 를 먼저 불렀다.** 공지(2026-11-24 '[긴급] Hashkey API 사용 중단 요청'): 검증하지 않고 필수도 아니며 오히려 주문 장애를 일으킬 수 있으니 부르지 말 것. 2026-04-28 에 EGW00202 거절을 hashkey 누락으로 보고 넣은 것인데, 2022-08-25 부터 이미 필수가 아니었다 — 거절이 다시 보이면 hashkey 를 되살리지 말고 원인을 다시 찾을 것. ③ **잔고 조회 구분 `02`(종목별)** 는 2026-02-10 부터 받지 않고 `01`(대출일별)로 자동 처리된다 — `01` 로 보낸다(결과는 같다. 같은 종목을 현금과 신용으로 나눠 들면 두 줄이 온다). 나머지 거래 코드는 공식 샘플과 일치했다. 예외는 `KisApiService` 의 `/ranking/investor-trend`·`continuous-buy`·`volume` 세 주소로, 공식 문서에 없다(화면이 부르지 않는다).
+
+운영에는 실전 주문 기록이 한 건도 없다(`bot_order_intent` 0행) — 첫 실전 주문 때 '주문 성공' 로그와 주문번호를 한 번 확인할 것. 2026-09-14 부터 KRX 애프터마켓(16:00~20:00)은 정규장과 분리된 시장이라 주문 구분(`ORD_DVSN`) 41~47 이 따로 필요하다 — 우리 주문은 정규장 지정가(`00`)뿐이다.
+
+공지는 앱이 알 수 없다 — 재무 API 종료(10/27)도 hashkey 도 공지에 먼저 있었다. 목록은 공개 JSON 이라 저녁 점검이 매일 훑는다(`https://apiportal.koreainvestment.com/api/forums/10000000-0000-0011-0000-000000000001/posts?page=0&size=10&sort=createdDate,desc`).

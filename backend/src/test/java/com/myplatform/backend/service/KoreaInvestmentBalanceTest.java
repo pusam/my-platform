@@ -75,6 +75,18 @@ class KoreaInvestmentBalanceTest {
     }
 
     @Test
+    @DisplayName("조회 구분은 01(대출일별)로 보낸다 — KIS 가 2026-02-10 부터 02(종목별)를 받지 않는다(§4d.8)")
+    void balance_usesSupportedInquiryDivision() {
+        stubKisResponse("{\"rt_cd\":\"0\",\"output2\":[],\"output1\":[]}");
+
+        service.getBalance();
+
+        org.mockito.ArgumentCaptor<String> url = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(restTemplate).exchange(url.capture(), eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class));
+        assertThat(url.getValue()).contains("&INQR_DVSN=01&").doesNotContain("INQR_DVSN=02");
+    }
+
+    @Test
     @DisplayName("rt_cd=0(정상) → 바디 그대로 반환 (기존 동작 불변)")
     void balance_success_returnsBody() {
         stubKisResponse("{\"rt_cd\":\"0\",\"output2\":[{\"dnca_tot_amt\":\"1000000\"}],\"output1\":[]}");

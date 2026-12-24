@@ -13,10 +13,10 @@
 ### 0.1 KIS 주문 리프 (`KoreaInvestmentService`)
 | 요소 | 실측 | 라인 |
 |---|---|---|
-| 매수 | `buyStock(code,qty,price)` → `placeOrder(...,"TTTC0802U","buy")`, `@CircuitBreaker(kisApi)`, rateLimiter CRITICAL·3retry | L1236-1240 |
-| 매도 | `sellStock(code,qty,price)` → `placeOrder(...,"TTTC0801U","sell")`, 동일 | L1259-1263 |
+| 매수 | `buyStock(code,qty,price)` → `placeOrder(...,"TTTC0012U","buy")`(2026-12-24 신TR, §4d.8), `@CircuitBreaker(kisApi)`, rateLimiter CRITICAL·3retry | L1236-1240 |
+| 매도 | `sellStock(code,qty,price)` → `placeOrder(...,"TTTC0011U","sell")`(2026-12-24 신TR), 동일 | L1259-1263 |
 | 주문 바디 | `CANO`·`ACNT_PRDT_CD`·`PDNO`·**`ORD_DVSN="00"`(지정가)**·`ORD_QTY`·`ORD_UNPR`(setScale 0 DOWN) | L1293-1299 |
-| URL | `/uapi/domestic-stock/v1/trading/order-cash`, `hashkey` 헤더 필수 | L1290, L1301-1309 |
+| URL | `/uapi/domestic-stock/v1/trading/order-cash` (`hashkey` 는 2026-12-24 제거 — KIS 가 부르지 말라고 공지) | L1290, L1301-1309 |
 | 거래소/세션 파라미터 | **없음** — 바디에 거래소구분·SOR·연장장 필드 부재 = 기본 KRX 정규 연속세션 | (부재) |
 | 실패 처리 | `HttpStatusCodeException`→ body `rt_cd` 파싱해 "명시적 거부" 반환(killswitch 미발동) / 그 외 → null(불확실=상위 killswitch) | L1334-1354 |
 
@@ -42,6 +42,9 @@
 - **15:30 상한이 이중 가드**: 각 매도 내부가 `isMarketClosed()`(15:30)를 08:00~20:00 윈도우 체크보다 **먼저** 호출 → 08~20 윈도우는 15:30 이후 死코드. `FORCE_LIQUIDATION`(15:20~15:28)만 `isMarketClosed` 우회하는 유일 경로.
 
 ### 0.4 ⚠ NXT 주문 파라미터 — **KIS 문서 확인 필요(추측 파라미터 금지, §4c)**
+> **확인됨(2026-12-24, 공식 문서 '주식주문(현금)[v1_국내주식-001]')**: 필드는 `EXCG_ID_DVSN_CD`, 값은 `KRX`·`NXT`·`SOR`, 비우면 `KRX`(모의투자는 KRX 만).
+> KRX 애프터마켓(16:00~20:00, 2026-09-14~)은 거래소 구분이 아니라 **주문 구분(`ORD_DVSN`) 41~47** 을 따로 쓴다(ETP 불가). NXT 는 `00` 지정가 등, 프리마켓 전용 27~29.
+> 설정값은 여전히 비워 둔다 — 켜는 것은 사용자 결정이다(§5).
 - 현행 시세는 `FID_COND_MRKT_DIV_CODE=UN`(KRX+NXT 통합)으로 이미 NXT 커버(조회 전용). **주문(order-cash) 바디엔 거래소 구분 필드가 없다.**
 - 넥스트레이드(NXT) 개장 후 KIS OpenAPI order-cash 에 **거래소구분/SOR 필드**가 추가된 것으로 알려짐 — 후보 `EXCG_ID_DVSN_CD`(값 예: `KRX`/`NXT`/`SOR`) — **그러나 2026-07-08 시점 리포지토리·설정·주석에 근거 없음, 웹 검색으로도 공식 스펙 미확인.** 
 - **결정**: 파라미터 **이름·값을 코드에 하드코딩하지 않는다.** application.yml 에 `kis.order.nxt-exchange-*` placeholder 로 externalize(기본 공란) → **미설정 시 NXT 주문 경로는 예외 던지며 거부(fail-CLOSED)**. 9/14 전 KIS Developers 포털(`apiportal.koreainvestment.com` order-cash 스펙)·GitHub `koreainvestment/open-trading-api` 로 **실제 필드명/값 확정 후 설정 주입**.
@@ -131,7 +134,7 @@ P2-13 유일 오버나잇 갭 = **15:20~15:28 지정가 미체결 잔여**(익�
 ---
 
 ## 5. 9/14 활성화 절차 (사람이 확정 — 오늘 작업 범위 밖)
-1. **KIS NXT order-cash 거래소구분 필드 확정** — 이름·값(§0.4). `apiportal.koreainvestment.com` order-cash 스펙 / GitHub `koreainvestment/open-trading-api`.
+1. ~~KIS NXT order-cash 거래소구분 필드 확정~~ — 2026-12-24 확인: `EXCG_ID_DVSN_CD` = `NXT`(§0.4). `apiportal.koreainvestment.com` order-cash 스펙 / GitHub `koreainvestment/open-trading-api`.
 2. 서버 `.env`/application.yml 에 `kis.order.nxt-exchange-param-name`·`-value` 주입(compose backend `environment:` 이중배선 §4b) → **backend recreate**.
 3. `bot.nxt-routing.enabled=true` + `bot.nxt-liquidation.enabled=true`.
 4. 종가봇 재활성 시 `@Scheduled` 주석 해제 + 종가 단일가 시각 설정.

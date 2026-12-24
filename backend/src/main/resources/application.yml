@@ -141,9 +141,8 @@ kis:
     account-number: ${KIS_ACCOUNT_NUMBER:}  # 계좌번호 (예: 50012345-01)
     account-prefix: ${KIS_ACCOUNT_PREFIX:}  # 계좌번호 앞 8자리 (CANO)
     account-suffix: ${KIS_ACCOUNT_SUFFIX:01}  # 계좌번호 뒤 2자리 (ACNT_PRDT_CD)
-  # NXT/연장장 주문 거래소구분 필드 (2026-09-14 대비) — ⚠ 이름·값 미확정.
-  # 9/14 전 KIS Developers order-cash 스펙으로 확정 후 주입. 공란이면 NXT 주문은 fail-CLOSED 로 거부.
-  # docs/NXT_ROUTING_DESIGN.md §0.4. (예상: EXCG_ID_DVSN_CD = NXT/SOR — 반드시 KIS 문서 확인.)
+  # NXT/연장장 주문 거래소구분 필드 — 공식 문서 확인(2026-12-24): EXCG_ID_DVSN_CD = KRX/NXT/SOR, 비우면 KRX.
+  # 켜는 것은 사용자 결정이라 비워 둔다 — 공란이면 NXT 주문은 fail-CLOSED 로 거부. docs/NXT_ROUTING_DESIGN.md §0.4.
   order:
     nxt-exchange-param-name: ${KIS_ORDER_NXT_PARAM_NAME:}
     nxt-exchange-param-value: ${KIS_ORDER_NXT_PARAM_VALUE:}

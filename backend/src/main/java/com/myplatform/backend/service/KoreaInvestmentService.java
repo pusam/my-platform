@@ -1455,6 +1455,13 @@ public class KoreaInvestmentService {
     // ========== 실전 매매 API ==========
 
     /**
+     * 주식주문(현금) 거래 코드 — 신TR. KIS 문서(주식주문(현금)[v1_국내주식-001]): "구TR 은 사전고지 없이 막힐 수 있으므로 반드시
+     * 신TR 로 변경"(구: 매수 TTTC0802U · 매도 TTTC0801U). 본문은 그대로이고 거래소 구분을 비우면 KRX 다(§4d.8, 2026-12-24).
+     */
+    static final String TR_ORDER_BUY = "TTTC0012U";
+    static final String TR_ORDER_SELL = "TTTC0011U";
+
+    /**
      * 실전 매매 API 사용 가능 여부 확인
      */
     public boolean isRealTradingConfigured() {
@@ -1465,7 +1472,7 @@ public class KoreaInvestmentService {
 
     /**
      * 주식 현금 매수 주문 (시장가)
-     * KIS API: TTTC0802U (국내주식 현금 매수)
+     * KIS API: {@link #TR_ORDER_BUY} (국내주식 현금 매수)
      *
      * @param stockCode 종목코드 (6자리)
      * @param quantity 매수수량
@@ -1475,7 +1482,7 @@ public class KoreaInvestmentService {
     @CircuitBreaker(name = "kisApi", fallbackMethod = "buyStockFallback")
     public JsonNode buyStock(String stockCode, int quantity, java.math.BigDecimal price) {
         return rateLimiter.execute(KisApiRateLimiter.Priority.CRITICAL,
-                () -> placeOrder(stockCode, quantity, price, "TTTC0802U", "buy", OrderSession.REGULAR), 3);
+                () -> placeOrder(stockCode, quantity, price, TR_ORDER_BUY, "buy", OrderSession.REGULAR), 3);
     }
 
     /**
@@ -1485,7 +1492,7 @@ public class KoreaInvestmentService {
     @CircuitBreaker(name = "kisApi", fallbackMethod = "buyStockSessionFallback")
     public JsonNode buyStock(String stockCode, int quantity, java.math.BigDecimal price, OrderSession session) {
         return rateLimiter.execute(KisApiRateLimiter.Priority.CRITICAL,
-                () -> placeOrder(stockCode, quantity, price, "TTTC0802U", "buy", session), 3);
+                () -> placeOrder(stockCode, quantity, price, TR_ORDER_BUY, "buy", session), 3);
     }
 
     /** CircuitBreaker OPEN — RealTradeService 가 null 받아 거래 중단 + 운영자 알림 발동 */
@@ -1506,7 +1513,7 @@ public class KoreaInvestmentService {
 
     /**
      * 주식 현금 매도 주문 (지정가)
-     * KIS API: TTTC0801U (국내주식 현금 매도)
+     * KIS API: {@link #TR_ORDER_SELL} (국내주식 현금 매도)
      *
      * @param stockCode 종목코드 (6자리)
      * @param quantity 매도수량
@@ -1516,7 +1523,7 @@ public class KoreaInvestmentService {
     @CircuitBreaker(name = "kisApi", fallbackMethod = "sellStockFallback")
     public JsonNode sellStock(String stockCode, int quantity, java.math.BigDecimal price) {
         return rateLimiter.execute(KisApiRateLimiter.Priority.CRITICAL,
-                () -> placeOrder(stockCode, quantity, price, "TTTC0801U", "sell", OrderSession.REGULAR), 3);
+                () -> placeOrder(stockCode, quantity, price, TR_ORDER_SELL, "sell", OrderSession.REGULAR), 3);
     }
 
     /**
@@ -1526,7 +1533,7 @@ public class KoreaInvestmentService {
     @CircuitBreaker(name = "kisApi", fallbackMethod = "sellStockSessionFallback")
     public JsonNode sellStock(String stockCode, int quantity, java.math.BigDecimal price, OrderSession session) {
         return rateLimiter.execute(KisApiRateLimiter.Priority.CRITICAL,
-                () -> placeOrder(stockCode, quantity, price, "TTTC0801U", "sell", session), 3);
+                () -> placeOrder(stockCode, quantity, price, TR_ORDER_SELL, "sell", session), 3);
     }
 
     @SuppressWarnings("unused")
@@ -1614,22 +1621,16 @@ public class KoreaInvestmentService {
             body.put("ORD_UNPR", price.setScale(0, java.math.RoundingMode.DOWN).toString()); // 주문단가
 
             // NXT/연장장 라우팅: REGULAR 이면 바디 현행 동일(거래소구분 미추가). NXT 인데 파라미터 미확정이면
-            // 명시적 거부(rt_cd≠0)를 반환(fail-CLOSED). createHashKey 前에 바디 확정돼야 하므로 여기서 적용.
+            // 명시적 거부(rt_cd≠0)를 반환(fail-CLOSED). 보내기 전에 바디가 확정돼야 하므로 여기서 적용.
             JsonNode routingReject = applyNxtRouting(body, stockCode, requestedSession,
                     DateTimeUtil.kstNow().toLocalTime());
             if (routingReject != null) {
                 return routingReject;   // 미확정 NXT = 접수 전 거부(불확실 null 아님 → killswitch 미발동)
             }
 
-            // KIS 주문 API 는 hashkey 헤더 필수 — 누락 시 게이트웨이가 EGW00202(GW라우팅 오류)로 거부.
-            String hashKey = createHashKey(body);
-
+            // Hashkey API(/uapi/hashkey)는 부르지 않는다 — KIS 공지 2026-11-24 "[긴급] Hashkey API 사용 중단 요청": 검증하지 않고
+            // 필수가 아니며 주문 장애를 일으킬 수 있다. 예전엔 주문마다 먼저 불렀다(2026-04-28 의 EGW00202 를 hashkey 누락으로 본 것).
             HttpHeaders headers = createHeaders(token, trId);
-            if (hashKey != null) {
-                headers.set("hashkey", hashKey);
-            } else {
-                log.warn("[실전매매] hashkey 발급 실패 — KIS 거부 가능성 매우 높음");
-            }
 
             HttpEntity<Map<String, String>> request = new HttpEntity<>(body, headers);
 
@@ -1674,36 +1675,6 @@ public class KoreaInvestmentService {
             log.error("[실전매매] {} 주문 실패 [{}]: {}", orderType.toUpperCase(), stockCode, e.getMessage());
         }
 
-        return null;
-    }
-
-    /**
-     * KIS HASH KEY 발급 — 주문 같은 데이터 변경(POST) API 호출 시 필수 헤더.
-     * /uapi/hashkey 에 body 를 POST 해서 HASH 값을 받아온다.
-     * appkey/appsecret 만 필요하고 access token 은 불필요.
-     * 발급 실패 시 null 반환 → 호출부가 hashkey 없이 진행 (KIS 가 EGW00202 로 거부).
-     */
-    private String createHashKey(Map<String, String> body) {
-        try {
-            String url = baseUrl + "/uapi/hashkey";
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("appkey", appKey);
-            headers.set("appsecret", appSecret);
-
-            HttpEntity<Map<String, String>> request = new HttpEntity<>(body, headers);
-            ResponseEntity<String> response = restTemplate.postForEntity(url, request, String.class);
-
-            if (response.getStatusCode() == HttpStatus.OK && response.getBody() != null) {
-                JsonNode result = objectMapper.readTree(response.getBody());
-                if (result.has("HASH")) {
-                    return result.get("HASH").asText();
-                }
-                log.error("[KIS hashkey] 응답에 HASH 필드 없음 - body: {}", response.getBody());
-            }
-        } catch (Exception e) {
-            log.error("[KIS hashkey] 발급 실패: {}", e.getMessage());
-        }
         return null;
     }
 
@@ -1753,7 +1724,7 @@ public class KoreaInvestmentService {
                     + "&ACNT_PRDT_CD=" + accountSuffix
                     + "&AFHR_FLPR_YN=N"
                     + "&OFL_YN="
-                    + "&INQR_DVSN=02"
+                    + "&INQR_DVSN=01"   // 01 대출일별 — 02(종목별)는 KIS 가 2026-02-10 부터 받지 않는다(§4d.8)
                     + "&UNPR_DVSN=01"
                     + "&FUND_STTL_ICLD_YN=N"
                     + "&FNCG_AMT_AUTO_RDPT_YN=N"
