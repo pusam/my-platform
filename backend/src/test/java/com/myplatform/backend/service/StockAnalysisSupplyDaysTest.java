@@ -138,4 +138,22 @@ class StockAnalysisSupplyDaysTest {
                 .contains("5일 누적")
                 .doesNotContain("매도 중");
     }
+
+    @Test
+    @DisplayName("재현: 긴 연휴 뒤 첫 거래일(2027-01-04)에도 '5일'은 거래일 다섯이다 — 달력 열흘로 끊으면 12/28~12/30 사흘뿐이었다")
+    void windowHoldsFiveTradingDaysAfterLongClosure() {
+        MarketCalendarService calendar = new MarketCalendarService();
+        LocalDate today = LocalDate.of(2027, 1, 4);
+        LocalDate start = StockAnalysisService.supplyWindowStart(today, calendar);
+        // 오늘 행은 장 마감 뒤에야 생기므로 어제까지 다섯 거래일(12/23·24·28·29·30)이 들어와야 한다
+        long tradingDays = start.datesUntil(today).filter(d -> !calendar.isMarketClosed(d)).count();
+        assertThat(tradingDays).isGreaterThanOrEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("평소 주의 조회 창은 그대로 달력 열흘이다")
+    void ordinaryWindowUnchanged() {
+        assertThat(StockAnalysisService.supplyWindowStart(LocalDate.of(2026, 12, 9), new MarketCalendarService()))
+                .isEqualTo(LocalDate.of(2026, 11, 29));
+    }
 }

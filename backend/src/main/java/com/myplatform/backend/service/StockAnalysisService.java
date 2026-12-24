@@ -401,7 +401,7 @@ public class StockAnalysisService {
 
     SupplyDemandDto analyzeSupplyDemand(String stockCode) {
         LocalDate endDate = LocalDate.now();
-        LocalDate startDate = endDate.minusDays(SUPPLY_DEMAND_DAYS + 5);  // 여유있게 조회
+        LocalDate startDate = supplyWindowStart(endDate, marketCalendar);
 
         List<InvestorDailyTrade> trades = supplyRows(stockCode, startDate, endDate);
 
@@ -542,6 +542,18 @@ public class StockAnalysisService {
     }
 
     /**
+     * '최근 5거래일' 행을 읽을 조회 시작일 — 달력 열흘과 여섯 거래일 전 중 이른 쪽(2026-12-24).
+     *
+     * <p>오늘 행은 장이 끝나야 생겨 어제까지 다섯 거래일이 필요하다. 달력 열흘이면 평소엔 넉넉한데, 휴장일이 붙은 연휴 뒤엔 모자란다 —
+     * 2027-01-04(월)엔 12/28~12/30 사흘만 더하고 '최근 5일 누적'이라 했을 것이다.
+     */
+    static LocalDate supplyWindowStart(LocalDate today, MarketCalendarService calendar) {
+        LocalDate tenDays = today.minusDays(SUPPLY_DEMAND_DAYS + 5L);
+        LocalDate sixSessions = calendar.minusTradingDays(today, SUPPLY_DEMAND_DAYS + 1);
+        return sixSessions.isBefore(tenDays) ? sixSessions : tenDays;
+    }
+
+    /**
      * 5일 수급의 일별 행 — 종목별 확정치가 있으면 그것, 없으면 순위 행(2026-11-06).
      *
      * <p>순위 행은 그날 상위 30 에 든 날만 있어 나머지 날이 합에서 빠졌다(현대차 11/5 기준 외국인 −250억 vs 실제 −382억, 기관 +651억 vs +690억).
@@ -585,7 +597,7 @@ public class StockAnalysisService {
      */
     public FiveDaySupply getFiveDayNetBuy(String stockCode) {
         LocalDate endDate = LocalDate.now();
-        LocalDate startDate = endDate.minusDays(SUPPLY_DEMAND_DAYS + 5L);
+        LocalDate startDate = supplyWindowStart(endDate, marketCalendar);
         List<InvestorDailyTrade> trades = supplyRows(stockCode, startDate, endDate);
         if (trades.isEmpty()) return null;
         List<LocalDate> recentDates = trades.stream()
