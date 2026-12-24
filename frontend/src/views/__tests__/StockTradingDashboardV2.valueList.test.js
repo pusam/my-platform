@@ -394,3 +394,24 @@ describe('발굴 화면 키(?sub=) — 실제 라우터에서', () => {
     expect([w.vm.activeGnbTab, w.vm.discoverGroup, w.vm.discoverListTab]).toEqual(['market', 'list', 'leaders'])
   })
 })
+
+/**
+ * 위험 공시 꼬리표가 화면에서 사라지지 않는다(2026-12-24).
+ * 재현: 💎저평가 카드는 꼬리표를 앞에서 네 개만 그렸다. 만점 종목은 꼬리표가 이미 넷이라 맨 뒤에 붙는 '⚠리스크공시'(최근 석 달
+ * 유상증자·거래정지·상장적격성 심사 같은 공시)가 늘 잘렸고, 폰(600px 이하)에서는 꼬리표 줄 전체가 숨겨져 있었다.
+ */
+describe('💎저평가 카드의 위험 공시 표시', () => {
+  const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8')
+
+  it('재현: 꼬리표가 다섯이면 경고를 앞에 놓고 나머지를 자른다', () => {
+    const tags = ['PBR저평가', '우량+저평가', '저부채', '흑자+자본정상', '⚠리스크공시']
+    expect(Comp.methods.cardTags(tags, 4)).toEqual(['⚠리스크공시', 'PBR저평가', '우량+저평가', '저부채'])
+    expect(src).not.toMatch(/rec\.tags \|\| \[\]\)\.slice/)
+    expect(src).toContain("'rec-tag-warn': isWarnTag(tag)")
+  })
+
+  it('재현: 폰 화면에서도 경고 꼬리표는 보인다 — 숨기는 건 일반 꼬리표만', () => {
+    expect(src).not.toMatch(/\.rec-tags \{ display: none; \}/)
+    expect(src).toMatch(/\.rec-tag:not\(\.rec-tag-warn\) \{ display: none; \}/)
+  })
+})

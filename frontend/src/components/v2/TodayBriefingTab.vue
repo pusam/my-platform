@@ -103,7 +103,7 @@
                      :href="catalysts[c.stockCode].newsLink" target="_blank" rel="noopener noreferrer"
                      :title="catalysts[c.stockCode].headline || '근거 기사 보기'" @click.stop>📰</a>
                 </span>
-                <span v-for="(tag, ti) in displayTags(c)" :key="ti" class="cc-tag" :class="{ 'cc-tag-warn': tag.startsWith('⚠') }">{{ tag }}</span>
+                <span v-for="(tag, ti) in displayTags(c)" :key="ti" class="cc-tag" :class="{ 'cc-tag-warn': isWarnTag(tag) }">{{ tag }}</span>
               </div>
             </div>
             <div class="cc-price">
@@ -229,7 +229,7 @@ import { ref, computed, onMounted } from 'vue';
 import apiClient, { recommendationAPI, paperTradingAPI, youtubeOpinionAPI } from '../../utils/api';
 import YoutubeOpinionList from './YoutubeOpinionList.vue';
 import { summaryText, formatKst, coverageText } from '../../utils/youtubeOpinion';
-import { closeBasisLabel, todayKstIso } from '../../utils/stockFormat';
+import { closeBasisLabel, todayKstIso, cardTags, isWarnTag } from '../../utils/stockFormat';
 import { overnightTiltLabel } from '../../utils/marketDataLabels';
 
 const props = defineProps({
@@ -510,13 +510,8 @@ const toggleYoutube = async (code) => {
 // 태그 자체는 서버 진단(getCacheDiagnostics)이 읽으므로 서버는 그대로 둔다.
 const TAG_LABELS = { 'regime:BULL': '강세장 가중', 'regime:BEAR': '약세장 가중' };
 
-/** 태그 표시 — ⚠ 경고 태그 우선(잘림 방지), 최대 3개. */
-const displayTags = (c) => {
-  const tags = (c.tags || []).map(t => TAG_LABELS[t] || t);
-  const warn = tags.filter(t => typeof t === 'string' && t.startsWith('⚠'));
-  const rest = tags.filter(t => !warn.includes(t));
-  return [...warn, ...rest].slice(0, 3);
-};
+/** 태그 표시 — ⚠ 경고 태그는 앞에 놓고 자르지 않는다, 나머지로 3개까지(`cardTags` — 발굴 목록과 같은 규칙). */
+const displayTags = (c) => cardTags((c.tags || []).map(t => TAG_LABELS[t] || t), 3);
 
 // 차트 신호 관찰 — momentum 과 정반대 objective(추세 안 눌림목). 별도 모듈.
 // ⚠ 백테스트(P2-12) 결과 적중률 31%·점수 역상관(승격불가)이라 '매수 후보' 아닌 '관찰용'으로만 노출(접기 기본).

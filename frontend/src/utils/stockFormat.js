@@ -68,3 +68,21 @@ export function closeBasisTitle(basisDate, todayIso) {
 export function todayKstIso(now = new Date()) {
   return now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })
 }
+
+/** 경고 꼬리표인가 — 서버가 '⚠' 로 시작하는 이름을 붙인다(⚠리스크공시·⚠RSI78과열 등). */
+export function isWarnTag(tag) {
+  return typeof tag === 'string' && tag.startsWith('⚠')
+}
+
+/**
+ * 종목 카드 꼬리표 — 경고(⚠)는 앞에 놓고 하나도 자르지 않는다. 나머지로 max 개까지 채운다(2026-12-24).
+ *
+ * 재현: 💎저평가 카드는 앞의 네 개만 그렸는데 만점 종목은 꼬리표가 이미 넷이라, 맨 뒤에 붙는 '⚠리스크공시'가 늘 잘렸다.
+ * '오늘' 카드도 셋까지만 그려 과열 경고가 셋이면 위험 공시가 밀려났다.
+ */
+export function cardTags(tags, max) {
+  const all = (tags || []).filter(t => typeof t === 'string' && t)
+  const warn = all.filter(isWarnTag)
+  const rest = all.filter(t => !isWarnTag(t))
+  return [...warn, ...rest.slice(0, Math.max(0, max - warn.length))]
+}

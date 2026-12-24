@@ -208,7 +208,7 @@
                 <!-- 순서를 정한 PER·PBR(2026-11-10) — 상위가 전부 만점이라 순서는 이 값으로 정해진다 -->
                 <span v-if="valueMultiplesLine(rec)" class="rec-multiples">{{ valueMultiplesLine(rec) }}</span>
                 <div class="rec-tags">
-                  <span v-for="(tag, ti) in (rec.tags || []).slice(0, 4)" :key="'vt-' + i + '-' + ti" class="rec-tag">{{ tag }}</span>
+                  <span v-for="(tag, ti) in cardTags(rec.tags, 4)" :key="'vt-' + i + '-' + ti" class="rec-tag" :class="{ 'rec-tag-warn': isWarnTag(tag) }">{{ tag }}</span>
                 </div>
               </div>
               <div class="rec-score-area">
@@ -263,7 +263,7 @@
               <div class="rec-info">
                 <span class="rec-name">{{ rec.stockName }}</span>
                 <div class="rec-tags">
-                  <span v-for="(tag, ti) in (rec.tags || []).slice(0, 4)" :key="'gt-' + i + '-' + ti" class="rec-tag">{{ tag }}</span>
+                  <span v-for="(tag, ti) in cardTags(rec.tags, 4)" :key="'gt-' + i + '-' + ti" class="rec-tag" :class="{ 'rec-tag-warn': isWarnTag(tag) }">{{ tag }}</span>
                 </div>
               </div>
               <div class="rec-score-area">
@@ -310,7 +310,7 @@
               <div class="rec-info">
                 <span class="rec-name">{{ rec.stockName }}</span>
                 <div class="rec-tags">
-                  <span v-for="(tag, ti) in (rec.tags || []).slice(0, 4)" :key="'ot-' + i + '-' + ti" class="rec-tag">{{ tag }}</span>
+                  <span v-for="(tag, ti) in cardTags(rec.tags, 4)" :key="'ot-' + i + '-' + ti" class="rec-tag" :class="{ 'rec-tag-warn': isWarnTag(tag) }">{{ tag }}</span>
                 </div>
               </div>
               <div class="rec-score-area">
@@ -357,7 +357,7 @@
               <div class="rec-info">
                 <span class="rec-name">{{ rec.stockName }}</span>
                 <div class="rec-tags">
-                  <span v-for="(tag, ti) in (rec.tags || []).slice(0, 5)" :key="'et-' + i + '-' + ti" class="rec-tag">{{ tag }}</span>
+                  <span v-for="(tag, ti) in cardTags(rec.tags, 5)" :key="'et-' + i + '-' + ti" class="rec-tag" :class="{ 'rec-tag-warn': isWarnTag(tag) }">{{ tag }}</span>
                 </div>
               </div>
               <div class="rec-score-area">
@@ -394,7 +394,7 @@
               <div class="rec-info">
                 <span class="rec-name">{{ rec.stockName }}</span>
                 <div class="rec-tags">
-                  <span v-for="(tag, ti) in (rec.tags || []).slice(0, 5)" :key="'st-' + i + '-' + ti" class="rec-tag">{{ tag }}</span>
+                  <span v-for="(tag, ti) in cardTags(rec.tags, 5)" :key="'st-' + i + '-' + ti" class="rec-tag" :class="{ 'rec-tag-warn': isWarnTag(tag) }">{{ tag }}</span>
                 </div>
               </div>
               <div class="rec-score-area">
@@ -672,7 +672,7 @@ const DISCOVER_LIST_SUBS = ['value', 'leaders']
 /** 💎저평가에서 고른 시가총액 하한을 이 브라우저에 기억하는 자리. */
 const VALUE_SIZE_STORAGE_KEY = 'discover.valueMinCapEok'
 import { kstDateOf, closedTodayFromStatus, closedOn, tradingStartOn } from '../utils/marketPhase'
-import { closeBasisLabel, todayKstIso } from '../utils/stockFormat'
+import { closeBasisLabel, todayKstIso, cardTags, isWarnTag } from '../utils/stockFormat'
 
 // ===================== 유틸: 타임아웃 래퍼 =====================
 function withTimeout(promise, ms = 3000) {
@@ -1109,6 +1109,8 @@ export default {
   },
   methods: {
     valueMultiplesLine,
+    cardTags,
+    isWarnTag,
     // ---- 차트 신호 universe 로드: watchlist 우선, 비었으면 거래량 상위 fallback ----
     async loadChartSignals() {
       try {
@@ -2237,6 +2239,8 @@ export default {
   font-size: 11px; padding: 1px 6px; border-radius: 4px;
   background: rgba(102,126,234,0.12); color: #8b9cf7; font-weight: 600;
 }
+/* ⚠ 경고 꼬리표(위험 공시·과열) — '오늘' 카드(.cc-tag-warn)와 같은 적색 톤 */
+.rec-tag-warn { background: rgba(248,113,113,0.14); color: #fca5a5; }
 .rec-score-area { min-width: 160px; text-align: right; }
 .rec-score-head { display: flex; align-items: baseline; justify-content: flex-end; gap: 3px; margin-bottom: 4px; flex-wrap: wrap; }
 .rec-delta { font-size: 11px; font-weight: 700; padding: 0 3px; border-radius: 3px; }
@@ -2505,7 +2509,7 @@ export default {
   .rec-detail-label { font-size: 11px; width: 26px; }
   .rec-detail-score { font-size: 11px; width: 16px; }
   .rec-detail-track { min-width: 24px; }
-  .rec-tags { display: none; }              /* 태그 숨김 — 점수에 집중 */
+  .rec-tag:not(.rec-tag-warn) { display: none; }   /* 일반 태그 숨김 — 점수에 집중. ⚠ 경고는 폰에서도 보인다(2026-12-24) */
   .rec-current-price { font-size: 11px; }
   .rec-change { font-size: 11px; }
   .rec-grade { font-size: 11px; }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ma20PositionLabel, netBuyClass, netBuyText, closeBasisLabel, closeBasisTitle, todayKstIso } from './stockFormat'
+import { ma20PositionLabel, netBuyClass, netBuyText, closeBasisLabel, closeBasisTitle, todayKstIso, cardTags, isWarnTag } from './stockFormat'
 
 /**
  * 종목상세 표시층 정직성 — 2026-08-27 감사 수정분 회귀.
@@ -81,5 +81,21 @@ describe('closeBasisTitle', () => {
   it('오늘 날짜는 KST — 기기 시간대와 무관', () => {
     expect(todayKstIso(new Date('2026-10-07T16:30:00Z'))).toBe('2026-10-08')   // UTC 16:30 = KST 다음 날 01:30
     expect(todayKstIso(new Date('2026-10-07T08:30:00Z'))).toBe('2026-10-07')
+  })
+})
+
+describe('cardTags', () => {
+  it('경고(⚠)는 앞에 놓고 하나도 자르지 않는다 — 나머지는 max 개까지', () => {
+    expect(cardTags(['골든크로스', '흑자전환', '⚠리스크공시'], 2)).toEqual(['⚠리스크공시', '골든크로스'])
+    // 재현: '오늘' 카드는 셋까지만 그려, 과열 경고가 셋이면 그 뒤에 붙는 위험 공시가 잘렸다
+    const hot = ['⚠RSI78과열', '⚠볼린저상단돌파', '⚠5일+22%과열', '⚠리스크공시', '골든크로스']
+    expect(cardTags(hot, 3)).toEqual(['⚠RSI78과열', '⚠볼린저상단돌파', '⚠5일+22%과열', '⚠리스크공시'])
+  })
+  it('꼬리표가 없거나 이상한 값이 섞여도 터지지 않는다', () => {
+    expect(cardTags(null, 4)).toEqual([])
+    expect(cardTags(['저부채', null, 3], 4)).toEqual(['저부채'])
+    expect(isWarnTag('⚠리스크공시')).toBe(true)
+    expect(isWarnTag('저부채')).toBe(false)
+    expect(isWarnTag(null)).toBe(false)
   })
 })
