@@ -74,16 +74,16 @@ class TrustGateRulesTest {
         var v = TrustGateRules.judge(wobbly(12, -1.85, 1.0), 40, 40, HEALTHY_SHAPE, 0);
 
         assertThat(v.state()).isEqualTo(TrustGateRules.State.EVALUABLE);
-        assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-2.03");
+        assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-2.08");
         assertThat(v.blockers()).anyMatch(b -> b.contains("비용 차감 수익"));
     }
 
     @Test
-    @DisplayName("비용 0.18%p 가 실제로 깎인다 — 총수익 0.10% 는 비용 차감 후 음수다")
+    @DisplayName("비용 0.23%p 가 실제로 깎인다 — 총수익 0.10% 는 비용 차감 후 음수다")
     void costIsActuallySubtracted() {
         var v = TrustGateRules.judge(wobbly(12, 0.10, 0.5), 40, 40, HEALTHY_SHAPE, 0);
 
-        assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-0.08");
+        assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-0.13");
         assertThat(v.state()).isEqualTo(TrustGateRules.State.EVALUABLE);
     }
 
@@ -121,7 +121,7 @@ class TrustGateRulesTest {
 
         assertThat(v.state()).isEqualTo(TrustGateRules.State.CONSIDER_EXPANDING);
         assertThat(v.blockers()).isEmpty();
-        assertThat(v.costAdjustedReturn()).isEqualByComparingTo("2.82");
+        assertThat(v.costAdjustedReturn()).isEqualByComparingTo("2.77");
         assertThat(v.edgeExceedsUncertainty()).isTrue();
         assertThat(v.headline()).contains("실매수 승인 아님");
     }
@@ -206,7 +206,12 @@ class TrustGateRulesTest {
     @Test
     @DisplayName("비용 상수는 실제 수수료·거래세와 같다 — 값이 바뀌면 여기서 걸린다")
     void costConstantMatchesRealFees() {
-        assertThat(TrustGateRules.ROUND_TRIP_COST_PCT).isEqualByComparingTo("0.18");
+        assertThat(TrustGateRules.ROUND_TRIP_COST_PCT).isEqualByComparingTo("0.23");
+        // 수수료 0.015% × 2 + 매도 세금 — 세율만 바꾸고 게이트를 잊지 않게 둘을 묶는다(2026-12-24)
+        assertThat(TrustGateRules.ROUND_TRIP_COST_PCT).isEqualByComparingTo(new BigDecimal("0.03")
+                .add(com.myplatform.backend.service.TradeService.SELL_TAX_RATE.movePointRight(2)));
+        assertThat(TrustGateRules.judge(wobbly(12, 0.10, 0.5), 40, 40, HEALTHY_SHAPE, 0).detail())
+                .contains("왕복 비용 0.23%(수수료 0.03 + 매도 세금 0.20)");
     }
 
     // ==================== 2026-10-19 — 유의하게 나쁨 · 3일 창 겹침 ====================

@@ -59,7 +59,7 @@ class SignalOutcomeTrustGateTest {
     class ReadsCorrected {
 
         @Test
-        @DisplayName("수익·우위·낙폭·최악 전부 d3_* 에서 — 구값(+5%)이면 비용차감 +4.82 인데 교정값이면 -3.18")
+        @DisplayName("수익·우위·낙폭·최악 전부 d3_* 에서 — 구값(+5%)이면 비용차감 +4.77 인데 교정값이면 -3.23")
         void correctedValuesDriveTheVerdict() {
             TrustGateRules.Verdict v = SignalOutcomeService.aggregateTrustGate(List.of(
                     buyOk("005930", D1, "-2.00", "-4.00"),
@@ -70,8 +70,8 @@ class SignalOutcomeTrustGateTest {
             assertThat(v.rows()).isEqualTo(2);
             assertThat(v.distinctDays()).isEqualTo(2);
             assertThat(v.controlRows()).isEqualTo(2);
-            // mean(-2, -4) - 0.18
-            assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-3.18");
+            // mean(-2, -4) - 0.23
+            assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-3.23");
             // mean((-2)-(-1), (-4)-(-1))
             assertThat(v.edgeVsControl()).isEqualByComparingTo("-2.00");
             assertThat(v.shape().avgMaePct()).isEqualByComparingTo("-5.00");
@@ -92,7 +92,7 @@ class SignalOutcomeTrustGateTest {
             assertThat(v.rows()).isEqualTo(1);
             assertThat(v.distinctDays()).isEqualTo(1);
             assertThat(v.excludedDays()).isZero();     // 9/2 는 시그널 표본 자체가 없다(짝 없는 날이 아니라)
-            assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-2.18");
+            assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-2.23");
         }
 
         @Test
@@ -105,7 +105,7 @@ class SignalOutcomeTrustGateTest {
             assertThat(v.rows()).isEqualTo(1);
             assertThat(v.distinctDays()).isEqualTo(1);
             assertThat(v.controlRows()).isEqualTo(1);
-            assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-2.18");
+            assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-2.23");
         }
 
         @Test
@@ -135,7 +135,7 @@ class SignalOutcomeTrustGateTest {
                 first, upgraded, controlOk("C1", D1, "0.00")));
 
         assertThat(v.rows()).isEqualTo(1);
-        assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-2.18");
+        assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-2.23");
     }
 
     @Test

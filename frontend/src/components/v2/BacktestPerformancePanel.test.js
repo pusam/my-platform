@@ -54,7 +54,7 @@ describe('BacktestPerformancePanel — 추천 트랙레코드', () => {
   })
 
   // 2026-10-03: 30·60·90일 버튼이 있었지만 추천 스냅샷은 7일만 보존돼 어느 버튼이든 실제 표본은 최근 7일이었다.
-  it('재현: 보존 기간(7일)만 요청하고, 실제 표본 시작과 세금 0.15% 를 말한다 — 기간 버튼 없음', async () => {
+  it('재현: 보존 기간(7일)만 요청하고, 실제 표본 시작과 세금 0.20% 를 말한다 — 기간 버튼 없음', async () => {
     apiClient.get.mockResolvedValue({ data: { success: true, data: {
       ...performanceResponse.data.data, days: 7, retentionDays: 7, sampleFrom: '2026-09-28T11:30:00'
     } } })
@@ -65,8 +65,8 @@ describe('BacktestPerformancePanel — 추천 트랙레코드', () => {
     expect(w.findAll('.bt-day-btn')).toHaveLength(0)
     expect(w.text()).toContain('최근 7일')
     expect(w.find('.bt-caption').text()).toContain('09/28 11:30 이후')
-    expect(w.find('.bt-caption').text()).toContain('세금 0.15%')
-    expect(w.find('.bt-caption').text()).not.toContain('0.18%')
+    expect(w.find('.bt-caption').text()).toContain('세금 0.20%')
+    expect(w.find('.bt-caption').text()).not.toContain('0.15%')
   })
 
   it('재현: 표본이 적어 MDD·Sharpe 를 못 내면 0 이 아니라 —', async () => {

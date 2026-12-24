@@ -37,13 +37,13 @@ public final class TrustGateRules {
     private TrustGateRules() {}
 
     /**
-     * 왕복 거래비용(%) — 매수 수수료 0.015% + 매도 수수료 0.015% + 증권거래세 0.15% = 0.18%.
+     * 왕복 거래비용(%) — 매수 수수료 0.015% + 매도 수수료 0.015% + 매도 세금 0.20% = 0.23%.
      *
-     * <p>{@code TradeService.SELL_TAX_RATE}(0.15%)·{@code VirtualTradeService.COMMISSION_RATE}(0.015%)와
+     * <p>{@code TradeService.SELL_TAX_RATE}(0.20%, 2026년~)·{@code VirtualTradeService.COMMISSION_RATE}(0.015%)와
      * 같은 값이다. ⚠ <b>슬리피지는 포함하지 않았다</b> — 시그널 기록가와 실제 체결가의 차이는 아직
      * 측정하지 않았으므로, 여기 수치는 <b>낙관 쪽으로 치우친 하한 비용</b>이다.
      */
-    public static final BigDecimal ROUND_TRIP_COST_PCT = new BigDecimal("0.18");
+    public static final BigDecimal ROUND_TRIP_COST_PCT = new BigDecimal("0.23");
 
     /** 최소 평가 행 수 — {@code SignalOutcomeService.MIN_CONTROL_SAMPLE} 과 같은 값. */
     public static final int MIN_ROWS = 30;
@@ -235,7 +235,7 @@ public final class TrustGateRules {
         sb.append("유효 표본은 행 수가 아니라 고유 거래일 수다(같은 날 행은 같은 시장 충격을 공유). 현재 ")
           .append(days).append("일. ");
         sb.append("수익은 왕복 비용 ").append(ROUND_TRIP_COST_PCT.toPlainString())
-          .append("%(수수료 0.03 + 거래세 0.15) 차감 기준이며 슬리피지는 미포함이라 낙관 쪽 하한이다. ");
+          .append("%(수수료 0.03 + 매도 세금 0.20) 차감 기준이며 슬리피지는 미포함이라 낙관 쪽 하한이다. ");
         if (costAdjusted != null) {
             sb.append("비용 차감 평균 ").append(costAdjusted.toPlainString()).append("%. ");
         }

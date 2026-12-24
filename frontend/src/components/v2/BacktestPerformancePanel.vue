@@ -54,7 +54,7 @@
       </table>
       <p class="bt-caption">
         ⓘ <span v-if="sampleFromLabel">{{ sampleFromLabel }} 이후 </span>AI 전략 TOP3 첫 추천 종목의 현재가 대비 성과(정해진 보유 기간이 아니다).
-        수수료 0.015%×2 + 매도 세금 0.15% + 전략별 슬리피지 차감. MDD·Sharpe 는 추천별 수익률을 시간순으로 이은 값(실제 계좌 곡선 아님, Sharpe 연율화 없음)이며 표본이 적으면 '—'.
+        수수료 0.015%×2 + 매도 세금 0.20% + 전략별 슬리피지 차감. MDD·Sharpe 는 추천별 수익률을 시간순으로 이은 값(실제 계좌 곡선 아님, Sharpe 연율화 없음)이며 표본이 적으면 '—'.
       </p>
     </template>
   </div>

@@ -258,7 +258,7 @@
                   <th class="right">수량</th>
                   <th class="right">가격</th>
                   <th class="right">금액</th>
-                  <th class="right" title="수수료 0.015% + 매도세 0.18%">비용</th>
+                  <th class="right" title="수수료 0.015% + 매도 세금 0.20%">비용</th>
                   <th class="right">손익</th>
                   <th>사유</th>
                 </tr>

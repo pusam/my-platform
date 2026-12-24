@@ -65,7 +65,7 @@ class SignalOutcomeTrustGateWiringTest {
 
         assertThat(v.rows()).isEqualTo(1);
         assertThat(v.controlRows()).isEqualTo(1);
-        assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-2.18");
+        assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-2.23");
     }
 
     @Test
@@ -88,7 +88,7 @@ class SignalOutcomeTrustGateWiringTest {
         assertThat(to.getValue()).isEqualTo(LocalDate.of(2026, 10, 2));
         verify(repo, never()).findD3OkSince(any(), anyString());
         assertThat(v.rows()).isEqualTo(1);
-        assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-2.18");
+        assertThat(v.costAdjustedReturn()).isEqualByComparingTo("-2.23");
     }
 
     private static SignalOutcome okOn(String type, String code, LocalDate date) {

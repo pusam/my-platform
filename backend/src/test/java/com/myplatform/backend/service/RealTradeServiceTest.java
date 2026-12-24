@@ -620,9 +620,10 @@ class RealTradeServiceTest {
     // ==================== 증권거래세율 — 단일 출처 패리티 ====================
 
     @Test
-    @DisplayName("SELL_TAX_RATE 단일 출처 = 0.15%(2025~) — REAL 0.2%/VIRTUAL 0.18% 하드코딩 회귀 방지")
+    @DisplayName("재현: 매도 세금은 2026년 세율 0.20% 다 — 코스피(거래세 0.05 + 농특세 0.15)·코스닥(0.20) 같음, REAL·VIRTUAL 단일 출처")
     void sellTaxRate_singleSource() {
-        assertThat(TradeService.SELL_TAX_RATE).isEqualByComparingTo("0.0015");
+        // 증권거래세법 시행령 제5조(2026-01-01 시행). 2025년 값 0.15% 가 한 해 가까이 남아 있었다(2026-12-24).
+        assertThat(TradeService.SELL_TAX_RATE).isEqualByComparingTo("0.0020");
     }
 
     // ==================== 주문 경로 tx 경계 — KIS 네트워크를 쓰기 tx 밖으로 ====================
