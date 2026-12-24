@@ -1,6 +1,7 @@
 package com.myplatform.backend.service;
 
 import com.myplatform.backend.aspect.ScheduledJobRun;
+import com.myplatform.backend.entity.StockFinancialData;
 import com.myplatform.core.util.DateTimeUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -183,6 +184,28 @@ public class StockStatusService {
         if (shares == null || shares.common() <= 0) return BigDecimal.ONE;
         return BigDecimal.valueOf(shares.common() + shares.preferred())
                 .divide(BigDecimal.valueOf(shares.common()), 6, java.math.RoundingMode.HALF_UP);
+    }
+
+    /** 무상증자 일정 — 필드 주입(없으면 우선주 비율만). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    BonusIssueService bonusIssueService;
+
+    /**
+     * 재무 행이 PER 을 만들 때 쓴 주식 수 ÷ 그 행 시가총액의 주식 수(2026-12-24) — 우선주에 더해, 그 행의 날짜에 권리락은 지났는데 아직
+     * 상장되지 않은 무상신주까지. 시가총액은 KIS 상장주식수 기준이라 이 비율을 곱해야 PER 이 쓴 순이익이 나온다
+     * ({@link EarningsQuality#perImpliedNetIncome}) — 빠뜨리면 순이익이 배정 비율만큼 작게 나와 '이익의 질' 판정이 무뎌진다.
+     */
+    public BigDecimal shareCountRatioOf(StockFinancialData row) {
+        BigDecimal ratio = shareCountRatio(row.getStockCode());
+        BigDecimal cap = row.getMarketCap();
+        BigDecimal price = row.getCurrentPrice();
+        if (bonusIssueService == null || row.getReportDate() == null
+                || cap == null || cap.signum() <= 0 || price == null || price.signum() <= 0) return ratio;
+        BigDecimal listed = cap.multiply(BigDecimal.valueOf(100_000_000L)).divide(price, 0, java.math.RoundingMode.HALF_UP);
+        if (listed.signum() <= 0) return ratio;
+        long pending = bonusIssueService.pendingShares(row.getStockCode(), row.getReportDate(), listed.longValue());
+        return pending <= 0 ? ratio
+                : ratio.add(BigDecimal.valueOf(pending).divide(listed, 6, java.math.RoundingMode.HALF_UP));
     }
 
     /**

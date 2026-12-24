@@ -30,6 +30,10 @@ public class StockFinancialDataService {
     private final SseEmitterService sseEmitterService;
     private final StockStatusService stockStatusService;
 
+    /** 무상증자 일정 — 회차를 시작할 때 새로 받는다. 필드 주입(없으면 상장주식수만으로 계산한다). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    BonusIssueService bonusIssueService;
+
     /**
      * 특정 종목 재무 데이터 수동 수집
      */
@@ -177,6 +181,7 @@ public class StockFinancialDataService {
         int failCount = 0;
         int progressInterval = Math.max(totalCount / 20, 1);
         collector.drainStateSummary();   // 지난 수동 수집이 남긴 집계를 비운다 — 아래 요약은 이번 회차만
+        if (bonusIssueService != null) bonusIssueService.refresh();   // 권리락 ~ 신주 상장 사이 종목의 주식 수(2026-12-24)
 
         for (int i = 0; i < allStockCodes.size(); i++) {
             String stockCode = allStockCodes.get(i);

@@ -186,6 +186,29 @@ class StockStatusMasterPreferredSharesTest {
     }
 
     @Test
+    @DisplayName("재무 행의 비율은 그 날짜에 상장을 기다리던 무상신주까지 — 시가총액 ÷ PER 이 배정 비율만큼 작은 순이익을 만들지 않게(2026-12-24)")
+    void ratioOfARowIncludesSharesAwaitingListing() {
+        BonusIssueService bonus = mock(BonusIssueService.class);
+        java.time.LocalDate interim = java.time.LocalDate.of(2026, 12, 24);
+        when(bonus.pendingShares(eq("192440"), eq(interim), anyLong())).thenReturn(12_000_000L);
+        service.bonusIssueService = bonus;
+        com.myplatform.backend.entity.StockFinancialData row = new com.myplatform.backend.entity.StockFinancialData();
+        row.setStockCode("192440");
+        row.setReportDate(interim);
+        row.setMarketCap(new BigDecimal("600"));        // 600억 ÷ 10,000원 = 600만 주
+        row.setCurrentPrice(new BigDecimal("10000"));
+
+        assertThat(service.shareCountRatioOf(row)).as("(600만 + 1,200만) ÷ 600만").isEqualByComparingTo("3");
+        org.mockito.Mockito.verify(bonus).pendingShares("192440", interim, 6_000_000L);
+
+        row.setReportDate(interim.plusDays(20));        // 상장된 뒤의 행
+        assertThat(service.shareCountRatioOf(row)).isEqualByComparingTo("1");
+        row.setReportDate(interim);
+        row.setMarketCap(null);                          // 주식 수를 모르면 종전 비율
+        assertThat(service.shareCountRatioOf(row)).isEqualByComparingTo("1");
+    }
+
+    @Test
     @DisplayName("다음 회차 파일에서 칸을 못 읽으면 이전 값을 유지한다 — 틀린 분모보다 낫다")
     void brokenFileKeepsPrevious() throws IOException {
         stubMasters(60, true);

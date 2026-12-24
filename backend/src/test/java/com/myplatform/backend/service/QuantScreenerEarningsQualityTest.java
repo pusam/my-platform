@@ -117,7 +117,8 @@ class QuantScreenerEarningsQualityTest {
     void judgesPreferredCompanyWithFullShareCount() {
         when(stockStatusService.isActive(anyString())).thenReturn(true);
         // 시가총액 600 · PER 3 → 보통주 기준 200억이면 영업이익 120억의 2배 안, 비율 1.5 를 곱하면 300억이라 왜곡이다
-        when(stockStatusService.shareCountRatio("000001")).thenReturn(new BigDecimal("1.5"));
+        when(stockStatusService.shareCountRatioOf(org.mockito.ArgumentMatchers.argThat(
+                r -> r != null && "000001".equals(r.getStockCode())))).thenReturn(new BigDecimal("1.5"));
         when(stockFinancialDataRepository.findForMagicFormula(any())).thenReturn(List.of(
                 magicWithCap("000001", "우선주있음", "3.00", "20.00", "1000", "120", "100", "600"),
                 magicWithCap("000002", "우선주없음", "3.00", "20.00", "1000", "120", "100", "600")));

@@ -106,6 +106,7 @@
 | §4c.63 | `docs/rules/4c-financial.md` | DART 분기 값은 가장 나중 보고서의 기준을 따른다 — 3개월 칸을 받아 두고, 실제 응답으로 확인한 뒤 켠다(2026-11-12, V77) |
 | §4c.64 | `docs/rules/4c-financial.md` | KIS 재무 호출이 실패한 날은 직전에 받아 둔 값을 이어 쓴다(2026-11-13, V79) |
 | §4c.65 | `docs/rules/4c-financial.md` | 12월 결산 전 종목을 DART 분기로 채운다(2026-11-16) |
+| §4c.66 | `docs/rules/4c-financial.md` | 무상증자 권리락 ~ 신주 상장 사이의 PER·PBR(2026-12-24) |
 | §4d.1 | `CLAUDE.md` | 재시작 reconciliation |
 | §4d.2 | `CLAUDE.md` | 매도 체결 확인 |
 | §4d.2-1 | `CLAUDE.md` | 불변식 |

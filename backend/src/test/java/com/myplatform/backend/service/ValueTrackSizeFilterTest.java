@@ -43,7 +43,7 @@ class ValueTrackSizeFilterTest {
         financials = mock(StockFinancialDataRepository.class);
         StockStatusService status = mock(StockStatusService.class);
         when(status.isActive(anyString())).thenReturn(true);
-        when(status.shareCountRatio(anyString())).thenReturn(BigDecimal.ONE);
+        when(status.shareCountRatioOf(org.mockito.ArgumentMatchers.any())).thenReturn(BigDecimal.ONE);
         RiskManagementService risk = mock(RiskManagementService.class);
         when(risk.quickDangerCheck(anyString(), anyString())).thenReturn(false);
         StockMasterRepository master = mock(StockMasterRepository.class);

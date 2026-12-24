@@ -947,6 +947,47 @@ public class KoreaInvestmentService {
                 + "&FID_INPUT_DATE_2=" + to.format(ymd);
     }
 
+    /** 예탁원정보(무상증자일정)[국내주식-144] — 종목코드를 비우면 전 종목. */
+    static final String TR_KSD_BONUS_ISSUE = "HHKDB669101C0";
+
+    /**
+     * 무상증자 일정 URL — {@code examples_llm/domestic_stock/ksdinfo_bonus_issue/ksdinfo_bonus_issue.py} 의 4개. 날짜는 기준일 범위,
+     * {@code CTS}·{@code SHT_CD} 는 빈칸이라도 보낸다(샘플 그대로).
+     */
+    static String buildBonusIssueUrl(String baseUrl, java.time.LocalDate from, java.time.LocalDate to) {
+        java.time.format.DateTimeFormatter ymd = java.time.format.DateTimeFormatter.BASIC_ISO_DATE;
+        return baseUrl + "/uapi/domestic-stock/v1/ksdinfo/bonus-issue"
+                + "?CTS="
+                + "&F_DT=" + from.format(ymd)
+                + "&T_DT=" + to.format(ymd)
+                + "&SHT_CD=";
+    }
+
+    /** 무상증자 일정 한 구간 — 배치용(NORMAL). 실패(토큰·HTTP·예외)면 null, rt_cd≠0 은 본문을 그대로 돌려준다(호출부가 사유를 남긴다). */
+    public KisPage getBonusIssuePage(java.time.LocalDate from, java.time.LocalDate to) {
+        return rateLimiter.execute(KisApiRateLimiter.Priority.NORMAL, () -> {
+            String token = getAccessToken();
+            if (token == null) {
+                log.error("[무상증자] 토큰 발급 실패");
+                return null;
+            }
+            try {
+                HttpHeaders headers = createHeaders(token, TR_KSD_BONUS_ISSUE);
+                ResponseEntity<String> response = restTemplate.exchange(
+                        buildBonusIssueUrl(baseUrl, from, to), HttpMethod.GET, new HttpEntity<>(headers), String.class);
+                if (response.getStatusCode() == HttpStatus.OK && response.getBody() != null) {
+                    return new KisPage(objectMapper.readTree(response.getBody()),
+                            response.getHeaders().getFirst("tr_cont"));
+                }
+                log.warn("[무상증자] 응답 실패: status={}", response.getStatusCode());
+            } catch (Exception e) {
+                handleKisApiException(e, token);
+                log.warn("[무상증자] 조회 실패: {}", e.getMessage());
+            }
+            return null;
+        });
+    }
+
     /** 종목별 투자자매매동향(일별)[FHPTJ04160001] — 확정치, 종목당 1콜. */
     static final String TR_INVESTOR_TRADE_BY_STOCK_DAILY = "FHPTJ04160001";
 

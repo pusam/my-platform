@@ -217,6 +217,10 @@ public class StockFinancialDataCollector {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     StockStatusService stockStatusService;
 
+    /** 무상증자 일정(권리락 ~ 신주 상장 사이의 주식 수) — 필드 주입(없으면 상장주식수만으로 계산한다). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    BonusIssueService bonusIssueService;
+
     /**
      * 연간 결산 행을 오늘 값으로 쓸 수 있는 나이 — 12월 결산의 다음 사업보고서는 결산 뒤 약 15개월에 나오고(이듬해 3월 말
      * 제출) KIS 반영까지 조금 더 걸린다. 그보다 묵었으면 자료가 끊긴 것이다(별도재무제표 회사, 2026-11-04).
@@ -359,6 +363,30 @@ public class StockFinancialDataCollector {
         return preferred > 0 ? commonShares.add(BigDecimal.valueOf(preferred)) : commonShares;
     }
 
+    /** 하루 가격제한폭(30%) — 현재가가 그날 기준가보다 이만큼 넘게 높으면 아직 권리락 전 가격이다(반올림 여유 1%p). */
+    private static final BigDecimal UNADJUSTED_PRICE_RATIO = new BigDecimal("1.31");
+
+    /**
+     * 무상증자 권리락은 지났는데 아직 상장되지 않은 신주 수(2026-12-24, {@link BonusIssues}) — EPS·BPS 의 분모에 더한다. 주가는 권리락 날
+     * 바로 나뉘는데 KIS 상장주식수는 3~4주 뒤 상장일에야 바뀌어, 그 사이 PER·PBR 이 배정 비율만큼 낮았다(슈피겐코리아 PER 1.4·PBR 0.14 —
+     * 실제 4.1·0.41). 권리락 날 아침 회차(08:30)에 현재가가 아직 전날 종가면 더하지 않는다 — 가격과 주식 수의 시점을 맞춘다.
+     */
+    private long pendingBonusShares(String stockCode, BigDecimal listedShares, BigDecimal price, BigDecimal basePrice) {
+        if (bonusIssueService == null || listedShares == null || listedShares.signum() <= 0) return 0L;
+        if (!bonusIssueService.isLoaded()) {
+            noteState("무상증자 일정 미수신 — 상장주식수만으로 계산");
+            return 0L;
+        }
+        long pending = bonusIssueService.pendingShares(stockCode, LocalDate.now(clock), listedShares.longValue());
+        if (pending <= 0) return 0L;
+        if (basePrice.signum() > 0 && price.compareTo(basePrice.multiply(UNADJUSTED_PRICE_RATIO)) > 0) {
+            noteState("무상증자 권리락 날 가격 조정 전 — 상장주식수만으로 계산");
+            return 0L;
+        }
+        noteState("무상증자 신주 상장 전 — 그 주식까지 넣어 계산");
+        return pending;
+    }
+
     /** DART 최신 보고서의 자본·자산·부채 — 없으면 null. */
     DartQuarterly.Balance dartBalance(String stockCode, LocalDate today) {
         try {
@@ -440,6 +468,10 @@ public class StockFinancialDataCollector {
             BigDecimal bps = parseBigDecimal(output.path("bps").asText());
             BigDecimal lstnStcn = parseBigDecimal(output.path("lstn_stcn").asText());
             BigDecimal shareCount = perShareCount(stockCode, lstnStcn);
+            long pendingBonus = pendingBonusShares(stockCode, lstnStcn, currentPrice, parseBigDecimal(output.path("stck_sdpr").asText()));
+            if (pendingBonus > 0) shareCount = shareCount.add(BigDecimal.valueOf(pendingBonus));
+            BigDecimal kisEps = eps;
+            BigDecimal kisBps = bps;
 
             BigDecimal roe = BigDecimal.ZERO;
             if (bps != null && bps.compareTo(BigDecimal.ZERO) > 0 && eps != null) {
@@ -699,6 +731,20 @@ public class StockFinancialDataCollector {
                             financialData.setRoe(roe);
                         }
                     }
+                }
+            }
+            // ★ 신주 상장을 기다리는 종목인데 KIS 가 준 주당 값이 그대로 남았으면(DART·KIS 재무제표로 다시 만들지 못했다) 그 값이 신주를
+            //   반영했는지 알 수 없다 — 모른다(§4c). 우리가 다시 만든 값은 위에서 새 객체로 바뀌어 있다.
+            if (pendingBonus > 0) {
+                if (financialData.getEps() == kisEps) {
+                    financialData.setEps(null);
+                    financialData.setPer(null);
+                }
+                if (financialData.getBps() == kisBps) {
+                    financialData.setBps(null);
+                    financialData.setPbr(null);
+                    // 신주까지 넣은 EPS ÷ KIS BPS 로 만든 ROE 는 위아래의 주식 수가 다르다. 둘 다 KIS 값이면 비율이라 그대로 맞다.
+                    if (netIncome != null) financialData.setRoe(null);
                 }
             }
             financialData.setPerBasis(perBasis);

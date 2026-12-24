@@ -137,8 +137,40 @@ public class FinancialDataScheduler {
                 log.info("[배치] 재무 데이터 {}건 존재. 스크리너 사용 가능.", dataCount);
             }
             catchUpGrowthRates();
+            catchUpBonusIssues();
         } catch (Exception e) {
             log.error("[배치] 초기 확인 실패: {}", e.getMessage(), e);
+        }
+    }
+
+    /** 무상증자 일정 — 필드 주입(없으면 따라잡기를 하지 않는다). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.myplatform.backend.service.BonusIssueService bonusIssueService;
+
+    /**
+     * 무상증자 일정 따라잡기(2026-12-24) — 일정은 메모리라 재시작하면 비어 있다. 받아 두고, 신주 상장을 기다리는 종목의 오늘 행만 그 주식
+     * 수로 다시 계산한다(몇 종목). <b>오늘 행이 이미 있는 종목만</b> 고친다 — 휴장일이나 08:30 전 부팅에서 새 행을 만들지 않고, 비상장
+     * 회사 코드도 걸러진다. 올인원 배치가 돌고 있으면 그 회차가 계산하므로 겹치지 않는다.
+     */
+    void catchUpBonusIssues() {
+        if (bonusIssueService == null) return;
+        try {
+            if (!bonusIssueService.refresh() || asyncCrawlerService.isTaskRunning(ALL_IN_ONE_TASK)) return;
+            java.time.LocalDate today = java.time.LocalDate.now(clock);
+            for (String code : bonusIssueService.codesAwaitingListing()) {
+                var before = stockFinancialDataRepository.findByStockCodeAndReportDate(code, today).orElse(null);
+                if (before == null) continue;
+                String old = before.getPer() + "·" + before.getPbr();
+                if (!stockFinancialDataService.collectSingleStock(code)) {
+                    log.warn("[배치] 무상증자 신주 상장 전 종목 {} 다시 계산 실패 — 다음 수집 회차가 계산한다", code);
+                    continue;
+                }
+                stockFinancialDataRepository.findByStockCodeAndReportDate(code, today).ifPresent(after ->
+                        log.info("[배치] 무상증자 신주 상장 전 종목 {} {} 다시 계산 — PER·PBR {} → {}·{}",
+                                code, after.getStockName(), old, after.getPer(), after.getPbr()));
+            }
+        } catch (Exception e) {
+            log.warn("[배치] 무상증자 일정 따라잡기 실패(다음 수집 회차가 받는다): {}", e.getMessage());
         }
     }
 
