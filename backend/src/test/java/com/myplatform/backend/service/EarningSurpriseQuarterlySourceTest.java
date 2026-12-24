@@ -130,6 +130,53 @@ class EarningSurpriseQuarterlySourceTest {
     }
 
     @Test
+    @DisplayName("다음 분기 보고서 기한이 지났는데 그 분기를 모르면 판정하지 않는다 — 신영증권은 7~9월 영업이익이 1,211억 → 542억으로 줄었는데 "
+            + "4~6월 분기로 '실적급증 +157%' 19점을 받아 12월 매수 후보에 올랐다(§4c.69)")
+    void refusesQuarterSupersededByUnknownNext() {
+        when(quarterlyRepo.findAllSince(any())).thenReturn(List.of(
+                at("202506", "757", "611"), at("202509", "361", "301"), at("202512", "370", "257"),
+                at("202603", "470", "392"), at("202606", "1211", "943")));
+        fiscalMonth("03");
+
+        on(2026, 12, 14);
+        assertThat(service.detectFromQuarterly()).as("기한 11/14 + 30일까지는 기다린다").hasSize(1);
+        on(2026, 12, 24);
+        assertThat(service.detectFromQuarterly()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("다음이 사업보고서면(9월 결산의 4~6월 분기) 기한이 90일이라 더 기다린다 — 결산월을 몰라도 그렇게 본다")
+    void waitsLongerForAnnualReport() {
+        when(quarterlyRepo.findAllSince(any())).thenReturn(List.of(
+                at("202506", "50", "40"), at("202509", "60", "50"), at("202512", "70", "60"),
+                at("202603", "80", "70"), at("202606", "120", "90")));
+        on(2026, 12, 24);
+
+        fiscalMonth("09");
+        assertThat(service.detectFromQuarterly()).hasSize(1);
+        service.dartCompanyRepository = null;
+        assertThat(service.detectFromQuarterly()).as("결산월 모름").hasSize(1);
+    }
+
+    private void on(int year, int month, int day) {
+        service.clock = java.time.Clock.fixed(LocalDate.of(year, month, day).atTime(9, 0).atZone(java.time.ZoneId.systemDefault()).toInstant(),
+                java.time.ZoneId.systemDefault());
+    }
+
+    private void fiscalMonth(String month) {
+        service.dartCompanyRepository = mock(com.myplatform.backend.dartfinancial.DartCompanyRepository.class);
+        when(service.dartCompanyRepository.findAll()).thenReturn(List.of(com.myplatform.backend.dartfinancial.DartCompany.builder()
+                .stockCode(CODE).corpCode("00136378").fiscalMonth(month).build()));
+    }
+
+    private static StockQuarterlyFinancial at(String period, String op, String net) {
+        YearMonth ym = YearMonth.of(Integer.parseInt(period.substring(0, 4)), Integer.parseInt(period.substring(4)));
+        return StockQuarterlyFinancial.builder().stockCode(CODE).fiscalPeriod(period).periodEnd(ym.atEndOfMonth())
+                .cumulative(false).revenue(new BigDecimal("5000")).operatingProfit(new BigDecimal(op)).netIncome(new BigDecimal(net))
+                .source(StockQuarterlyFinancial.SOURCE_DART).collectedAt(LocalDateTime.now()).build();
+    }
+
+    @Test
     @DisplayName("최신 분기가 200일보다 오래면 제외 — 수집 끊긴 종목의 옛 실적이 매일 붙지 않게")
     void refusesStaleQuarters() {
         // 5·6분기 전 = 15개월 이상 전 → 인접 쌍은 만들어지지만 노후로 탈락

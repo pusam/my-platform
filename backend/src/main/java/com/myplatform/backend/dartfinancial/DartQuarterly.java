@@ -30,7 +30,7 @@ import java.util.Set;
  * 1분기가 작년 연간보다 큰 회사도 틀리지 않는다. 그래서 {@code stock_quarterly_financial} 의 DART 행은 cumulative=0 이다.
  *
  * <p><b>§4c</b>: 앞 누적이 없으면 그 분기를 모른다(누적을 개별인 척 쓰지 않는다). 연결/별도가 다른 두 보고서는 빼지 않는다.
- * 12월 결산만 다룬다 — 보고서 코드를 달력 분기로 옮기는 규칙이 12월 기준이다({@link ControllingEarnings#ttm} 과 같은 이유).
+ * 보고서 코드를 달력 분기로 옮기는 일은 {@link ReportKey} 가 그 회사의 결산월로 한다(2026-12-24, §4c.69 — 그 전엔 12월 결산만 다뤘다).
  */
 public final class DartQuarterly {
 
@@ -104,7 +104,7 @@ public final class DartQuarterly {
             BigDecimal operating = s.operatingProfit();
             BigDecimal net = s.netIncome();
             if (previous != null) {
-                Statement before = byKey.get(new ReportKey(s.key().year(), previous));
+                Statement before = byKey.get(s.key().with(previous));
                 if (before == null || !Objects.equals(before.fsDiv(), s.fsDiv())) continue;
                 revenue = minus(revenue, before.revenue());
                 operating = minus(operating, before.operatingProfit());
@@ -200,7 +200,7 @@ public final class DartQuarterly {
     /** 바로 다음 보고서가 다시 말한 '이 시점까지의 누적' — 다시 말하지 않았거나(같은 값) 쓸 수 없으면 null. */
     private static Cumulative restatedCumulative(Map<ReportKey, Statement> byKey, ReportKey key) {
         ReportCode later = restatedBy(key.code());
-        return later == null ? null : impliedPrevious(byKey.get(new ReportKey(key.year(), later)), byKey.get(key));
+        return later == null ? null : impliedPrevious(byKey.get(key.with(later)), byKey.get(key));
     }
 
     private static Cumulative ownCumulative(Statement own) {
@@ -232,9 +232,9 @@ public final class DartQuarterly {
         java.util.TreeSet<ReportKey> keys = new java.util.TreeSet<>(byKey.keySet());
         for (Statement s : byKey.values()) {
             // 1분기 보고서가 없어도 반기보고서가 말해 주면 1분기를 안다. 반기보고서가 없을 때 3분기보고서로 2분기를 만들지는 않는다(아래 규칙)
-            if (s.key().code() == ReportCode.H1 && !byKey.containsKey(new ReportKey(s.key().year(), ReportCode.Q1))
+            if (s.key().code() == ReportCode.H1 && !byKey.containsKey(s.key().with(ReportCode.Q1))
                     && impliedPrevious(s, null) != null) {
-                keys.add(new ReportKey(s.key().year(), ReportCode.Q1));
+                keys.add(s.key().with(ReportCode.Q1));
             }
         }
         for (ReportKey key : keys) {
@@ -248,7 +248,7 @@ public final class DartQuarterly {
             } else {
                 // 이 보고서 자신의 누적에서 뺀다 — 뒤 보고서가 이 누적을 다시 적었어도 이 분기는 이 보고서가 말한 값이다
                 now = ownCumulative(byKey.get(key));
-                ReportKey earlier = new ReportKey(key.year(), previous);
+                ReportKey earlier = key.with(previous);
                 // 앞 시점의 누적 — 이 보고서가 다시 말했으면 그 값(같은 보고서), 아니면 앞 보고서 값(두 보고서가 같은 값을 말한다)
                 before = restatedCumulative(byKey, earlier);
                 if (before == null) before = ownCumulative(byKey.get(earlier));
@@ -307,24 +307,28 @@ public final class DartQuarterly {
      * 비교 칸이 직전 연간과 다른 범위면 모르고, 올해 연결을 시작한 회사는 작년 보고서 값을 뺀다({@link ControllingEarnings#priorPeriod}). 최신 분기가 {@link ControllingEarnings#MAX_REPORT_AGE_DAYS} 보다 오래됐어도 모른다.
      * 알 수 없으면 null — 항목별로는 그 항목만 null 이다.
      */
-    public static BigDecimal[] ttm(Collection<DartControllingFinancial> reports, LocalDate today) {
+    public static BigDecimal[] ttm(Collection<DartControllingFinancial> reports, int fiscalMonth, LocalDate today) {
         if (reports == null) return null;
-        DartControllingFinancial latest = null;
+        java.util.TreeMap<ReportKey, DartControllingFinancial> parsed = new java.util.TreeMap<>();
         for (DartControllingFinancial r : reports) {
-            if (r.isIncomeParsed() && (latest == null || r.key().compareTo(latest.key()) > 0)) latest = r;
+            if (r.isIncomeParsed()) parsed.put(r.key(fiscalMonth), r);
         }
-        if (latest == null || periodEnd(latest.key()).isBefore(today.minusDays(ControllingEarnings.MAX_REPORT_AGE_DAYS))) return null;
-        if (latest.key().code().annual()) {
+        if (parsed.isEmpty()) return null;
+        ReportKey key = parsed.lastKey();
+        DartControllingFinancial latest = parsed.get(key);
+        if (periodEnd(key).isBefore(today.minusDays(ControllingEarnings.MAX_REPORT_AGE_DAYS))) return null;
+        if (key.code().annual()) {
             return new BigDecimal[]{latest.getRevenue(), latest.getOperatingProfit(), latest.getTotalNetIncome()};
         }
-        DartControllingFinancial annual = parsed(reports, latest.key().priorAnnual());
-        DartControllingFinancial priorYear = parsed(reports, latest.key().priorYear());
+        DartControllingFinancial annual = parsed.get(key.priorAnnual());
+        DartControllingFinancial priorYear = parsed.get(key.priorYear());
         if (annual == null) return null;
-        ControllingEarnings.Report latestReport = latest.toReport();
-        ControllingEarnings.Totals subtract = switch (ControllingEarnings.priorPeriod(latestReport, annual.toReport(),
-                priorYear == null ? null : priorYear.toReport())) {
+        ControllingEarnings.Report latestReport = latest.toReport(fiscalMonth);
+        ControllingEarnings.Report priorYearReport = priorYear == null ? null : priorYear.toReport(fiscalMonth);
+        ControllingEarnings.Totals subtract = switch (ControllingEarnings.priorPeriod(
+                latestReport, annual.toReport(fiscalMonth), priorYearReport)) {
             case COMPARATIVE -> latestReport.comparative();
-            case PRIOR_YEAR_REPORT -> priorYear.toReport().totals();
+            case PRIOR_YEAR_REPORT -> priorYearReport.totals();
             case UNKNOWN -> null;
         };
         if (subtract == null) return null;
@@ -333,13 +337,6 @@ public final class DartQuarterly {
                 rolled(latest.getOperatingProfit(), annual.getOperatingProfit(), subtract.operatingProfit()),
                 rolled(latest.getTotalNetIncome(), annual.getTotalNetIncome(), subtract.netIncome())};
         return ttm[0] == null && ttm[1] == null && ttm[2] == null ? null : ttm;
-    }
-
-    private static DartControllingFinancial parsed(Collection<DartControllingFinancial> reports, ReportKey key) {
-        for (DartControllingFinancial r : reports) {
-            if (r.isIncomeParsed() && r.key().equals(key)) return r;
-        }
-        return null;
     }
 
     private static BigDecimal rolled(BigDecimal latest, BigDecimal annual, BigDecimal priorSamePeriod) {
@@ -352,13 +349,14 @@ public final class DartQuarterly {
                 && totalEquity.compareTo(marketCap.multiply(MAX_EQUITY_TO_MARKET_CAP)) > 0;
     }
 
-    /** "202606" — 12월 결산 기준. */
+    /** 기간이 끝나는 달 "202606" — KIS 분기 행의 표기와 같다. */
     static String fiscalPeriod(ReportKey key) {
-        return String.format("%04d%02d", key.year(), key.code().endMonth);
+        YearMonth end = key.periodEnd();
+        return String.format("%04d%02d", end.getYear(), end.getMonthValue());
     }
 
     static LocalDate periodEnd(ReportKey key) {
-        return YearMonth.of(key.year(), key.code().endMonth).atEndOfMonth();
+        return key.periodEnd().atEndOfMonth();
     }
 
     /**
@@ -382,16 +380,21 @@ public final class DartQuarterly {
         return false;
     }
 
+    /** 12월 결산의 최근 4분기. */
+    public static BigDecimal[] ttm(Collection<DartControllingFinancial> reports, LocalDate today) {
+        return ttm(reports, 12, today);
+    }
+
     /**
      * 가장 최근 보고서의 자본·자산·부채 — 접수가 {@link ControllingEarnings#MAX_REPORT_AGE_DAYS} 안이고 자본총계가 있을 때만.
      * 재무상태표는 시점 값이라 결산월과 무관하다.
      */
-    public static Balance latestBalance(Collection<DartControllingFinancial> reports, LocalDate today) {
+    public static Balance latestBalance(Collection<DartControllingFinancial> reports, int fiscalMonth, LocalDate today) {
         if (reports == null) return null;
         DartControllingFinancial latest = null;
         for (DartControllingFinancial r : reports) {
             if (!r.isIncomeParsed() || r.getTotalEquity() == null || r.getFiledOn() == null) continue;
-            if (latest == null || r.key().compareTo(latest.key()) > 0) latest = r;
+            if (latest == null || r.key(fiscalMonth).compareTo(latest.key(fiscalMonth)) > 0) latest = r;
         }
         if (latest == null || latest.getFiledOn().isBefore(today.minusDays(ControllingEarnings.MAX_REPORT_AGE_DAYS))) return null;
         return new Balance(latest.getTotalEquity(), latest.getTotalAssets(), latest.getTotalLiabilities());

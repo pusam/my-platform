@@ -309,12 +309,10 @@ public class StockFinancialDataCollector {
      */
     ControllingEarnings.Ttm controllingTtm(String stockCode, LocalDate today) {
         try {
-            List<ControllingEarnings.Report> reports = dartControllingRepository
-                    .findByStockCodeAndStatus(stockCode, DartControllingFinancial.STATUS_OK).stream()
-                    .map(DartControllingFinancial::toReport)
-                    .toList();
-            // 결산월(DART 기업개황) — 12월 결산이 아니거나 모르면 순이익은 만들지 않는다(짝 맞추기가 12월 기준)
-            String fiscalMonth = dartCompanyRepository.findById(stockCode).map(DartCompany::getFiscalMonth).orElse(null);
+            DartReports dart = dartReports(stockCode);
+            List<ControllingEarnings.Report> reports = dart.rows().stream().map(r -> r.toReport(dart.keyMonth())).toList();
+            // 결산월을 모르거나 1년 주기가 아니면(리츠) 순이익은 만들지 않는다 — 자본만 쓴다
+            String fiscalMonth = dart.cycleMonth() == null ? null : String.format("%02d", dart.cycleMonth());
             return ControllingEarnings.ttm(reports, fiscalMonth, today);
         } catch (Exception e) {
             log.debug("[지배주주 TTM] {} 조회 실패 — 종전 정의로: {}", stockCode, e.getMessage());
@@ -322,6 +320,20 @@ public class StockFinancialDataCollector {
         }
     }
 
+    /** 한 종목의 DART 보고서(OK)와 그것을 이어 붙일 결산월({@link DartCompany#annualCycleMonth} — 이어 붙일 수 없으면 null). */
+    private record DartReports(List<DartControllingFinancial> rows, Integer cycleMonth) {
+        /** 보고서 키를 만들 결산월 — 이어 붙일 수 없는 회사는 DART 표기 그대로(12). */
+        int keyMonth() {
+            return cycleMonth == null ? 12 : cycleMonth;
+        }
+    }
+
+    private DartReports dartReports(String stockCode) {
+        List<DartControllingFinancial> rows =
+                dartControllingRepository.findByStockCodeAndStatus(stockCode, DartControllingFinancial.STATUS_OK);
+        DartCompany company = dartCompanyRepository.findById(stockCode).orElse(null);
+        return new DartReports(rows, DartCompany.annualCycleMonth(company, stockMasterService.getNameOrDefault(stockCode, null), rows));
+    }
 
     /** 연결 순이익을 이 주식의 이익으로 볼 수 없을 만큼 비지배지분이 큰가 — 자본총계의 30% 넘게(§4c.68). 어느 쪽이든 모르면 판단하지 않는다. */
     private static final BigDecimal MAX_MINORITY_SHARE = new BigDecimal("0.30");
@@ -353,8 +365,9 @@ public class StockFinancialDataCollector {
         try {
             List<StockQuarterlyFinancial> rows = quarterlyRepository.findByStockCodeOrderByPeriodEndDesc(stockCode);
             if (rows == null || rows.stream().noneMatch(StockQuarterlyFinancial::isDart)) return null;
-            BigDecimal[] fromReports = DartQuarterly.ttm(
-                    dartControllingRepository.findByStockCodeAndStatus(stockCode, DartControllingFinancial.STATUS_OK), today);
+            DartReports dart = dartReports(stockCode);
+            // 이어 붙일 결산월을 모르면(재시작 직후 종목명을 못 읽은 3월 결산 회사 등) 보고서끼리 짝짓지 않고 분기 행 합으로 — 1년 어긋난 짝이 된다
+            BigDecimal[] fromReports = dart.cycleMonth() == null ? null : DartQuarterly.ttm(dart.rows(), dart.cycleMonth(), today);
             if (fromReports != null) return fromReports;
             List<QuarterlyFinancials.Figures> individuals = QuarterlyFinancials.usableFromStored(rows);
             BigDecimal[] ttm = QuarterlyFinancials.ttmSum(individuals);
@@ -411,8 +424,8 @@ public class StockFinancialDataCollector {
     /** DART 최신 보고서의 자본·자산·부채 — 없으면 null. */
     DartQuarterly.Balance dartBalance(String stockCode, LocalDate today) {
         try {
-            return DartQuarterly.latestBalance(
-                    dartControllingRepository.findByStockCodeAndStatus(stockCode, DartControllingFinancial.STATUS_OK), today);
+            DartReports dart = dartReports(stockCode);
+            return DartQuarterly.latestBalance(dart.rows(), dart.keyMonth(), today);
         } catch (Exception e) {
             log.debug("[DART 재무상태표] {} 조회 실패 — KIS 값으로: {}", stockCode, e.getMessage());
             return null;

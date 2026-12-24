@@ -38,7 +38,7 @@ class TtmPriorPeriodTest {
 
     private static BigDecimal controlling(List<DartControllingFinancial> reports) {
         ControllingEarnings.Ttm t = ControllingEarnings.ttm(
-                reports.stream().map(DartControllingFinancial::toReport).toList(), ControllingEarnings.DECEMBER, TODAY);
+                reports.stream().map(r -> r.toReport(12)).toList(), "12", TODAY);
         return t == null ? null : t.netIncome();
     }
 

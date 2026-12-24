@@ -45,7 +45,8 @@ import java.util.stream.Collectors;
  * <p><b>분기 채우기(2026-11-05)</b>: KIS 분기 손익은 연결재무제표 회사만 이어서 준다 — 나머지 약 490종목은 매출·영업이익·순이익을
  * 몰랐다. 그런 종목({@link DartQuarterly#needsFill})은 보고서 {@link DartQuarterly#REPORTS_TO_KEEP} 건을 받아 개별 분기를
  * {@code stock_quarterly_financial} 에 {@code DART_FNLTT} 행으로 넣는다 — 소비처(수집기 TTM·성장률·실적 판정)는 그 표만 본다.
- * 12월 결산만 다룬다. 호출은 첫 회차에 약 5,000건, 그 뒤로는 새 보고서만.
+ * 호출은 첫 회차에 약 5,000건, 그 뒤로는 새 보고서만. 결산월이 12월이 아닌 회사는 그 회사의 달력으로 묻고 채운다(2026-12-24, §4c.69) —
+ * 리츠처럼 1년 주기가 아닌 회사는 채우지 않는다({@link DartCompany#annualCycleMonth}).
  * <b>2026-11-16 부터 12월 결산 전 종목을 채운다</b>({@link #fillAll}) — KIS 재무 호출이 전 종목 실패라 KIS 분기에 새 분기가 안 들어온다.
  * 새로 들어온 약 2천 종목은 보고서 9건씩(약 1만 8천 호출)이라 회차 상한에 걸려 몇 회차에 나뉜다.
  *
@@ -58,7 +59,7 @@ import java.util.stream.Collectors;
 public class DartControllingFinancialService {
 
     static final String BASE_URL = "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json";
-    /** 기업개황 — 결산월(acc_mt). 12월 결산이 아니면 지배주주 TTM 을 만들지 않는다(ControllingEarnings.ttm). */
+    /** 기업개황 — 결산월(acc_mt). 보고서를 그 회사의 회계연도로 이어 붙이는 데 쓴다. */
     static final String COMPANY_URL = "https://opendart.fss.or.kr/api/company.json";
     static final int CANDIDATE_COUNT = 4;
     /** 최신 보고서를 찾으려 종목당 한 회차에 거슬러 올라가는 최대 보고서 수. */
@@ -182,17 +183,15 @@ public class DartControllingFinancialService {
             return new Summary(0, 0, 0, 0, 0, 0, "NO_KEY", 0, 0);
         }
         LocalDate today = LocalDate.now(clock);
-        List<ReportKey> candidates = ControllingEarnings.candidates(today, CANDIDATE_COUNT);
-
-        Map<String, Map<ReportKey, DartControllingFinancial>> stored = new HashMap<>();
-        for (DartControllingFinancial row : repository.findAll()) {
-            stored.computeIfAbsent(row.getStockCode(), k -> new HashMap<>()).put(row.key(), row);
-        }
+        Map<String, List<DartControllingFinancial>> stored = repository.findAll().stream()
+                .collect(Collectors.groupingBy(DartControllingFinancial::getStockCode));
 
         Map<String, DartCompany> companies = new HashMap<>();
         for (DartCompany c : companyRepository.findAll()) companies.put(c.getStockCode(), c);
 
-        List<ReportKey> fillKeys = ControllingEarnings.candidates(today, DartQuarterly.REPORTS_TO_KEEP);
+        Map<String, String> names = new HashMap<>();
+        for (Object[] row : stockFinancialDataRepository.findLatestStockNames()) names.put((String) row[0], (String) row[1]);
+
         Map<String, List<StockQuarterlyFinancial>> quarters =
                 quarterlyRepository.findAllSince(today.minusMonths(FILL_LOOKBACK_MONTHS)).stream()
                         .collect(Collectors.groupingBy(StockQuarterlyFinancial::getStockCode));
@@ -217,14 +216,20 @@ public class DartControllingFinancialService {
             if (company == null || (company.getFiscalMonth() == null && companyRetryDue(company, run.today))) {
                 if (fetchCompany(run, code, corpCode, company, companies) == Outcome.ABORT) break;
             }
-            Map<ReportKey, DartControllingFinancial> reports = stored.computeIfAbsent(code, k -> new HashMap<>());
-            collectStock(run, code, corpCode, reports, candidates);
+            // 결산월이 12월이 아닌 회사는 그 회사의 회계연도로 읽고 묻는다. 1년 주기가 아니거나(리츠) 결산월을 모르면 종전대로 표기 연도만 따라
+            // 최신 자본을 읽고 분기는 채우지 않는다
+            List<DartControllingFinancial> rows = stored.getOrDefault(code, List.of());
+            Integer cycleMonth = DartCompany.annualCycleMonth(companies.get(code), names.get(code), rows);
+            int month = cycleMonth == null ? 12 : cycleMonth;
+            Map<ReportKey, DartControllingFinancial> reports = new HashMap<>();
+            for (DartControllingFinancial row : rows) reports.put(row.key(month), row);
+            collectStock(run, code, corpCode, reports, ControllingEarnings.candidates(today, CANDIDATE_COUNT, month));
 
-            // ★ KIS 가 분기를 주지 않는 종목은 DART 로 채운다 — 12월 결산만(보고서를 달력 분기로 옮기는 규칙이 12월 기준).
-            //   전 종목 채우기(2026-11-16, 기본 켬)면 KIS 분기가 다 있어도 채운다 — KIS 재무 장애로 새 분기가 안 들어온다
-            DartCompany known = companies.get(code);
+            // ★ KIS 가 분기를 주지 않는 종목은 DART 로 채운다.
+            //   전 종목 채우기(2026-11-16, 기본 켬)면 KIS 분기가 다 있어도 채운다 — KIS 재무 API 가 끝나 새 분기가 안 들어온다
+            List<ReportKey> fillKeys = ControllingEarnings.candidates(today, DartQuarterly.REPORTS_TO_KEEP, month);
             List<StockQuarterlyFinancial> stockQuarters = quarters.getOrDefault(code, List.of());
-            if (run.abortReason == null && known != null && ControllingEarnings.DECEMBER.equals(known.getFiscalMonth())
+            if (run.abortReason == null && cycleMonth != null
                     && (fillAll || DartQuarterly.needsFill(stockQuarters, fillKeys, today))) {
                 fillQuarters(run, code, corpCode, reports, fillKeys, stockQuarters);
             }
@@ -313,7 +318,7 @@ public class DartControllingFinancialService {
                 run.threeMonthAmended++;
                 if (run.amendedSamples++ < MISSING_ACCOUNT_SAMPLES) {
                     log.info("[DART 분기] {} {}/{} 저장된 누적과 지금 응답이 다르다(매출 {} → {} · 영업이익 {} → {}) — 3개월 칸을 붙이지 않는다",
-                            row.getStockCode(), key.year(), key.code().code, row.getRevenue(), fresh.revenue(),
+                            row.getStockCode(), key.bsnsYear(), key.code().code, row.getRevenue(), fresh.revenue(),
                             row.getOperatingProfit(), fresh.operatingProfit());
                 }
             }
@@ -335,11 +340,11 @@ public class DartControllingFinancialService {
     private void saveQuarters(Run run, String code, Map<ReportKey, DartControllingFinancial> reports,
                               List<StockQuarterlyFinancial> existing) {
         List<DartQuarterly.Statement> statements = new ArrayList<>();
-        for (DartControllingFinancial row : reports.values()) {
+        reports.forEach((key, row) -> {
             if (DartControllingFinancial.STATUS_OK.equals(row.getStatus()) && row.isIncomeParsed()) {
-                statements.add(row.toStatement());
+                statements.add(row.toStatement(key));
             }
-        }
+        });
         Map<String, StockQuarterlyFinancial> byPeriod = new HashMap<>();
         for (StockQuarterlyFinancial q : existing) byPeriod.put(q.getFiscalPeriod(), q);
 
@@ -417,7 +422,7 @@ public class DartControllingFinancialService {
         if (ControllingEarnings.foundByName(list)) run.byName++;
         if ((statement.revenue() == null || statement.operatingProfit() == null) && run.missingSamples < MISSING_ACCOUNT_SAMPLES) {
             run.missingSamples++;
-            log.info("[DART 분기] {} {}/{} 표준 계정 없음(매출 {} · 영업이익 {}) — 손익 계정: {}", code, key.year(), key.code().code,
+            log.info("[DART 분기] {} {}/{} 표준 계정 없음(매출 {} · 영업이익 {}) — 손익 계정: {}", code, key.bsnsYear(), key.code().code,
                     statement.revenue() != null, statement.operatingProfit() != null, ControllingEarnings.incomeAccounts(list));
         }
     }
@@ -428,11 +433,11 @@ public class DartControllingFinancialService {
      * 행의 구분을 따라 한화엔진 같은 회사가 전부 별도가 됐다. 새 보고서는 회사당 한 번 연결을 더 묻는다.
      */
     private static String preferredFsDiv(Map<ReportKey, DartControllingFinancial> stored, ReportKey key) {
-        return stored.values().stream()
-                .filter(r -> DartControllingFinancial.STATUS_OK.equals(r.getStatus()) && r.getFsDiv() != null
-                        && r.key().compareTo(key) > 0)
-                .min(java.util.Comparator.comparing(DartControllingFinancial::key))
-                .map(DartControllingFinancial::getFsDiv).orElse(null);
+        return stored.entrySet().stream()
+                .filter(e -> DartControllingFinancial.STATUS_OK.equals(e.getValue().getStatus()) && e.getValue().getFsDiv() != null
+                        && e.getKey().compareTo(key) > 0)
+                .min(Map.Entry.comparingByKey())
+                .map(e -> e.getValue().getFsDiv()).orElse(null);
     }
 
     private void collectStock(Run run, String code, String corpCode, Map<ReportKey, DartControllingFinancial> stored,
@@ -487,7 +492,7 @@ public class DartControllingFinancialService {
                 String currency = ControllingEarnings.foreignCurrency(root.path("list"));
                 if (currency != null) {
                     log.info("[DART 지배주주] {} {}/{} 재무제표 통화가 {} — 원화 금액으로 쓰지 않는다",
-                            code, key.year(), key.code().code, currency);
+                            code, key.bsnsYear(), key.code().code, currency);
                     saveWithoutFigures(code, corpCode, key, fs, DartControllingFinancial.STATUS_NON_KRW, existing, stored);
                     run.noData++;
                     return Outcome.NO_DATA;
@@ -495,7 +500,7 @@ public class DartControllingFinancialService {
                 Figures f = ControllingEarnings.parse(root.path("list"), key.code(), "CFS".equals(fs));
                 if (DartQuarterly.scaleSuspect(f.totalEquity(), run.marketCaps.get(code))) {
                     log.warn("[DART 분기] {} {}/{} 금액 단위가 틀린 보고서로 보인다(자본총계 {}억 · 시가총액 {}억) — 쓰지 않는다",
-                            code, key.year(), key.code().code, f.totalEquity(), run.marketCaps.get(code));
+                            code, key.bsnsYear(), key.code().code, f.totalEquity(), run.marketCaps.get(code));
                     saveWithoutFigures(code, corpCode, key, fs, DartControllingFinancial.STATUS_BAD_SCALE, existing, stored);
                     run.badScale++;
                     return Outcome.UNUSABLE;
@@ -505,7 +510,7 @@ public class DartControllingFinancialService {
                 DartControllingFinancial row = existing != null ? existing : new DartControllingFinancial();
                 row.setStockCode(code);
                 row.setCorpCode(corpCode);
-                row.setBsnsYear(key.year());
+                row.setBsnsYear(key.bsnsYear());
                 row.setReprtCode(key.code().code);
                 row.setFsDiv(fs);
                 row.setStatus(DartControllingFinancial.STATUS_OK);
@@ -549,7 +554,7 @@ public class DartControllingFinancialService {
         DartControllingFinancial row = existing != null ? existing : new DartControllingFinancial();
         row.setStockCode(code);
         row.setCorpCode(corpCode);
-        row.setBsnsYear(key.year());
+        row.setBsnsYear(key.bsnsYear());
         row.setReprtCode(key.code().code);
         row.setFsDiv(fs);
         row.setStatus(status);
@@ -612,7 +617,7 @@ public class DartControllingFinancialService {
         return get(run, UriComponentsBuilder.fromUriString(BASE_URL)
                 .queryParam("crtfc_key", dartApiKey)
                 .queryParam("corp_code", corpCode)
-                .queryParam("bsns_year", key.year())
+                .queryParam("bsns_year", key.bsnsYear())
                 .queryParam("reprt_code", key.code().code)
                 .queryParam("fs_div", fsDiv)
                 .build().toUri());

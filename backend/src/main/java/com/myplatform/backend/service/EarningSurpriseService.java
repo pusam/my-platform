@@ -1,5 +1,7 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.dartfinancial.DartCompany;
+import com.myplatform.backend.dartfinancial.DartCompanyRepository;
 import com.myplatform.backend.dto.EarningSurpriseDto;
 import com.myplatform.backend.dto.EarningSurpriseDto.SurpriseType;
 import com.myplatform.backend.entity.StockFinancialData;
@@ -8,6 +10,7 @@ import com.myplatform.backend.repository.StockFinancialDataRepository;
 import com.myplatform.backend.repository.StockQuarterlyFinancialRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -52,6 +55,12 @@ public class EarningSurpriseService {
     private final StockQuarterlyFinancialRepository quarterlyRepository;
     private final StockMasterService stockMasterService;
     private final TelegramNotificationService telegramService;
+
+    /** 결산월 — 최신 분기의 다음 보고서가 언제까지 나와야 하는지 안다({@link QuarterlyFinancials#isSuperseded}). 없으면 모르는 것으로 본다. */
+    @Autowired(required = false)
+    DartCompanyRepository dartCompanyRepository;
+
+    java.time.Clock clock = java.time.Clock.systemDefaultZone();
 
     /**
      * true 면 분기 원본 테이블을 입력으로 쓴다(R1 의 실제 수정). 기본 false = 레거시 경로 유지.
@@ -115,12 +124,12 @@ public class EarningSurpriseService {
      *
      * <p>레거시와 다른 점: ① 비교 대상이 <b>정확히 3개월 차이</b>인 인접 분기(≤120일 근사 아님)
      * ② 누적(YTD) 원본은 개별 분기로 환산하되 <b>환산 불가면 제외</b>
-     * ③ 최신 분기가 {@link #QUARTER_MAX_AGE_DAYS} 보다 오래면 제외(수집 중단 종목의 옛 실적이
+     * ③ 최신 분기가 {@link #QUARTER_MAX_AGE_DAYS} 보다 오래됐거나 그 다음 분기의 보고서 기한이 지났으면 제외(수집 중단 종목의 옛 실적이
      * 매일 "오늘의 흑자전환"으로 붙는 것 차단 — 레거시에선 reportDate 가 항상 오늘이라 불가능했다).
      */
     List<EarningSurpriseDto> detectFromQuarterly() {
         List<EarningSurpriseDto> surprises = new ArrayList<>();
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(clock);
 
         List<StockQuarterlyFinancial> rows = quarterlyRepository.findAllSince(today.minusMonths(QUARTER_LOOKBACK_MONTHS));
         if (rows == null || rows.isEmpty()) {
@@ -131,13 +140,14 @@ public class EarningSurpriseService {
         Map<String, List<StockQuarterlyFinancial>> byStock = rows.stream()
                 .collect(Collectors.groupingBy(StockQuarterlyFinancial::getStockCode));
 
+        Map<String, Integer> fiscalMonths = fiscalMonths();
         int stale = 0, notEnough = 0, seasonal = 0, noYearAgo = 0;
         for (Map.Entry<String, List<StockQuarterlyFinancial>> e : byStock.entrySet()) {
             List<QuarterlyFinancials.Figures> individuals = QuarterlyFinancials.usableFromStored(e.getValue());
             QuarterlyFinancials.Figures[] pair = QuarterlyFinancials.latestAdjacentPair(individuals);
             if (pair == null) { notEnough++; continue; }
 
-            if (pair[0].periodEnd().isBefore(today.minusDays(QUARTER_MAX_AGE_DAYS))) { stale++; continue; }
+            if (outdated(pair[0].periodEnd(), fiscalMonths.get(e.getKey()), today)) { stale++; continue; }
 
             // 연속 적자 판정용 — 3분기 연속을 못 구하면 null(실측 0건)
             QuarterlyFinancials.Figures[] triple = QuarterlyFinancials.latestAdjacentTriple(individuals);
@@ -168,6 +178,26 @@ public class EarningSurpriseService {
                         + "전년 동기보다 나빠 제외 {}, 전년 동기를 몰라 미채점 {})",
                 byStock.size(), surprises.size(), countScoring(surprises), notEnough, stale, seasonal, noYearAgo);
         return surprises;
+    }
+
+    /** 그 분기가 '최신 실적'이라 하기엔 묵었는가 — 200일이 넘었거나, 다음 분기 보고서 기한이 지났는데 그 분기를 모른다(§4c.69). */
+    private static boolean outdated(LocalDate periodEnd, Integer fiscalMonth, LocalDate today) {
+        return periodEnd.isBefore(today.minusDays(QUARTER_MAX_AGE_DAYS))
+                || QuarterlyFinancials.isSuperseded(periodEnd, fiscalMonth, today);
+    }
+
+    /** 종목별 결산월 — 조회에 실패하면 빈 표(모름 = 긴 기한으로 본다). */
+    private Map<String, Integer> fiscalMonths() {
+        Map<String, Integer> out = new HashMap<>();
+        if (dartCompanyRepository == null) return out;
+        try {
+            for (DartCompany company : dartCompanyRepository.findAll()) {
+                if (company.getFiscalMonth() != null) out.put(company.getStockCode(), Integer.parseInt(company.getFiscalMonth()));
+            }
+        } catch (Exception e) {
+            log.warn("[어닝서프라이즈] 결산월 조회 실패 — 다음 보고서 기한을 길게 본다: {}", e.getMessage());
+        }
+        return out;
     }
 
     /**
@@ -645,7 +675,8 @@ public class EarningSurpriseService {
      */
     private Map<String, Object> turnaroundBreakdown() {
         Map<String, Object> out = new LinkedHashMap<>();
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(clock);
+        Map<String, Integer> fiscalMonths = fiscalMonths();
         long consecutive = 0;   // 직전 2분기 연속 적자 → 진짜 턴어라운드 후보
         long blip = 0;          // 직전 1분기만 적자 → 한 분기 삐끗(변동성)
         long undecidable = 0;   // 3분기 연속 확보 실패 → 판정 불가(§4c)
@@ -661,7 +692,7 @@ public class EarningSurpriseService {
 
                 QuarterlyFinancials.Figures[] pair = QuarterlyFinancials.latestAdjacentPair(ind);
                 if (pair == null) continue;
-                if (pair[0].periodEnd().isBefore(today.minusDays(QUARTER_MAX_AGE_DAYS))) continue;
+                if (outdated(pair[0].periodEnd(), fiscalMonths.get(e.getKey()), today)) continue;
 
                 // 현재 규칙이 TURNAROUND 로 잡는 조건과 동일하게 필터
                 BigDecimal latestOp = pair[0].operatingProfit();

@@ -53,7 +53,7 @@ public final class ControllingEarnings {
     private static final java.util.Set<String> REVENUE_NAMES = java.util.Set.of("매출액", "매출", "수익(매출액)", "영업수익");
     private static final java.util.Set<String> OPERATING_PROFIT_NAMES = java.util.Set.of("영업이익", "영업이익(손실)", "영업손익");
 
-    /** 정기보고서 코드 — 한 회계연도 안의 순서와 12월 결산 기준 제출 기한(기간 말 + 45일 / 사업보고서 + 90일). */
+    /** 정기보고서 코드 — 한 회계연도 안의 순서·회계연도 시작부터의 개월 수와 제출 기한(기간 말 + 45일 / 사업보고서 + 90일). */
     public enum ReportCode {
         Q1("11013", 1, 3, 45),
         H1("11012", 2, 6, 45),
@@ -84,27 +84,60 @@ public final class ControllingEarnings {
         }
     }
 
-    /** 보고서 키 — 사업연도 + 보고서 코드. 같은 연도 안에서는 1분기 < 반기 < 3분기 < 사업보고서. */
-    public record ReportKey(int year, ReportCode code) implements Comparable<ReportKey> {
-        @Override
-        public int compareTo(ReportKey o) {
-            return year != o.year ? Integer.compare(year, o.year) : Integer.compare(code.order, o.code.order);
+    /**
+     * 보고서 키 — 회계연도 + 보고서 코드 + 결산월(2026-12-24, §4c.69). {@code year} 는 그 회계연도가 <b>끝나는 해</b>다. 같은 회계연도 안에서는
+     * 1분기 < 반기 < 3분기 < 사업보고서.
+     *
+     * <p>DART 의 {@code bsns_year} 는 '그 보고서 기간이 끝난 해'다 — 3월 결산 회사의 2026년 3월 사업보고서도, 2026년 9월 반기보고서도 2026 이다.
+     * 12월 결산이면 둘이 같지만 그 밖에는 한 회계연도의 보고서가 두 표기 연도에 걸친다. 표기 연도로 짝을 맞추면 1년 어긋난다(동원모빌리티 296억 —
+     * 실제 475억). 읽을 땐 {@link #ofDart}, 물을 땐 {@link #bsnsYear}. 2026-12-24 운영 26개 회사의 보고서 60여 건을 KIS 누적값과 대조해 확인했다.
+     */
+    public record ReportKey(int year, ReportCode code, int fiscalMonth) implements Comparable<ReportKey> {
+
+        /** 12월 결산. */
+        public ReportKey(int year, ReportCode code) {
+            this(year, code, 12);
         }
 
-        /** 12월 결산 기준 제출 기한 — 조회 계획용(이 날 이후에 조회한다). */
+        /** DART 표기 연도 → 그 회사 회계연도의 키. */
+        public static ReportKey ofDart(int bsnsYear, ReportCode code, int fiscalMonth) {
+            ReportKey sameYear = new ReportKey(bsnsYear, code, fiscalMonth);
+            return sameYear.bsnsYear() == bsnsYear ? sameYear : new ReportKey(bsnsYear + 1, code, fiscalMonth);
+        }
+
+        /** 그 보고서의 기간이 끝나는 달. */
+        public YearMonth periodEnd() {
+            return YearMonth.of(year, fiscalMonth).minusMonths(12 - code.endMonth);
+        }
+
+        /** DART 에 물을 때의 {@code bsns_year}. */
+        public int bsnsYear() {
+            return periodEnd().getYear();
+        }
+
+        /** 같은 회계연도의 다른 보고서. */
+        ReportKey with(ReportCode other) {
+            return new ReportKey(year, other, fiscalMonth);
+        }
+
+        @Override
+        public int compareTo(ReportKey o) {
+            return periodEnd().compareTo(o.periodEnd());
+        }
+
+        /** 제출 기한 — 조회 계획용(이 날 이후에 조회한다). */
         public LocalDate dueDate() {
-            LocalDate periodEnd = YearMonth.of(year, code.endMonth).atEndOfMonth();
-            return periodEnd.plusDays(code.dueDays);
+            return periodEnd().atEndOfMonth().plusDays(code.dueDays);
         }
 
         /** TTM 에 필요한 직전 사업보고서 — 사업보고서 자신이면 null. */
         public ReportKey priorAnnual() {
-            return code.annual() ? null : new ReportKey(year - 1, ReportCode.FY);
+            return code.annual() ? null : new ReportKey(year - 1, ReportCode.FY, fiscalMonth);
         }
 
         /** 전년 같은 분기의 보고서 — 최신 보고서의 비교 칸이 그때 낸 값과 같은지 본다(§4c.67). */
         public ReportKey priorYear() {
-            return new ReportKey(year - 1, code);
+            return new ReportKey(year - 1, code, fiscalMonth);
         }
     }
 
@@ -323,14 +356,11 @@ public final class ControllingEarnings {
 
     // ==================== TTM ====================
 
-    /** 짝 맞추기가 성립하는 결산월 — DART 기업개황 acc_mt. */
-    public static final String DECEMBER = "12";
-
     /**
      * 저장된 보고서 → 최근 4분기 지배주주 순이익·최신 지배지분 자본. 알 수 없으면 null.
      * 최신 보고서가 분·반기면 직전 사업보고서가 있어야 하고, 빼는 전년 동기 누적이 그 연간과 같은 범위여야 한다({@link #priorPeriod}).
-     * 순이익은 <b>12월 결산일 때만</b> 만든다({@code fiscalMonth} = DART acc_mt, 모르면 null) — 자본은 최신 보고서의
-     * 시점 값이라 결산월과 무관하게 쓴다.
+     * 순이익은 <b>보고서 키가 그 회사의 결산월로 읽혔을 때만</b> 만든다({@code fiscalMonth} — 모르거나 1년 주기가 아니면 null,
+     * {@link DartCompany#annualCycleMonth}) — 자본은 최신 보고서의 시점 값이라 결산월과 무관하게 쓴다.
      */
     public static Ttm ttm(List<Report> reports, String fiscalMonth, LocalDate today) {
         if (reports == null || reports.isEmpty()) return null;
@@ -339,9 +369,8 @@ public final class ControllingEarnings {
             return null;
         }
         BigDecimal netIncome = null;
-        if (!DECEMBER.equals(fiscalMonth)) {
-            // 짝 맞추기(직전 연도 사업보고서)와 조회 계획이 12월 결산 기준이다 — 결산월이 다르면 어긋난 짝으로
-            // 틀린 값을 만든다(동원모빌리티 3월 결산: 296억 vs 실제 475억). 결산월을 모를 때도 12월로 가정하지 않는다.
+        if (fiscalMonth == null || Integer.parseInt(fiscalMonth) != latest.key().fiscalMonth()) {
+            // 결산월을 모르거나 키가 다른 달력(12월 표기)으로 읽혔다 — 어긋난 짝으로 틀린 값을 만든다(동원모빌리티 296억 vs 실제 475억).
             netIncome = null;
         } else if (latest.key().code().annual()) {
             netIncome = latest.ctrlNetIncome();
@@ -397,20 +426,25 @@ public final class ControllingEarnings {
     // ==================== 조회 계획 ====================
 
     /**
-     * 조회 후보 — 제출 기한이 지난 가장 최근 보고서부터 거꾸로 {@code count} 개(12월 결산 기준). 기한 전에 미리 낸
+     * 조회 후보 — 제출 기한이 지난 가장 최근 보고서부터 거꾸로 {@code count} 개. 기한 전에 미리 낸
      * 회사는 기한 다음 회차에 잡힌다(기한 전 반복 조회로 호출을 낭비하지 않는다).
      */
-    public static List<ReportKey> candidates(LocalDate today, int count) {
+    public static List<ReportKey> candidates(LocalDate today, int count, int fiscalMonth) {
         List<ReportKey> out = new ArrayList<>();
         ReportCode[] order = {ReportCode.FY, ReportCode.Q3, ReportCode.H1, ReportCode.Q1};
-        for (int year = today.getYear(); year >= today.getYear() - 2 && out.size() < count; year--) {
+        for (int year = today.getYear() + 1; year >= today.getYear() - 3 && out.size() < count; year--) {
             for (ReportCode code : order) {
-                ReportKey key = new ReportKey(year, code);
+                ReportKey key = new ReportKey(year, code, fiscalMonth);
                 if (!key.dueDate().isAfter(today) && out.size() < count) {
                     out.add(key);
                 }
             }
         }
         return out;
+    }
+
+    /** 12월 결산의 조회 후보. */
+    public static List<ReportKey> candidates(LocalDate today, int count) {
+        return candidates(today, count, 12);
     }
 }

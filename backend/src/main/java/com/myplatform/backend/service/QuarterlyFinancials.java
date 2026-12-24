@@ -218,6 +218,24 @@ public final class QuarterlyFinancials {
         return latest != null && latest.isBefore(today.minusDays(maxAgeDays));
     }
 
+    /** 다음 분기 보고서의 기한에 더해 기다리는 날 — 늦게 내는 회사와 수집 시차. */
+    static final int NEXT_REPORT_GRACE_DAYS = 30;
+
+    /**
+     * 이 분기를 더는 '최신 실적'이라 할 수 없는가 — <b>다음 분기 보고서의 제출 기한이 지났다</b>(2026-12-24, §4c.69). 다음 분기를 받았다면
+     * 그 분기가 최신이었을 테니, 여기 걸리는 것은 다음 분기가 나왔는데 우리가 모르는 종목이다(외화 재무제표·리츠·연중에 연결을 시작한 회사).
+     *
+     * <p>{@link #isStale} 의 200일은 3분기 → 사업보고서(기한 90일) 사이를 덮는 길이라, 그 밖의 분기는 다음 분기가 나온 뒤에도 두 달 넘게
+     * '최신'이었다 — 신영증권은 7~9월 영업이익이 1,211억 → 542억으로 줄었는데 4~6월 분기로 '실적급증 +157%'를 받았다.
+     *
+     * @param fiscalMonth 결산월 — 다음이 사업보고서인지 안다. 모르면(null) 사업보고서일 수 있으므로 긴 기한으로 본다
+     */
+    static boolean isSuperseded(LocalDate periodEnd, Integer fiscalMonth, LocalDate today) {
+        YearMonth next = YearMonth.from(periodEnd).plusMonths(QUARTER_MONTHS);
+        boolean annual = fiscalMonth == null || next.getMonthValue() == fiscalMonth;
+        return today.isAfter(next.atEndOfMonth().plusDays((annual ? 90 : 45) + NEXT_REPORT_GRACE_DAYS));
+    }
+
     /** 인접 분기로 인정하는 개월 수. */
     private static final int QUARTER_MONTHS = 3;
 

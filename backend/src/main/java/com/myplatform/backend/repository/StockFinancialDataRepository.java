@@ -279,6 +279,11 @@ public interface StockFinancialDataRepository extends JpaRepository<StockFinanci
             + "(SELECT MAX(g.reportDate) FROM StockFinancialData g WHERE g.marketCap > 0 AND g.reportDate <= CURRENT_DATE)")
     List<Object[]> findLatestMarketCaps();
 
+    /** 가장 최근 수집일의 종목별 이름 — {@code [stockCode, stockName]}. 결산 주기가 1년이 아닌 리츠를 가려내는 데 쓴다(§4c.69). */
+    @Query("SELECT f.stockCode, f.stockName FROM StockFinancialData f WHERE f.marketCap > 0 AND f.reportDate = "
+            + "(SELECT MAX(g.reportDate) FROM StockFinancialData g WHERE g.marketCap > 0 AND g.reportDate <= CURRENT_DATE)")
+    List<Object[]> findLatestStockNames();
+
     /**
      * 종목마다 {@code since} 이후 가장 새 시가총액(억원) — {@code [stockCode, marketCap]}. 주도주 목록 대상 선정용(2026-11-19).
      *

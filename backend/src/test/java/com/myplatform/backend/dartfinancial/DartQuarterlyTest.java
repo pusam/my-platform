@@ -260,11 +260,11 @@ class DartQuarterlyTest {
                 .incomeParsed(true).totalEquity(d("120")).totalAssets(d("180")).totalLiabilities(d("60"))
                 .filedOn(LocalDate.of(2026, 8, 14)).build();
 
-        DartQuarterly.Balance balance = DartQuarterly.latestBalance(List.of(oldReport, latest), TODAY);
+        DartQuarterly.Balance balance = DartQuarterly.latestBalance(List.of(oldReport, latest), 12, TODAY);
 
         assertThat(balance.totalEquity()).isEqualByComparingTo("120");
         assertThat(balance.debtRatio()).isEqualByComparingTo("50.00");
-        assertThat(DartQuarterly.latestBalance(List.of(oldReport), TODAY)).isNull();   // 219일 전 접수
+        assertThat(DartQuarterly.latestBalance(List.of(oldReport), 12, TODAY)).isNull();   // 219일 전 접수
         assertThat(new DartQuarterly.Balance(d("-10"), d("90"), d("100")).debtRatio()).isNull();
     }
 

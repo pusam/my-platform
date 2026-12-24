@@ -1,6 +1,7 @@
 package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.myplatform.backend.dartfinancial.DartCompany;
 import com.myplatform.backend.dartfinancial.DartCompanyRepository;
 import com.myplatform.backend.dartfinancial.DartControllingFinancial;
 import com.myplatform.backend.dartfinancial.DartControllingFinancialRepository;
@@ -48,6 +49,9 @@ class FinancialDartQuarterFillTest {
     private StockFinancialDataCollector collector;
     private StockQuarterlyFinancialRepository quarterRepo;
     private DartControllingFinancialRepository dartRepo;
+    private DartCompanyRepository companyRepo;
+    private StockMasterService masterService;
+    private KoreaInvestmentService kisService;
     private StockFinancialData today;
     private final Map<String, BigDecimal> kis = new HashMap<>();
 
@@ -56,10 +60,12 @@ class FinancialDartQuarterFillTest {
         StockFinancialDataRepository dailyRepo = mock(StockFinancialDataRepository.class);
         dartRepo = mock(DartControllingFinancialRepository.class);
         quarterRepo = mock(StockQuarterlyFinancialRepository.class);
-        KoreaInvestmentService kisService = mock(KoreaInvestmentService.class);
+        companyRepo = mock(DartCompanyRepository.class);
+        masterService = mock(StockMasterService.class);
+        kisService = mock(KoreaInvestmentService.class);
         collector = spy(new StockFinancialDataCollector(dailyRepo, quarterRepo, kisService,
-                mock(RestTemplate.class), new ObjectMapper(), mock(StockMasterService.class), dartRepo,
-                mock(DartCompanyRepository.class)));
+                mock(RestTemplate.class), new ObjectMapper(), masterService, dartRepo, companyRepo));
+        fiscalMonth("058470", "12");
         collector.clock = Clock.fixed(LocalDate.of(2026, 11, 5).atTime(8, 30).atZone(KST).toInstant(), KST);
         today = new StockFinancialData();
         when(dailyRepo.findByStockCodeAndReportDate(anyString(), any())).thenReturn(Optional.of(today));
@@ -69,6 +75,11 @@ class FinancialDartQuarterFillTest {
                 "{\"rt_cd\":\"0\",\"output\":{\"hts_kor_isnm\":\"리노공업\",\"stck_prpr\":\"55000\",\"hts_avls\":\"41900\","
                         + "\"per\":\"20\",\"pbr\":\"5\",\"eps\":\"2750\",\"bps\":\"11000\",\"lstn_stcn\":\"76000000\"}}"));
         doReturn(kis).when(collector).getFinancialRatios(anyString(), anyString());
+    }
+
+    private void fiscalMonth(String stockCode, String month) {
+        when(companyRepo.findById(stockCode)).thenReturn(Optional.of(
+                DartCompany.builder().stockCode(stockCode).corpCode("00000000").fiscalMonth(month).build()));
     }
 
     private static StockQuarterlyFinancial row(String period, String revenue, String operating, String net, String source) {
@@ -122,6 +133,45 @@ class FinancialDartQuarterFillTest {
 
         assertThat(today.getRevenue()).isEqualByComparingTo("13726.34");
         assertThat(today.getOperatingProfit()).isEqualByComparingTo("1632.68");
+    }
+
+    private static DartControllingFinancial shinyoung(int bsnsYear, String reprt, String filedOn, String revenue, String operating,
+                                                      String net, String controlling, String[] comparative) {
+        return DartControllingFinancial.builder().bsnsYear(bsnsYear).reprtCode(reprt).fsDiv("CFS").incomeParsed(true)
+                .status(DartControllingFinancial.STATUS_OK).filedOn(LocalDate.parse(filedOn))
+                .revenue(new BigDecimal(revenue)).operatingProfit(new BigDecimal(operating)).totalNetIncome(new BigDecimal(net))
+                .ctrlNetIncome(new BigDecimal(controlling)).ctrlEquity(new BigDecimal("20336.02")).totalEquity(new BigDecimal("21306.81"))
+                .revenuePrev(comparative == null ? null : new BigDecimal(comparative[0]))
+                .operatingProfitPrev(comparative == null ? null : new BigDecimal(comparative[1]))
+                .totalNetIncomePrev(comparative == null ? null : new BigDecimal(comparative[2]))
+                .ctrlNetIncomePrev(comparative == null ? null : new BigDecimal(comparative[3])).build();
+    }
+
+    @Test
+    @DisplayName("3월 결산(신영증권) — 직전 연간은 2026년 3월 사업보고서: 영업이익 1,958 + 1,752.72 − 1,117.67 = 2,593.05억(네이버 분기 합 2,594), "
+            + "PER 도 최근 4분기 지배주주 기준(§4c.69)")
+    void marchFiscalYearTrailingFourQuarters() throws Exception {
+        collector.clock = Clock.fixed(LocalDate.of(2026, 12, 28).atTime(8, 30).atZone(KST).toInstant(), KST);
+        fiscalMonth("001720", "03");
+        when(masterService.getNameOrDefault("001720", null)).thenReturn("신영증권");
+        when(kisService.getStockPrice("001720")).thenReturn(new ObjectMapper().readTree(
+                "{\"rt_cd\":\"0\",\"output\":{\"hts_kor_isnm\":\"신영증권\",\"stck_prpr\":\"150000\",\"hts_avls\":\"15000\","
+                        + "\"per\":\"10\",\"pbr\":\"0.8\",\"eps\":\"15000\",\"bps\":\"187500\",\"lstn_stcn\":\"10000000\"}}"));
+        when(quarterRepo.findByStockCodeOrderByPeriodEndDesc("001720")).thenReturn(List.of(
+                row("202609", "12515", "542", "411", StockQuarterlyFinancial.SOURCE_DART)));
+        when(dartRepo.findByStockCodeAndStatus("001720", DartControllingFinancial.STATUS_OK)).thenReturn(List.of(
+                shinyoung(2025, "11011", "2025-08-29", "24664", "1361", "1123", "1086.25", null),
+                shinyoung(2025, "11012", "2025-11-13", "13601.28", "1117.67", "912.23", "887.00", null),
+                shinyoung(2026, "11011", "2026-06-18", "31714", "1958", "1561", "1492.00", null),
+                shinyoung(2026, "11012", "2026-11-09", "29146.11", "1752.72", "1354.69", "1313.66",
+                        new String[]{"13601.28", "1117.67", "912.23", "887.00"})));
+
+        assertThat(collector.collectStockFinancialDataSimple("001720")).isTrue();
+
+        assertThat(today.getOperatingProfit()).isEqualByComparingTo("2593.05");
+        assertThat(today.getNetIncome()).isEqualByComparingTo("2003.46");
+        assertThat(today.getPerBasis()).isEqualTo("CTRL");
+        assertThat(today.getEps()).as("1,492 + 1,313.66 − 887 = 1,918.66억 ÷ 1천만 주(원 단위 반올림)").isEqualByComparingTo("19187");
     }
 
     private static DartControllingFinancial anc(int year, String reprt, String revenue, String operating, String net, String[] comparative) {

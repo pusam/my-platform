@@ -283,19 +283,47 @@ class DartControllingFinancialServiceTest {
         assertThat(quarter("202606").getRevenue()).as("끊기기 전 분기는 저장한다").isEqualByComparingTo("12000");
     }
 
+    /** 신영증권(3월 결산) — 표기 연도는 기간이 끝난 해다: 2026/11013 = 2026년 6월까지, 2026/11011 = 2026년 3월 결산. 억원, KIS 가 끝나기 전 누적값. */
+    private void marchFiscalYearReports(String corp) {
+        responses.put("company/" + corp, "{\"status\":\"000\",\"acc_mt\":\"03\"}");
+        String[][] rows = {
+                {"2026", "11013", "20260810", "16631", "1211", "943"}, {"2026", "11011", "20260618", "31714", "1958", "1561"},
+                {"2025", "11014", "20260213", "20652", "1488", "1169"}, {"2025", "11012", "20251113", "13601", "1118", "912"},
+                {"2025", "11013", "20250813", "9017", "757", "611"}, {"2025", "11011", "20250829", "24664", "1361", "1123"},
+                {"2024", "11014", "20250213", "20723", "1149", "826"}, {"2024", "11012", "20241113", "14248", "971", "727"},
+                {"2024", "11013", "20240813", "8619", "598", "426"}};
+        for (String[] r : rows) {
+            responses.put(corp + "/" + r[0] + "/" + r[1] + "/CFS", statement(r[2] + "000001",
+                    r[3] + "00000000", r[4] + "00000000", r[5] + "00000000",
+                    "2100000000000", "15000000000000", "12900000000000"));
+        }
+    }
+
     @Test
-    @DisplayName("12월 결산이 아니면 채우지 않는다 — 보고서를 달력 분기로 옮기는 규칙이 12월 기준이다")
-    void nonDecemberNotFilled() {
-        universe("058470");
-        corp("058470", "00123456");
-        noKisQuarters.add("058470");
-        nineReports("00123456");
-        responses.put("company/00123456", "{\"status\":\"000\",\"acc_mt\":\"03\"}");
+    @DisplayName("3월 결산(신영증권)은 그 회사의 달력으로 묻고 채운다 — 종전엔 12월 결산만 채워, KIS 재무 API 가 끝난 뒤 새 분기를 영영 몰랐다(§4c.69)")
+    void marchFiscalYearIsFilledByItsOwnCalendar() {
+        service.fillAll = true;
+        universe("001720");
+        named("001720", "신영증권");
+        corp("001720", "00136378");
+        marchFiscalYearReports("00136378");
 
         DartControllingFinancialService.Summary s = service.collect();
 
-        assertThat(s.fillStocks()).isZero();
-        assertThat(quarters).isEmpty();
+        assertThat(s.fillStocks()).isEqualTo(1);
+        assertThat(calls).as("직전 사업보고서는 2026년 3월 결산이다").contains("00136378/2026/11011/CFS");
+        assertThat(calls).as("9월까지의 반기는 기한(11/14) 전").noneMatch(k -> k.contains("/2026/11012/") || k.contains("/2026/11014/"));
+        // 네이버 분기: 202509 360 · 202512 370 · 202603 471 · 202606 1,211
+        assertThat(quarter("202606").getOperatingProfit()).isEqualByComparingTo("1211");
+        assertThat(quarter("202603").getOperatingProfit()).as("1,958 − 1,488").isEqualByComparingTo("470");
+        assertThat(quarter("202603").getPeriodEnd()).isEqualTo(LocalDate.of(2026, 3, 31));
+        assertThat(quarter("202512").getOperatingProfit()).isEqualByComparingTo("370");
+        assertThat(quarter("202509").getOperatingProfit()).isEqualByComparingTo("361");
+        assertThat(quarter("202506").getOperatingProfit()).as("회계연도 첫 분기는 누적이 곧 분기").isEqualByComparingTo("757");
+        assertThat(quarter("202406").getOperatingProfit()).isEqualByComparingTo("598");
+        assertThat(quarters.stream().filter(StockQuarterlyFinancial::isDart)).hasSize(9);
+        assertThat(savedRow(2026, "11011").getOperatingProfit()).as("저장은 DART 표기 연도 그대로").isEqualByComparingTo("1958");
+        assertThat(savedRow(2026, "11013").getOperatingProfit()).isEqualByComparingTo("1211");
     }
 
     @Test
@@ -404,18 +432,20 @@ class DartControllingFinancialServiceTest {
     }
 
     @Test
-    @DisplayName("전 종목 채우기도 12월 결산만 — 보고서를 달력 분기로 옮기는 규칙이 12월 기준이다")
-    void fillAllStillDecemberOnly() {
+    @DisplayName("리츠는 채우지 않는다 — 6개월·3개월마다 결산해 같은 보고서 코드가 다른 기간을 뜻한다. 최신 자본은 종전대로 읽는다")
+    void reitIsNotFilled() {
         service.fillAll = true;
-        universe("023590");
-        corp("023590", "00176914");
-        nineReports("00176914");
-        responses.put("company/00176914", "{\"status\":\"000\",\"acc_mt\":\"03\"}");
+        universe("293940");
+        named("293940", "신한알파리츠");
+        corp("293940", "01262345");
+        nineReports("01262345");
+        responses.put("company/01262345", "{\"status\":\"000\",\"acc_mt\":\"03\"}");
 
         DartControllingFinancialService.Summary s = service.collect();
 
         assertThat(s.fillStocks()).isZero();
         assertThat(quarters).isEmpty();
+        assertThat(savedRow(2026, "11012").getTotalEquity()).isEqualByComparingTo("50000");
     }
 
     @Test
@@ -458,6 +488,11 @@ class DartControllingFinancialServiceTest {
         int callsBefore = calls.size();
         service.catchUpOnStartup();
         assertThat(calls).hasSize(callsBefore);
+    }
+
+    /** 최근 수집일 재무 행의 종목명 — 리츠를 가려내는 데 쓴다. */
+    private void named(String stock, String name) {
+        when(financialRepo.findLatestStockNames()).thenReturn(List.<Object[]>of(new Object[]{stock, name}));
     }
 
     private void corp(String stock, String corp) {
@@ -525,7 +560,7 @@ class DartControllingFinancialServiceTest {
         assertThat(s.ok()).isEqualTo(2);
         assertThat(s.abortReason()).isNull();
         // 저장된 두 건으로 TTM 이 나온다
-        assertThat(ControllingEarnings.ttm(saved.stream().map(DartControllingFinancial::toReport).toList(),
+        assertThat(ControllingEarnings.ttm(saved.stream().map(r -> r.toReport(12)).toList(),
                 "12", LocalDate.of(2026, 9, 30)).netIncome()).isEqualByComparingTo("7488.20");
     }
 

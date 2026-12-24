@@ -44,7 +44,7 @@ public class DartControllingFinancial {
     @Column(nullable = false, length = 8)
     private String corpCode;
 
-    /** 사업연도. */
+    /** DART 표기 연도({@code bsns_year}) — 그 보고서 기간이 끝난 해. 회계연도로는 {@link #key} 가 옮긴다. */
     @Column(nullable = false)
     private Integer bsnsYear;
 
@@ -138,20 +138,21 @@ public class DartControllingFinancial {
     @Column(nullable = false)
     private LocalDateTime collectedAt;
 
-    ControllingEarnings.ReportKey key() {
-        return new ControllingEarnings.ReportKey(bsnsYear, ControllingEarnings.ReportCode.of(reprtCode));
+    /** 이 보고서의 키 — {@code fiscalMonth} 는 {@link DartCompany#annualCycleMonth}, 그것을 모르는 회사는 12(DART 표기 그대로). */
+    ControllingEarnings.ReportKey key(int fiscalMonth) {
+        return ControllingEarnings.ReportKey.ofDart(bsnsYear, ControllingEarnings.ReportCode.of(reprtCode), fiscalMonth);
     }
 
     /** TTM 계산 입력으로. */
-    public ControllingEarnings.Report toReport() {
-        return new ControllingEarnings.Report(key(), fsDiv, ctrlNetIncome, ctrlNetIncomePrev, ctrlEquity, filedOn,
+    public ControllingEarnings.Report toReport(int fiscalMonth) {
+        return new ControllingEarnings.Report(key(fiscalMonth), fsDiv, ctrlNetIncome, ctrlNetIncomePrev, ctrlEquity, filedOn,
                 new ControllingEarnings.Totals(revenue, operatingProfit, totalNetIncome),
                 new ControllingEarnings.Totals(revenuePrev, operatingProfitPrev, totalNetIncomePrev));
     }
 
     /** 개별 분기 환산 입력으로 — 순이익은 비지배 포함(KIS 분기 원본의 thtr_ntin 과 같은 정의). */
-    DartQuarterly.Statement toStatement() {
-        return new DartQuarterly.Statement(key(), fsDiv, revenue, operatingProfit, totalNetIncome,
+    DartQuarterly.Statement toStatement(ControllingEarnings.ReportKey key) {
+        return new DartQuarterly.Statement(key, fsDiv, revenue, operatingProfit, totalNetIncome,
                 revenueQ, operatingProfitQ, totalNetIncomeQ);
     }
 }
