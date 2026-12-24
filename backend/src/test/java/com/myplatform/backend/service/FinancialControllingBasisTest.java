@@ -137,6 +137,20 @@ class FinancialControllingBasisTest {
     }
 
     @Test
+    @DisplayName("비지배지분이 30% 안쪽이면 종전대로 연결 순이익 PER 을 쓴다 — 성우하이텍(19%)처럼 차이가 작은 곳까지 비우지 않는다")
+    void smallMinorityKeepsConsolidatedPer() {
+        kisTtm(true);
+        fiscalMonth("12");
+        when(dartRepo.findByStockCodeAndStatus(eq("023590"), eq(DartControllingFinancial.STATUS_OK))).thenReturn(List.of(
+                report(2026, "11012", null, null, "68040", LocalDate.now().minusDays(47))));   // 84,000 의 81%
+
+        assertThat(collector.collectStockFinancialDataSimple("023590")).isTrue();
+
+        assertThat(today.getPer()).isEqualByComparingTo("0.9");
+        assertThat(today.getPerBasis()).isEqualTo("CONSOL");
+    }
+
+    @Test
     @DisplayName("KIS TTM 도 없으면 현재가 API 값(지배주주 연간) — 기준 KIS")
     void withoutTtmUsesKisAnnual() {
         kisTtm(false);
@@ -149,14 +163,15 @@ class FinancialControllingBasisTest {
     }
 
     @Test
-    @DisplayName("직전 사업보고서가 없으면 순이익은 모른다 — PER 은 종전, PBR 만 지배지분 자본으로")
+    @DisplayName("직전 사업보고서가 없으면 순이익은 모른다 — 비지배지분이 자본의 54%라 연결 순이익 PER 0.9 도 쓰지 않는다(§4c.68), PBR 만 지배지분 자본으로")
     void equityOnly() {
         kisTtm(true);
         dartReports(false);
 
         assertThat(collector.collectStockFinancialDataSimple("023590")).isTrue();
 
-        assertThat(today.getPer()).isEqualByComparingTo("0.9");
+        assertThat(today.getPer()).as("다른 주주 몫까지 든 순이익이라 이 주식의 PER 이 아니다").isNull();
+        assertThat(today.getEps()).isNull();
         assertThat(today.getPerBasis()).isEqualTo("CONSOL");
         assertThat(today.getPbr()).isEqualByComparingTo("0.41");
         assertThat(today.getRoe()).as("순이익 정의가 연결이면 ROE 도 연결 기준 그대로(분자·분모를 섞지 않는다)")
@@ -164,7 +179,7 @@ class FinancialControllingBasisTest {
     }
 
     @Test
-    @DisplayName("12월 결산이 아니면 순이익은 DART 로 만들지 않는다 — PER 은 종전(CONSOL), PBR 만 지배지분 자본으로")
+    @DisplayName("12월 결산이 아니면 순이익은 DART 로 만들지 않는다 — 비지배지분이 크면 PER 은 모르고, PBR 만 지배지분 자본으로")
     void nonDecemberFiscalYearKeepsConsolidatedPer() {
         kisTtm(true);
         dartReports(true);
@@ -172,7 +187,7 @@ class FinancialControllingBasisTest {
 
         assertThat(collector.collectStockFinancialDataSimple("023590")).isTrue();
 
-        assertThat(today.getPer()).isEqualByComparingTo("0.9");
+        assertThat(today.getPer()).isNull();
         assertThat(today.getPerBasis()).isEqualTo("CONSOL");
         assertThat(today.getPbr()).as("지배지분 자본은 시점 값이라 결산월과 무관").isEqualByComparingTo("0.41");
     }

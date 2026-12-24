@@ -323,6 +323,14 @@ public class StockFinancialDataCollector {
     }
 
 
+    /** 연결 순이익을 이 주식의 이익으로 볼 수 없을 만큼 비지배지분이 큰가 — 자본총계의 30% 넘게(§4c.68). 어느 쪽이든 모르면 판단하지 않는다. */
+    private static final BigDecimal MAX_MINORITY_SHARE = new BigDecimal("0.30");
+
+    static boolean minorityHeavy(BigDecimal ctrlEquity, BigDecimal totalEquity) {
+        if (ctrlEquity == null || totalEquity == null || ctrlEquity.signum() <= 0 || totalEquity.signum() <= 0) return false;
+        return totalEquity.subtract(ctrlEquity).compareTo(totalEquity.multiply(MAX_MINORITY_SHARE)) > 0;
+    }
+
     /**
      * 저장된 오늘 행의 영업이익·순이익이 지금 규칙의 최근 4분기와 다른가(§4c.67) — 규칙을 바꾼 배포 직후에만 다르고, 다시 계산하면 같아진다.
      * DART 로 최근 4분기를 만들 수 없는 종목은 견줄 값이 없으니 false.
@@ -745,6 +753,15 @@ public class StockFinancialDataCollector {
                         }
                     }
                 }
+            }
+            // ★ 지배주주 순이익은 모르는데 비지배지분이 크면 연결 순이익으로 만든 PER·EPS 를 쓰지 않는다(2026-12-24, §4c.68) — 다른 주주 몫까지
+            //   든 이익이다. 비츠로테크는 연결 순이익 369억으로 PER 6.7 인데 지배주주 몫은 5억이다(네이버 PER 470). 비중을 곱해 지어내지 않고 모른다.
+            if ("CONSOL".equals(perBasis) && ctrl != null && minorityHeavy(ctrl.equity(), totalEquity)) {
+                eps = null;
+                per = null;
+                financialData.setEps(null);
+                financialData.setPer(null);
+                noteState("지배주주 순이익 모름 · 비지배지분 큼 — PER 모름");
             }
             // ★ 신주 상장을 기다리는 종목인데 KIS 가 준 주당 값이 그대로 남았으면(DART·KIS 재무제표로 다시 만들지 못했다) 그 값이 신주를
             //   반영했는지 알 수 없다 — 모른다(§4c). 우리가 다시 만든 값은 위에서 새 객체로 바뀌어 있다.
