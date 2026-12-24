@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * 종목 재료(catalyst) 분류 — V31.
@@ -301,6 +302,11 @@ public class StockCatalystService {
         return sb.toString();
     }
 
+    /** 단건·배치 프롬프트 공통 — 주가 등락 기사는 재료가 아니다(2026-12-24). 모델이 어기면 {@link #isPriceMoveOnly} 가 거른다. */
+    private static final String PRICE_MOVE_RULE =
+            "주가가 오르내렸다는 사실만 전하는 제목(예: 'OO 5% 상승 마감', '반도체주 강세에 OO 급등')은 재료가 아니다 — "
+            + "그런 제목뿐이면 NONE. direction 은 주가 등락이 아니라 재료의 내용으로 정하라.\n";
+
     /**
      * Gemini 분류 프롬프트 고정 프리픽스(지시/JSON형식/어휘) — 변동부(종목·뉴스) 앞에 둬 프롬프트
      * 프리픽스 캐시 후보로 만든다(토큰 비용↓). ⚠ 무료 티어의 병목은 RPM(요청 수)이라 캐시는 비용만
@@ -317,7 +323,8 @@ public class StockCatalystService {
             + "\"summary\":\"한 줄 요약 (한국어, 40자 이내)\"}\n"
             + "type 의미: ORDER_WIN=수주/공급계약, EARNINGS=실적/가이던스, MNA=인수합병/지분, "
             + "NEW_BUSINESS=신사업/신제품/기술, REGULATION=규제/정책, LITIGATION=소송/제재, "
-            + "GOVERNANCE=지배구조/자사주/배당, OTHER=기타 재료, NONE=재료 없음.\n";
+            + "GOVERNANCE=지배구조/자사주/배당, OTHER=기타 재료, NONE=재료 없음.\n"
+            + PRICE_MOVE_RULE;
 
     /** Gemini 분류 프롬프트 — 고정 프리픽스 + 변동부(종목명 + 뉴스 제목 최대 5건). */
     static String buildPrompt(String stockName, List<NewsItem> news) {
@@ -340,7 +347,8 @@ public class StockCatalystService {
             + "\"summary\":\"한 줄 요약 (한국어, 40자 이내)\"}]\n"
             + "type 의미: ORDER_WIN=수주/공급계약, EARNINGS=실적/가이던스, MNA=인수합병/지분, "
             + "NEW_BUSINESS=신사업/신제품/기술, REGULATION=규제/정책, LITIGATION=소송/제재, "
-            + "GOVERNANCE=지배구조/자사주/배당, OTHER=기타 재료, NONE=재료 없음.\n";
+            + "GOVERNANCE=지배구조/자사주/배당, OTHER=기타 재료, NONE=재료 없음.\n"
+            + PRICE_MOVE_RULE;
 
     /** 배치 프롬프트 — 고정 프리픽스 + 종목별(code=…) 뉴스 블록. 순수 함수(테스트 대상). */
     static String buildBatchPrompt(Map<String, StockNews> pending) {
@@ -414,12 +422,29 @@ public class StockCatalystService {
                     : Direction.valueOf(node.path("direction").asText().trim());
             String headline = node.path("headline").asText("");
             String summary = node.path("summary").asText("");
+            if (type == CatalystType.OTHER && isPriceMoveOnly(headline, summary)) {
+                return new ParsedCatalyst(CatalystType.NONE, Direction.NONE, null, null);
+            }
             return new ParsedCatalyst(type, direction,
                     headline.isBlank() ? null : headline,
                     summary.isBlank() ? null : summary);
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static final Pattern PERCENT = Pattern.compile("\\d\\s*%");
+    private static final Pattern MOVE = Pattern.compile("오른|올라|올랐|오르|상승|급등|강세|내린|내려|내렸|하락|급락|약세|반등|마감|변동|혼조");
+    /** 제목의 'N% 상승'이 주가가 아니라 제품·업황 숫자인 경우('D램 가격 20% 상승') — 그건 재료다. */
+    private static final Pattern BUSINESS_FIGURE = Pattern.compile("가격|단가|운임|유가|환율|금리|관세|매출|이익|수출|수주|판매|생산|지분|점유율");
+
+    /**
+     * 유형을 못 붙인('기타') 재료가 주가 등락 이야기뿐인가 — 요약이 주가를 말하거나 제목이 'N% 상승·하락'이다(2026-12-24).
+     * '올랐으니 호재'는 재료가 아니다. 유형이 있는 재료(실적·수주…)에는 쓰지 않는다 — 제목에 주가가 섞여도 재료는 따로 있다.
+     */
+    static boolean isPriceMoveOnly(String headline, String summary) {
+        return (summary.contains("주가") && MOVE.matcher(summary).find())
+                || (PERCENT.matcher(headline).find() && MOVE.matcher(headline).find() && !BUSINESS_FIGURE.matcher(headline).find());
     }
 
     private static String truncate(String s, int max) {

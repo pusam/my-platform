@@ -104,6 +104,7 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 - **종목을 소개하는 텔레그램(07:30 브리핑·08:30·16:00·AI TOP PICK·월요일 실적)은 최근 위험 공시 한 줄(`RiskManagementService.recentRiskNote` — 조회 실패는 '확인하지 못했습니다')을 싣고, 저장된 값을 '현재가'·'오늘'이라 하지 않는다.** 꼬리표는 ⚠ 먼저(`messageTags`). 표시 전용. 회귀 `MorningAlertRiskNoteTest`·`StockMessageHonestyTest`·`DailyReportRoundingTest`. (§4b.9)
 - **근거 기사 링크(V53, 2026-08-20)**: 분류 시 `resolveNewsLink` 결과를 `stock_catalyst.news_link` 에 영속 — 배지(오늘 탭·결론카드)/재료 이력에서 📰 링크로 원문 확인. **표시 전용**, 결측=null=링크 생략(§4c).
 - **최근 공시 목록(2026-08-20)**: `RecentDisclosureService` → `/api/stock/{code}/disclosures` → `RecentDisclosuresSection.vue`(종목상세) — 위험 키워드 외 일반 공시(수주/계약 등)까지 DART 뷰어 링크로 노출. **조회 실패=dataAvailable=false('공시 없음'과 구분, §4c)**. 표시 전용, 산식 미편입.
+- **주가 등락만 전한 기사는 재료가 아니다 — 유형을 못 붙인 '기타'에서 걸러 NONE 으로 둔다(`StockCatalystService.isPriceMoveOnly`).** 재료 성적의 표본 경계 12/28. 회귀 `StockCatalystServiceTest`. (§4b.10)
 - **네이버 뉴스 함정 3종** — ① 키는 compose `environment:` 에 명시 이중배선(`.env` 수정 뒤 recreate) ② `NaverSearchService.buildSearchUrl` 은 `URI` 반환(String 이면 한글 이중 인코딩 → NONE) ③ 키 없음·호출 실패면 재료를 캐시하지 않는다 — NONE 은 소스가 답한 '뉴스 없음'만. 회귀 `NaverSearchServiceTest`. (§4b.6)
 - **네이버 검색의 개발자센터 키(`NAVER_CLIENT_ID/SECRET`)는 2027-06-30 부터 막힌다 — `NAVER_HUB_CLIENT_ID/SECRET` 이 둘 다 있으면 NAVER API HUB(`naver.hub.news-url`, 헤더 `X-NCP-APIGW-API-KEY-ID`·`X-NCP-APIGW-API-KEY`)로만, 없으면 개발자센터로만(`NaverSearchService.Route`). 한 요청에 두 키를 싣거나 HUB 실패를 개발자센터로 다시 부르지 말 것.** 호출 실패(401·403·429·무응답·`items` 없는 본문)는 `SearchFailedException` — 빈 목록으로 바꾸지 말 것, 08:00 재료 워밍은 실패가 있으면 FAILED(배치 모니터). 확인 서버 안 `curl localhost:8080/api/diagnostics/naver-search`. 회귀 `NaverSearchServiceTest`·`StockCatalystServiceTest`·`CatalystWarmingServiceTest`. (§4b.8)
 - **Gemini 호출은 `GeminiService.RateLimiter`(synchronized `acquire()` + 슬롯 예약)로 전역 직렬화, 간격 4.5초 — 예전의 비원자 `enforceRateLimit`(volatile check-then-act)·2초 간격으로 되돌리지 말 것.** 모델 `gemini-2.5-flash-lite`(URL `${GEMINI_API_URL}` 로 오버라이드). 503 은 재시도로 복구, 429 는 rate 제한·호출 수 감축으로만 막는다(프롬프트 캐싱은 토큰 비용만 줄인다). (§4b.7)
@@ -319,23 +320,18 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 - 발굴 5트랙(모두 `RecommendationService` + `/api/recommendation/*` + `RecommendationDto`): 저평가 `getValueTop10`(주소 `value-top10`), 성장 `getGrowthTop10`, 낙폭과대 `getOversoldTop10`, 실적 `getEarningsTop10`, 수급 `getSmartMoneyTop10`. 프론트는 `StockTradingDashboardV2.vue` 발굴 리스트 서브탭(`discoverListTabs`/`ensureDiscoverListLoaded`).
 - 시그널 평가: 기록·집계 `SignalOutcomeService`(조건부 적중률 `getAccuracyByBand`·현재 산식 표본 `currentSample`·레거시 19:30 평가) · 교정 D+3 평가 `SignalD3EvaluationService`(게이트·화면 성적이 읽는 값)
 - 실적(어닝 서프라이즈): `EarningSurpriseService` — 입력 경로 2개(`detectFromQuarterly` 분기원본 / `detectFromDailySnapshots` 레거시 일별), 분류 산식은 `classify` 단일 출처. 분기 순수함수 `QuarterlyFinancials`, 적재 `StockFinancialDataCollector.persistQuarterlyRows`, 테이블 `stock_quarterly_financial`(V55)
-- 재료: `StockCatalystService`(V31, 네이버→Gemini→일캐시), API `/api/stock/{code}/catalyst`
 - DART 재무(V64·V69): `dartfinancial/` — 수집 `DartControllingFinancialService`(평일 21:30, 분기 `fillQuarters`), 계산 `ControllingEarnings`·`DartQuarterly`(개별 분기), 표 `dart_controlling_financial`·`dart_company`(결산월), 적용 `StockFinancialDataCollector.controllingTtm`, 읽기 `QuarterlyFinancials.usableFromStored`
 - 유튜브 참고 의견(V61, 표시 전용): `youtubeopinion/` — 등록·자막 `YoutubeOpinionAdminService`, 분석 `YoutubeOpinionAnalysisService`(규칙 `OpinionValidator`·`OpinionAggregator`·`TranscriptParser`·`StockMentionResolver`), 조회 `YoutubeOpinionQueryService`. 프론트 `YoutubeOpinion*.vue`·`utils/youtubeOpinion.js`
 - 유튜브 의견 Claude 작업자(V66): 서버 `OpinionAnalyzerSettings`(분석기 선택)·`YoutubeOpinionWorkerService`/`YoutubeOpinionWorkerController`(임대·보고), 로컬 `tools/youtube-claude-worker/`
 - 현재 산식 표본(화면 성적·게이트 단일 출처): `SignalSampleBoundary`(시작일·잠정/확정) → `SignalOutcomeService.currentSample`/`correctedView`/`currentTrackAggregates`/`currentMfeMae`. 투자자 일별 확정 판정 `InvestorDailyConfirmation`
 - 수급 확정치(V70): `InvestorFinalDataService`(16:15·18:10, 순위 재구성) · 파서·순위 `InvestorFinalRows`(순수) · 표 `investor_stock_daily` · 순위 행 기준 `investor_daily_trade.data_basis`
-- 공매도(거래 비중, 표시 전용): `shortselling/` — 수집·조회 `ShortSellingTradeService`(KIS 상위종목·일별추이), 파서 `ShortSaleRows`(순수), 표 `short_selling_trade`(V67), API `/api/short-selling/**`. 화면 `InvestorAnalysisPage.vue` 공매도 탭
-- 모닝브리핑+재료워밍: `MorningBriefingService`
+- 공매도(거래 비중, 표시 전용): `shortselling/` — 수집·조회 `ShortSellingTradeService`(KIS 상위종목·일별추이), 파서 `ShortSaleRows`(순수), 표 `short_selling_trade`(V67)
 - 체결강도: `ScalpingAnalysisService` (ccnl 폴백 `getCcnlVolumePower`), 게이지: `VolumePowerGauge.vue`
 - 시장 폭·ADR: `MarketBreadth`(순수) → `MarketTimingService`(수집 16:30·화면·이력), 관제실 규칙 ⑮. 매매 사유 이름 `TradeReasonLabels`, 화면 이름표 `frontend/src/utils/marketDataLabels.js`
-- 시장 국면(V32): python `regime_service.py` ↔ Java `MarketRegimeClient`
 - 차트기법 신호(미검증 베타): python 지표 `app/indicators/*` + `chart_pattern_service.py`/`sector_strength_service.py` + `routers/chart_patterns.py`. Java `ChartPatternClient`/`ChartSignalRanker`/`ChartSignalController`. 프론트는 §ia.4
-- 봇: `AutoTradingBotService`, 성과: `BotPerformanceService`
 - 봇 성적 게이트(⑧): 판정 `controlroom/BotGateRules`(순수), 입력 `BotTradeOutcomes`(순수), 조립 `BotPerformanceService.trustGateSummary` → 관제실 `ControlRoomSnapshotService.botGate`·주간 텔레그램 `SignalWeeklyReportService.gateSection`
 - 봇 실주문: `RealTradeService`(체결확인 `confirmFill`/`resolveFill`, KIS주문성공+DB실패→killswitch), 재시작 정합성 `AutoTradingBotService.reconcilePositionsWithKis`/`computeReconciliation`
 - 인증: `JwtAuthenticationFilter`·`JwtTokenProvider`(jwt-redis 모듈), `AuthController`/`AuthService`, 프론트 `utils/auth.js`·`utils/api.js`·`main.js`(라우터 가드)
-- 스케줄: `SchedulingConfig`, 락: `SchedulerLockService`
 - 판정 관제실: `controlroom/`(`ControlRoomSnapshotService`·`CrewOrchestrationService`·`CrewPrompts`), 프론트 `views/ControlRoomView.vue`+`components/controlroom/`
 - 프론트 시간대 판정: `StockTradingDashboardV2.vue` 의 `currentPhaseKey`(장 시작 `tradingStartsAt`·휴장 `marketClosedToday` 는 서버 값)
 - 종목상세 주가 차트: **lightweight-charts 렌더러 `components/v2/HtsChart.vue`**. 시리즈 변환 순수함수 `utils/htsChartData.js`(일봉 date/분봉 KST epoch time 규약). 데이터/계산 계층은 `composables/useChartCalculations.js`(채널·꼬리는 `utils/trendChannel.js`·`utils/candleAnatomy.js`, 백엔드 `TrendChannelCalculator`·V49 스냅샷과 산식 동기 — 변경 시 화면↔보드↔검증 어긋남). 당일 분봉('1일' 탭)=`IntradayChartService`(`/api/stock/{code}/intraday-candles`).

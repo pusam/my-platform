@@ -11,6 +11,8 @@ import com.myplatform.backend.service.StockCatalystService.StockRef;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
@@ -18,6 +20,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -307,6 +310,56 @@ class StockCatalystServiceTest {
         assertThat(result).isNotNull();
         assertThat(result.getCatalystType()).isEqualTo(CatalystType.EARNINGS);
         verify(repository).save(any(StockCatalyst.class));
+    }
+
+    private static String reply(String type, String direction, String headline, String summary) {
+        return "{\"type\":\"" + type + "\",\"direction\":\"" + direction + "\",\"headline\":\"" + headline
+                + "\",\"summary\":\"" + summary + "\"}";
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {   // 운영에서 '기타 호재·악재' 배지로 보이던 것(10/15~12/24, '기타' 170건 중 34건)
+            "POSITIVE|한양디지텍 16일 12.28% 오른 2만2400원 마감|주가 상승",
+            "POSITIVE|[특징주] 한양디지텍, 반도체 대형주 반등 속 소부장 강세에 14%대 급등|반도체 소부장 강세에 따른 주가 급등",
+            "NEGATIVE|엑시콘 8%대 하락…CXL 관련주 혼조, 파두·오킨스전자 상승|CXL 관련주 혼조 속 엑시콘 주가 하락",
+            "POSITIVE|하나금융지주 2%대 상승…증권·은행주 대체로 올라|금융주 상승세",
+            "NEGATIVE|[속보] 뉴욕증시 나스닥 2.20% 급락…다우·S&P500·러셀2000 동반 하락|뉴욕증시 급락에 러셀2000 동반 하락",
+            "NEGATIVE|거래 재개한 피델릭스, 3,800원까지 하락…고점과 650원 차|거래 재개 후 주가 하락세 지속"})
+    @DisplayName("재현: 주가가 오르내렸다는 기사는 재료가 아니다 — '올랐으니 호재'라고 보이지 않는다")
+    void priceMoveIsNotACatalyst(String direction, String headline, String summary) {
+        ParsedCatalyst single = StockCatalystService.parseCatalystResponse(reply("OTHER", direction, headline, summary));
+        ParsedCatalyst batch = StockCatalystService.parseBatchResponse(
+                "[" + reply("OTHER", direction, headline, summary).replace("{\"type", "{\"code\":\"078350\",\"type") + "]", Set.of("078350")).get("078350");
+
+        for (ParsedCatalyst p : List.of(single, batch)) {
+            assertThat(p.type()).isEqualTo(CatalystType.NONE);
+            assertThat(p.direction()).isEqualTo(Direction.NONE);
+            assertThat(p.headline()).isNull();
+            assertThat(p.summary()).isNull();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "OTHER|D램 고정거래가격 20% 상승…내년까지 공급 부족|D램 가격 상승 수혜",
+            "OTHER|SK하이닉스, AI·반도체 펀드에 13조4천억원 출자…내년 분할 집행|AI·반도체 펀드 출자",
+            "EARNINGS|티엘비 4만8000원, 장중 6.67% 상승…3분기 영업이익 166억원|3분기 영업이익 166억원 달성, 주가 상승"})
+    @DisplayName("재료가 적힌 기사는 그대로다 — 유형이 있는 것은 주가 이야기가 섞여도 둔다")
+    void realCatalystStays(String type, String headline, String summary) {
+        ParsedCatalyst p = StockCatalystService.parseCatalystResponse(reply(type, "POSITIVE", headline, summary));
+
+        assertThat(p.type()).isEqualTo(CatalystType.valueOf(type));
+        assertThat(p.headline()).isEqualTo(headline);
+    }
+
+    @Test
+    @DisplayName("모델에게도 말한다 — 주가 등락만 전하는 제목은 NONE, 방향은 주가가 아니라 재료의 내용으로")
+    void promptsSayPriceMovesAreNotCatalysts() {
+        String single = StockCatalystService.buildPrompt("삼성전자", List.of());
+        String batch = StockCatalystService.buildBatchPrompt(Map.of());
+
+        assertThat(single).contains("오르내렸다는 사실만 전하는 제목").contains("주가 등락이 아니라");
+        assertThat(batch).contains("오르내렸다는 사실만 전하는 제목").contains("주가 등락이 아니라");
     }
 
     @Test
