@@ -25,6 +25,13 @@ class StockChartWarmServiceTest {
     }
 
     @Test
+    @DisplayName("재현: 새 형식 종목코드(글자가 든 6자리)도 미리 받는다")
+    void selectWarmTargets_newFormatCode() {
+        assertThat(StockChartWarmService.selectWarmTargets(List.of("0091L0", "finance"), List.of("0126Z0"), 10))
+                .containsExactly("0091L0", "0126Z0");
+    }
+
+    @Test
     @DisplayName("selectWarmTargets — 상한 적용(관심종목 우선 채움), cap<=0 은 기본 20")
     void selectWarmTargets_cap() {
         List<String> watch = List.of("000001", "000002", "000003");

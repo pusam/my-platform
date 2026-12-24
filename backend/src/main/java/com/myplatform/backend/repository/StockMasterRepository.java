@@ -24,12 +24,15 @@ public interface StockMasterRepository extends JpaRepository<StockMaster, String
      * ("수집할 종목이 없습니다. 먼저 기본 재무 데이터를 수집하세요.").
      *
      * <p>ETF·KONEX 는 뺀다 — 재무제표 비교 대상이 아니고 수집 시간만 먹는다.
-     * 6자리 숫자 코드만 통과시켜 크롤 잔재 같은 비정형 코드를 거른다.
+     * 6자리 영숫자 코드만 통과시켜 크롤 잔재 같은 비정형 코드를 거른다({@code StockCodeFormat} 과 같은 규칙) — 숫자만 받던 동안
+     * 새 형식 코드(0091L0 …)의 신규 상장사가 통째로 빠져 있었다(2026-12-24 — 79종목 중 74종목).
+     *
+     * <p>무작위 대조군({@code ControlGroupService})도 이 목록 안에서만 뽑는다 — ETF·ETN 은 추천에 나올 수 없다.
      */
     @Query(value = "SELECT stock_code FROM stock_master "
             + "WHERE is_active = 1 "
             + "  AND market IN ('KOSPI', 'KOSDAQ') "
-            + "  AND stock_code REGEXP '^[0-9]{6}$' "
+            + "  AND stock_code REGEXP '^[0-9A-Z]{6}$' "
             + "ORDER BY stock_code", nativeQuery = true)
     List<String> findActiveEquityCodes();
 

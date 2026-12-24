@@ -118,7 +118,7 @@ public class StockChartWarmService {
     }
 
     private static boolean isValidCode(String c) {
-        return c != null && c.matches("\\d{6}");
+        return com.myplatform.backend.util.StockCodeFormat.isValid(c);
     }
 
     private static List<String> safe(List<String> l) {

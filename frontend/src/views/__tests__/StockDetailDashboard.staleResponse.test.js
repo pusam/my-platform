@@ -36,7 +36,7 @@ vi.mock('../../utils/api', async (importOriginal) => {
 })
 vi.mock('../../utils/toast', () => ({ toast: { error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() } }))
 
-import { stockDetailAPI, quantTaAPI } from '../../utils/api'
+import { stockAPI, stockDetailAPI, quantTaAPI } from '../../utils/api'
 import StockDetailDashboard from '../StockDetailDashboard.vue'
 
 const A = '900001'
@@ -91,6 +91,25 @@ describe('StockDetailDashboard — 종목 전환 뒤 늦게 온 이전 종목 �
 
     expect(w.find('.stock-name').text()).toBe('B회사')
     expect(w.find('.current-price').text()).toContain('2,000')
+  })
+
+  it('재현: 새 형식 종목코드(0091L0)는 이름 검색을 거치지 않고 바로 연다 — 숫자만 코드로 보면 검색이 실패할 때 화면이 안 열린다', async () => {
+    stockDetailAPI.getQuick.mockImplementation(NEVER)
+    h.route.params.stockCode = '0091L0'
+    mountDetail()
+    await flushPromises()
+
+    expect(stockAPI.searchStocks).not.toHaveBeenCalled()
+    expect(stockDetailAPI.getQuick).toHaveBeenCalledWith('0091L0')
+  })
+
+  it('영문 여섯 글자 회사 이름(SIMPAC)은 코드가 아니라 이름으로 찾는다', async () => {
+    stockDetailAPI.getQuick.mockImplementation(NEVER)
+    h.route.params.stockCode = 'SIMPAC'
+    mountDetail()
+    await flushPromises()
+
+    expect(stockAPI.searchStocks).toHaveBeenCalledWith('SIMPAC')
   })
 
   it('재현: 이전 종목의 진단(2단계)이 늦게 와도 새 종목 진단 점수를 덮지 않는다', async () => {

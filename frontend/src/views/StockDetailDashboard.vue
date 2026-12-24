@@ -1217,8 +1217,8 @@ const searchStock = async () => {
     let code = searchQuery.value.trim();
     let searchedName = null;
 
-    // 6자리 숫자 코드가 아닌 경우 (종목명으로 검색)
-    if (!/^\d{6}$/.test(code)) {
+    // 종목코드가 아닌 경우 (종목명으로 검색) — 새 형식 코드는 글자가 든다(0091L0). 첫 자리는 늘 숫자라 영문 이름(SIMPAC)과 안 겹친다
+    if (!/^\d[0-9A-Z]{5}$/.test(code)) {
       // 1. 로컬 매핑에서 먼저 확인
       if (STOCK_MAP[code]) {
         searchedName = code;
