@@ -60,6 +60,10 @@ public class EarningSurpriseService {
     @Autowired(required = false)
     DartCompanyRepository dartCompanyRepository;
 
+    /** 이름을 올린 종목의 최근 위험 공시 한 줄(§4b.9, 2026-12-24) — 표시 전용. 없으면(단위 테스트) 붙이지 않는다. */
+    @Autowired(required = false)
+    private RiskManagementService riskManagementService;
+
     java.time.Clock clock = java.time.Clock.systemDefaultZone();
 
     /**
@@ -512,6 +516,18 @@ public class EarningSurpriseService {
                 .setScale(1, RoundingMode.HALF_UP);
     }
 
+    private static final DateTimeFormatter QUARTER_MONTH = DateTimeFormatter.ofPattern("yyyy.MM");
+
+    /**
+     * 어느 분기를 무엇과 견준 값인가 — 분기 실적은 석 달에 한 번 바뀌어 이 알림은 같은 값을 매주 다시 보낸다. 적지 않으면 지난주에 새로
+     * 나온 실적으로 읽힌다(2026-12-24). 분기를 모르면 null(줄을 만들지 않는다). 순수.
+     */
+    private static String quarterBasis(EarningSurpriseDto s) {
+        if (s.getLatestReportDate() == null || s.getPreviousReportDate() == null) return null;
+        return String.format("%s 분기 · 직전 분기(%s) 대비",
+                QUARTER_MONTH.format(s.getLatestReportDate()), QUARTER_MONTH.format(s.getPreviousReportDate()));
+    }
+
     /**
      * 어닝 서프라이즈 텔레그램 알림
      */
@@ -540,7 +556,13 @@ public class EarningSurpriseService {
             String typeEmoji = s.getSurpriseType() == SurpriseType.TURNAROUND ? "\uD83D\uDD04" : "\uD83D\uDCC8";
             sb.append(String.format("%s <b>%d. %s</b> (%s)\n",
                     typeEmoji, idx++, s.getStockName(), s.getStockCode()));
+            if (riskManagementService != null) {
+                sb.append(TelegramNotificationService.riskLine(
+                        riskManagementService.recentRiskNote(s.getStockCode(), s.getStockName())));
+            }
             sb.append(String.format("   %s\n", s.getSummary()));
+            String basis = quarterBasis(s);
+            if (basis != null) sb.append("   ").append(basis).append("\n");
 
             if (s.getRevenueChangeRate() != null) {
                 sb.append(String.format("   매출 변화: %+.1f%%\n", s.getRevenueChangeRate()));

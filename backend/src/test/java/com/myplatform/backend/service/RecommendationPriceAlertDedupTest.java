@@ -62,7 +62,7 @@ class RecommendationPriceAlertDedupTest {
         rate(CODE, "6.2");
         bootedServer().checkRecommendationPriceTargets();
         assertThat(sent()).hasSize(1);
-        assertThat(sent().get(0)).contains("수익 도달 (+5%)", NAME, CODE);
+        assertThat(sent().get(0)).contains("전일 대비 +5% 도달", NAME, CODE);
 
         bootedServer().checkRecommendationPriceTargets();   // 배포로 서버가 다시 떴다 — 메모리는 비었다
 
@@ -78,7 +78,7 @@ class RecommendationPriceAlertDedupTest {
         rate(CODE, "12.4");
         server.checkRecommendationPriceTargets();
         assertThat(sent()).hasSize(1);
-        assertThat(sent().get(0)).contains("수익 도달 (+10%)");
+        assertThat(sent().get(0)).contains("전일 대비 +10% 도달");
 
         server.checkRecommendationPriceTargets();            // 5분 뒤 — 여전히 +12%
         rate(CODE, "6.0");
@@ -94,7 +94,7 @@ class RecommendationPriceAlertDedupTest {
         rate(CODE, "-6.1");
         server.checkRecommendationPriceTargets();
         assertThat(sent()).hasSize(1);
-        assertThat(sent().get(0)).contains("손실 도달 (-5%)");
+        assertThat(sent().get(0)).contains("전일 대비 -5% 도달");
 
         server.checkRecommendationPriceTargets();
         rate(CODE, "-3.4");
@@ -130,8 +130,8 @@ class RecommendationPriceAlertDedupTest {
         afterRestart.checkRecommendationPriceTargets();
 
         assertThat(sent()).hasSize(2);
-        assertThat(sent().get(0)).contains("수익 도달 (+5%)");
-        assertThat(sent().get(1)).contains("수익 도달 (+10%)");
+        assertThat(sent().get(0)).contains("전일 대비 +5% 도달");
+        assertThat(sent().get(1)).contains("전일 대비 +10% 도달");
 
         rate(CODE, "-3.2");
         afterRestart.checkRecommendationPriceTargets();
@@ -140,8 +140,8 @@ class RecommendationPriceAlertDedupTest {
         afterRestart.checkRecommendationPriceTargets();
 
         assertThat(sent()).hasSize(4);
-        assertThat(sent().get(2)).contains("손실 도달 (-3%)");
-        assertThat(sent().get(3)).contains("손실 도달 (-5%)");
+        assertThat(sent().get(2)).contains("전일 대비 -3% 도달");
+        assertThat(sent().get(3)).contains("전일 대비 -5% 도달");
     }
 
     @Test

@@ -575,8 +575,8 @@ public class RecommendationService {
 
     /**
      * 매수 후보(TOP5)의 가격 도달 알림 (장중 5분 간격)
-     * - 추천 종목이 +5%/+10% 도달 시 → 익절/모멘텀 신호
-     * - 추천 종목이 -3%/-5% 도달 시 → 손절/진입 재검토 신호
+     * - 추천 종목이 전일 대비 +5%/+10% 도달 시 → 익절/모멘텀 신호(산 값 대비가 아니다)
+     * - 추천 종목이 전일 대비 -3%/-5% 도달 시 → 손절/진입 재검토 신호
      * - 종목별로 임계점별 일 1회만 발송 (재발송 방지) — 서버가 재시작해도({@link #PRICE_ALERT_CACHE}, 2026-12-22)
      * - 한 번에 +10% 에 닿았으면 '+10%' 한 통뿐이다 — 더 약한 임계(+5%)도 보낸 것으로 적는다({@link #markReached}, 2026-12-22)
      */
@@ -691,9 +691,21 @@ public class RecommendationService {
                 alerted.stream().sorted().collect(Collectors.toList()), PRICE_ALERT_TTL);
     }
 
+    /**
+     * 알림에 싣는 꼬리표 — ⚠ 는 앞에 놓고 하나도 자르지 않는다(화면 {@code utils/stockFormat.cardTags} 와 같은 규칙, 2026-12-24).
+     * 앞에서 셋만 실었더니 맨 뒤에 붙는 '⚠리스크공시'가 빠졌다. 순수.
+     */
+    static String messageTags(List<String> tags, int max) {
+        if (tags == null) return "";
+        List<String> warn = tags.stream().filter(t -> t.startsWith("⚠")).toList();
+        return java.util.stream.Stream.concat(warn.stream(),
+                        tags.stream().filter(t -> !t.startsWith("⚠")).limit(Math.max(0, max - warn.size())))
+                .collect(Collectors.joining("/"));
+    }
+
     private void sendPriceAlert(RecommendationDto rec, StockPriceDto live, double threshold, boolean isUp) {
         String emoji = isUp ? (threshold >= 10 ? "🚀" : "📈") : (threshold <= -5 ? "🔻" : "⚠️");
-        String label = isUp ? "수익" : "손실";
+        // 등락률은 전일 종가 대비다 — '수익/손실 도달'이라 적으면 추천받아 산 값에서 그만큼 번 것처럼 읽힌다(2026-12-24)
         String thLabel = (threshold > 0 ? "+" : "") + (int) threshold + "%";
         String currentRate = live.getChangeRate() != null
                 ? (live.getChangeRate().doubleValue() >= 0 ? "+" : "") + String.format("%.2f%%", live.getChangeRate().doubleValue())
@@ -702,8 +714,8 @@ public class RecommendationService {
                 ? String.format("%,d원", live.getCurrentPrice().intValue()) : "-";
 
         String tgMsg = String.format(
-                "%s <b>매수후보 %s 도달 (%s)</b>\n\n• %s (%s)\n• 현재가: %s · 등락률: %s\n• 추천점수: %d점",
-                emoji, label, thLabel,
+                "%s <b>매수후보 전일 대비 %s 도달</b>\n\n• %s (%s)\n• 현재가: %s · 전일 대비: %s\n• 추천점수: %d점",
+                emoji, thLabel,
                 rec.getStockName(), rec.getStockCode(),
                 currentPrice, currentRate, rec.getTotalScore()
         );
@@ -712,7 +724,7 @@ public class RecommendationService {
         // 앱 알림 — N명 관리자 → 1회 배치 INSERT (saveAll)
         try {
             List<User> admins = userRepository.findByRole("ADMIN");
-            String title = String.format("%s %s %s 도달", emoji, rec.getStockName(), thLabel);
+            String title = String.format("%s %s 전일 대비 %s 도달", emoji, rec.getStockName(), thLabel);
             String body = String.format("현재가 %s (%s) · 추천 %d점",
                     currentPrice, currentRate, rec.getTotalScore());
             String link = "/stock/" + rec.getStockCode();
@@ -814,9 +826,8 @@ public class RecommendationService {
                 int delta = d.getTotalScore() - prevScores.get(d.getStockCode());
                 msg.append(String.format("• %s (%s) — %d점 (Δ+%d)",
                         d.getStockName(), d.getStockCode(), d.getTotalScore(), delta));
-                if (d.getTags() != null && !d.getTags().isEmpty()) {
-                    msg.append(" · ").append(String.join("/", d.getTags().subList(0, Math.min(3, d.getTags().size()))));
-                }
+                String tags = messageTags(d.getTags(), 3);
+                if (!tags.isEmpty()) msg.append(" · ").append(tags);
                 msg.append("\n");
             }
             msg.append(String.format("\n📊 조건: Δ≥+%d & 오늘≥%d — %d종목 매칭",

@@ -51,6 +51,10 @@ public class MorningBriefingService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     MarketCalendarService marketCalendar;
 
+    /** 이름을 올린 종목의 최근 위험 공시 한 줄(§4b.9, 2026-12-24) — 표시 전용. 없으면(단위 테스트) 붙이지 않는다. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RiskManagementService riskManagementService;
+
     private static final DateTimeFormatter MONTH_DAY = DateTimeFormatter.ofPattern("MM/dd");
 
     java.time.LocalDateTime now() { return java.time.LocalDateTime.now(); }
@@ -267,7 +271,7 @@ public class MorningBriefingService {
                     if (stock.getRoe() != null) {
                         sb.append(String.format(" ROE %.1f%%", stock.getRoe()));
                     }
-                    sb.append("\n");
+                    sb.append("\n").append(riskLineOf(stock.getStockCode(), stock.getStockName()));
                 }
             } else {
                 sb.append("해당 종목 없음\n");
@@ -279,6 +283,12 @@ public class MorningBriefingService {
             sb.append("✨ <b>마법의 공식 TOP 3</b>\n");
             sb.append("조회 실패\n\n");
         }
+    }
+
+    /** 최근 위험 공시 줄 — 없으면 빈 문자열. */
+    private String riskLineOf(String stockCode, String stockName) {
+        return riskManagementService == null ? ""
+                : TelegramNotificationService.riskLine(riskManagementService.recentRiskNote(stockCode, stockName));
     }
 
     /**

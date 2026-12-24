@@ -50,6 +50,10 @@ public class AiStockAnalysisService {
     private final org.springframework.beans.factory.ObjectProvider<SignalOutcomeService> signalOutcomeProvider;
     private final MarketCalendarService marketCalendar;   // 휴장일 게이트(2026-10-07)
 
+    /** 이름을 올린 종목의 최근 위험 공시 한 줄(§4b.9, 2026-12-24) — 표시 전용. 없으면(단위 테스트) 붙이지 않는다. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RiskManagementService riskManagementService;
+
     // 분석 결과 캐시
     private volatile AiAnalysisResponseDto cachedAnalysis;
     private volatile LocalDateTime lastAnalysisTime;
@@ -925,7 +929,7 @@ public class AiStockAnalysisService {
 
             📊 <b>%s</b> (%s)
             %s
-            🎯 AI 점수: <b>%d점</b> / 의견: <b>%s</b>
+            %s🎯 AI 점수: <b>%d점</b> / 의견: <b>%s</b>
 
             📈 <b>매수 근거</b>
             • %s
@@ -940,6 +944,8 @@ public class AiStockAnalysisService {
             type,
             stock.getStockName(), stock.getStockCode(),
             priceLine(stock.getCurrentPrice(), stock.getChangeRate()),
+            riskManagementService == null ? "" : TelegramNotificationService.riskLine(
+                    riskManagementService.recentRiskNote(stock.getStockCode(), stock.getStockName())),
             stock.getTotalScore(), stock.getOpinion(),
             reasons.isEmpty() ? "분석 중" : reasons,
             stock.getAiSummary(),
