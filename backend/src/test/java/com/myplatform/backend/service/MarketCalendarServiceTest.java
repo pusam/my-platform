@@ -128,6 +128,24 @@ class MarketCalendarServiceTest {
             assertThat(svc.isMarketClosed(LocalDate.of(2026, 6, 4))).isFalse();
         }
 
+        /**
+         * 재현(2026-12-24 새해 달력 대조): 2027년 노동절(5/1)·제헌절(7/17)은 둘 다 토요일이고 정부 「2027년 월력요항」이 5/3(월)·7/19(월)을
+         * 대체공휴일로 정했는데 표에 없었다 — 그 두 날을 거래일로 보면 휴장일 날짜 행이 쌓이고 시그널 D+N 이 하루씩 어긋난다.
+         * 한 해 평일 휴장일 전체를 적어 둔다(빠뜨림·잘못 넣음을 둘 다 잡는다).
+         */
+        @Test @DisplayName("재현: 2027년 평일 휴장일 전체 — 노동절 대체(5/3)·제헌절 대체(7/19) 포함")
+        void weekdayClosures2027() {
+            java.util.List<LocalDate> closed = new java.util.ArrayList<>();
+            for (LocalDate d = LocalDate.of(2027, 1, 1); d.getYear() == 2027; d = d.plusDays(1)) {
+                if (d.getDayOfWeek().getValue() <= 5 && svc.isMarketClosed(d)) closed.add(d);
+            }
+            assertThat(closed).containsExactly(
+                    LocalDate.of(2027, 1, 1), LocalDate.of(2027, 2, 8), LocalDate.of(2027, 2, 9), LocalDate.of(2027, 3, 1),
+                    LocalDate.of(2027, 5, 3), LocalDate.of(2027, 5, 5), LocalDate.of(2027, 5, 13), LocalDate.of(2027, 7, 19),
+                    LocalDate.of(2027, 8, 16), LocalDate.of(2027, 9, 14), LocalDate.of(2027, 9, 15), LocalDate.of(2027, 9, 16),
+                    LocalDate.of(2027, 10, 4), LocalDate.of(2027, 10, 11), LocalDate.of(2027, 12, 27), LocalDate.of(2027, 12, 31));
+        }
+
         @Test @DisplayName("2026-12-31 연말 폐장일(목) → 휴장")
         void yearEndClosure2026() {
             assertThat(svc.isMarketClosed(LocalDate.of(2026, 12, 31))).isTrue();

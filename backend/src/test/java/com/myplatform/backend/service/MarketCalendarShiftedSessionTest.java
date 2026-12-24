@@ -21,6 +21,10 @@ class MarketCalendarShiftedSessionTest {
     private static final LocalDate CSAT = LocalDate.of(2026, 11, 19);
     private static final LocalDate DAY_BEFORE = LocalDate.of(2026, 11, 18);
 
+    /** 연초 개장일 — 늦게 열고 평소대로 닫는다(KRX 공지 2026-12-17). */
+    private static final LocalDate NEW_YEAR_OPEN = LocalDate.of(2027, 1, 4);
+    private static final LocalDate LAST_OF_2026 = LocalDate.of(2026, 12, 30);
+
     private final MarketCalendarService calendar = new MarketCalendarService();
 
     @Test
@@ -87,6 +91,25 @@ class MarketCalendarShiftedSessionTest {
     void indexSessionStartsAtTheLateOpen() {
         assertThat(MarketTimingService.indexSessionDate(CSAT.atTime(9, 30), calendar)).isEqualTo(DAY_BEFORE);
         assertThat(MarketTimingService.indexSessionDate(CSAT.atTime(10, 0), calendar)).isEqualTo(CSAT);
+    }
+
+    @Test
+    @DisplayName("재현: 연초 개장일(2027-01-04)은 10:00 에 열고 평소대로 닫는다 — 09시대를 장중으로 보지 않는다")
+    void newYearOpensAtTenAndClosesAsUsual() {
+        assertThat(calendar.marketOpenOf(NEW_YEAR_OPEN)).isEqualTo(LocalTime.of(10, 0));
+        assertThat(calendar.tradingStartOf(NEW_YEAR_OPEN)).isEqualTo(LocalTime.of(10, 0));   // NXT 도 프리마켓이 없다
+        assertThat(calendar.marketCloseOf(NEW_YEAR_OPEN)).isEqualTo(MarketCalendarService.MARKET_CLOSE);
+        assertThat(calendar.closesLate(NEW_YEAR_OPEN)).isFalse();                            // 15:50 수집·15:38 재무는 평소대로 돈다
+
+        assertThat(calendar.isRegularSession(NEW_YEAR_OPEN, LocalTime.of(9, 30))).isFalse();
+        assertThat(calendar.isRegularSession(NEW_YEAR_OPEN, LocalTime.of(10, 0))).isTrue();
+        assertThat(calendar.isRegularSession(NEW_YEAR_OPEN, LocalTime.of(15, 40))).isTrue();
+
+        // 09:30 의 지수 값은 작년 마지막 거래일(12/30) 것이다 — 12/31 은 폐장, 1/1~3 은 휴일
+        assertThat(MarketTimingService.indexSessionDate(NEW_YEAR_OPEN.atTime(9, 30), calendar)).isEqualTo(LAST_OF_2026);
+        assertThat(MarketTimingService.indexSessionDate(NEW_YEAR_OPEN.atTime(10, 0), calendar)).isEqualTo(NEW_YEAR_OPEN);
+        assertThat(calendar.lastClosedTradingDay(NEW_YEAR_OPEN.atTime(15, 0))).isEqualTo(LAST_OF_2026);
+        assertThat(calendar.marketOpenOf(NEW_YEAR_OPEN.plusDays(1))).isEqualTo(MarketCalendarService.MARKET_OPEN);
     }
 
     @Test

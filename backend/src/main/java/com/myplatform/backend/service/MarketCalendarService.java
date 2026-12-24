@@ -28,14 +28,19 @@ public class MarketCalendarService {
     public static final LocalTime MARKET_CLOSE = LocalTime.of(15, 40);
 
     /**
-     * 장이 늦게 열리고 늦게 닫히는 날 — 크론은 그대로 두고 판정만 이 표를 따른다(2026-11-04). 마감은 {@link #MARKET_CLOSE} 와
-     * 같은 정의(접속매매 종료 + 10분). ⚠ 2026-11-19 수능일은 작년까지의 관례(10:00~16:30, 2025-11-13)로 넣었다 — KRX 공지가
-     * 나오면 대조할 것. 수능일은 해마다 날짜가 바뀌니 휴장일 표와 같은 주기로 갱신한다.
+     * 장이 평소와 다른 시각에 열리고 닫히는 날 — 크론은 그대로 두고 판정만 이 표를 따른다(2026-11-04). 마감은 {@link #MARKET_CLOSE} 와
+     * 같은 정의(접속매매 종료 + 10분). 해마다 날짜가 바뀌니 휴장일 표와 같은 주기로 갱신한다 — 관례로 짐작하지 말고 KRX 공지로 확인해 넣는다.
+     * <ul>
+     *   <li>2026-11-19 수능일 — 10:00~16:30(KRX 공지 2026-11-05).</li>
+     *   <li>2027-01-04 연초 개장일 — 여는 시각만 10:00, 닫는 시각은 평소대로(KRX 공지 2026-12-17). 그래서 {@link #closesLate} 가 아니고
+     *       배포 보류 창 표({@code scripts/deploy-window.sh})에도 넣지 않는다.</li>
+     * </ul>
      */
     private static final java.util.Map<LocalDate, SessionHours> SHIFTED_SESSIONS = java.util.Map.of(
-            LocalDate.of(2026, 11, 19), new SessionHours(LocalTime.of(10, 0), LocalTime.of(16, 40), LocalTime.of(10, 0)));
+            LocalDate.of(2026, 11, 19), new SessionHours(LocalTime.of(10, 0), LocalTime.of(16, 40), LocalTime.of(10, 0)),
+            LocalDate.of(2027, 1, 4), new SessionHours(LocalTime.of(10, 0), MARKET_CLOSE, LocalTime.of(10, 0)));
 
-    /** {@code tradingStart} = 그날 거래가 처음 열리는 시각(KRX·NXT 중 이른 쪽). 2026-11-19 은 NXT 프리마켓이 없어 10:00(KRX 공지 11/5). */
+    /** {@code tradingStart} = 그날 거래가 처음 열리는 시각(KRX·NXT 중 이른 쪽). 두 날 모두 NXT 프리마켓이 없어 10:00. */
     private record SessionHours(LocalTime open, LocalTime close, LocalTime tradingStart) {
     }
 
@@ -59,7 +64,7 @@ public class MarketCalendarService {
     /**
      * 대체공휴일 테이블 (2026-08-21 보강). 규칙은 결정적이라 미리 산출해 박아 둔다:
      * <ul>
-     *   <li>삼일절·어린이날·광복절·개천절·한글날·부처님오신날·성탄절 — <b>토요일·일요일</b> 또는 다른 공휴일과
+     *   <li>삼일절·어린이날·광복절·개천절·한글날·부처님오신날·성탄절·노동절·제헌절 — <b>토요일·일요일</b> 또는 다른 공휴일과
      *       겹치면 다음 첫 평일이 휴장.</li>
      *   <li><b>설·추석 연휴 — 일요일 또는 다른 공휴일과 겹칠 때만.</b> 토요일 겹침은 대체하지 않는다.
      *       ⚠ 2026-09-28 을 "추석 토요일 겹침"으로 넣었다가 <b>정상 거래일을 휴장으로</b> 처리한 실사고가 있다
@@ -84,10 +89,11 @@ public class MarketCalendarService {
             // 2026 선거일: 지방선거(6/3 수) — 임기만료 선거일은 법정공휴일이지만 날짜가 매번 달라 여기 둔다.
             //       다음 예정은 2028-04-12(총선) — 연례 갱신 때 KRX 공지로 확인 후 추가(추측으로 넣지 말 것).
             LocalDate.of(2026, 6, 3),
-            // 2027: 설 연휴 일요일 겹침(2/7)→2/9, 광복절(8/15 일)→8/16, 개천절(10/3 일)→10/4,
-            //       한글날(10/9 토)→10/11, 성탄절(12/25 토)→12/27
-            LocalDate.of(2027, 2, 9), LocalDate.of(2027, 8, 16), LocalDate.of(2027, 10, 4),
-            LocalDate.of(2027, 10, 11), LocalDate.of(2027, 12, 27)
+            // 2027: 설 연휴 일요일 겹침(2/7)→2/9, 노동절(5/1 토)→5/3, 제헌절(7/17 토)→7/19, 광복절(8/15 일)→8/16,
+            //       개천절(10/3 일)→10/4, 한글날(10/9 토)→10/11, 성탄절(12/25 토)→12/27
+            //       (2026-12-24 에 정부 「2027년 월력요항」과 하나씩 대조 — 노동절·제헌절 대체가 빠져 있었다)
+            LocalDate.of(2027, 2, 9), LocalDate.of(2027, 5, 3), LocalDate.of(2027, 7, 19), LocalDate.of(2027, 8, 16),
+            LocalDate.of(2027, 10, 4), LocalDate.of(2027, 10, 11), LocalDate.of(2027, 12, 27)
     );
 
     /**
@@ -115,8 +121,8 @@ public class MarketCalendarService {
      * 제헌절(7/17) — 2008년 공휴일에서 빠졌다가 <b>2026년부터 다시 공휴일</b>(18년 만). KRX 도 2026-07-17 휴장했다.
      * 고정 테이블({@link #KOREA_FIXED_HOLIDAYS})에 넣지 않고 연도 조건을 둔 이유: 그러면 2025년 이전 7/17 까지
      * 휴장으로 잡힌다. 누락돼 있던 동안(2026-07-17) 그날 잡이 전부 돌아 휴장일 날짜 행을 쌓았다(2026-09-28 발견).
-     * ⚠ 2027-07-17 은 토요일 — 제헌절에 대체공휴일이 적용되는지는 공지로 확인한 뒤
-     * {@link #KOREA_SUBSTITUTE_HOLIDAYS} 에 추가할 것(추측 금지 — 9/28 을 잘못 넣은 사고가 있었다).
+     * 토요일·일요일과 겹치면 대체공휴일이 붙는다 — 2027-07-17(토)의 대체 7/19(월)는 정부 월력요항으로 확인해
+     * {@link #KOREA_SUBSTITUTE_HOLIDAYS} 에 넣었다(2026-12-24).
      */
     private static final MonthDay CONSTITUTION_DAY = MonthDay.of(7, 17);
     private static final int CONSTITUTION_DAY_HOLIDAY_FROM = 2026;
