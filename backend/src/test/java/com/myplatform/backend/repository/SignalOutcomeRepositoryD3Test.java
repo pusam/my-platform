@@ -149,6 +149,26 @@ class SignalOutcomeRepositoryD3Test {
         assertThat(pending(1)).extracting(SignalOutcome::getStockCode).containsExactly("DUE");
     }
 
+    // ==================== 굳기 전에 잰 회차 찾기(2026-12-24) ====================
+
+    @Test
+    @DisplayName("findD3OkRuns — OK 행의 (D+3, 평가 시각)을 회차마다 하나로 묶고, findD3OkOfRun 은 그 회차 행만 준다")
+    void okRunsAreGroupedAndSelectable() {
+        LocalDate signal = LocalDate.of(2026, 9, 8), end = LocalDate.of(2026, 9, 11);
+        LocalDateTime saturday = LocalDateTime.of(2026, 9, 12, 13, 59, 54, 551_472_000), monday = LocalDateTime.of(2026, 9, 14, 19, 45, 20);
+        for (String c : List.of("SAT1", "SAT2")) { SignalOutcome s = insert(c, signal, "OK", saturday); s.setD3EndDate(end); repo.saveAndFlush(s); }
+        SignalOutcome later = insert("MON", signal, "OK", monday); later.setD3EndDate(end); repo.saveAndFlush(later);
+        SignalOutcome failed = insert("FAIL", signal, "FETCH_FAILED", saturday); failed.setD3EndDate(end); repo.saveAndFlush(failed);
+        SignalOutcome old = insert("OLD", signal.minusDays(60), "OK", saturday); old.setD3EndDate(end); repo.saveAndFlush(old);
+
+        List<Object[]> runs = repo.findD3OkRuns(signal.minusDays(30), "OK");
+
+        assertThat(runs).extracting(r -> r[0], r -> r[1]).containsExactlyInAnyOrder(
+                org.assertj.core.groups.Tuple.tuple(end, saturday), org.assertj.core.groups.Tuple.tuple(end, monday));
+        assertThat(repo.findD3OkOfRun(signal.minusDays(30), "OK", end, saturday)).extracting(SignalOutcome::getStockCode)
+                .containsExactly("SAT1", "SAT2");
+    }
+
     // ==================== findD3OkSince — 게이트(⑦) 입력, 2026-09-21 전환 ====================
 
     private SignalOutcome insertGateRow(String code, LocalDate date, String d3Status, String d3Pct,

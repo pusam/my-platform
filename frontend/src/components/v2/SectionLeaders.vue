@@ -38,7 +38,8 @@
       </ol>
       <p class="leaders-foot">
         순위를 매긴 {{ rankedCount }}종목 중 위 {{ items.length }}개 · 등락은 기준일 종가를 20·60거래일 전 종가와 견준 값(수정주가) ·
-        외국인+기관은 수급 확정치 표의 순매수 합이며 표에 없는 종목은 '-' 입니다
+        외국인+기관은 수급 확정치 표의 순매수 합이며 표에 없는 종목은 '-' 입니다<template v-if="!closeFinal"> ·
+        기준일 값은 저녁 시세이고 다음 거래일 아침에 정규장 종가로 다시 계산합니다</template>
       </p>
     </template>
 
@@ -76,8 +77,11 @@ export default {
     isStale() {
       return !!(this.list && this.list.stale === true)
     },
+    closeFinal() {
+      return !(this.list && this.list.closeFinal === false)
+    },
     basisLabel() {
-      return leadersBasisLabel(this.list && this.list.basisDate, this.isStale)
+      return leadersBasisLabel(this.list && this.list.basisDate, this.isStale, this.closeFinal)
     },
     netHeader() {
       return leadersNetHeader(this.list)

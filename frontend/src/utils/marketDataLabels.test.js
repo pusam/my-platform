@@ -350,6 +350,8 @@ describe('주도주·저평가 크기 이름표', () => {
     expect(leadersBasisLabel('2026-11-18')).toBe('11.18 종가 기준')
     expect(leadersBasisLabel('2026-11-18', true)).toBe('11.18 종가 기준 · 갱신 지연')
     expect(leadersBasisLabel(null)).toBe('')
+    expect(leadersBasisLabel('2026-12-18', false, false)).toBe('12.18 저녁 시세 기준')
+    expect(leadersBasisLabel('2026-12-18', false, undefined)).toBe('12.18 종가 기준')
     expect(leadersBasisLabel('어제')).toBe('')
   })
 

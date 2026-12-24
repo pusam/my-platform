@@ -43,6 +43,16 @@ describe('SectionLeaders', () => {
     recommendationAPI.getLeaders.mockReset()
   })
 
+  it('재현: 주말에 보는 금요일 목록은 종가가 아니라 저녁 시세라고 말한다', async () => {
+    const w = await mountWith(ok({ ...LIST, basisDate: '2026-12-18', closeFinal: false }))
+    expect(w.text()).toContain('12.18 저녁 시세 기준')
+    expect(w.text()).not.toContain('12.18 종가 기준')
+    expect(w.text()).toContain('다음 거래일 아침에 정규장 종가로 다시 계산합니다')
+    const monday = await mountWith(ok({ ...LIST, basisDate: '2026-12-18', closeFinal: true }))
+    expect(monday.text()).toContain('12.18 종가 기준')
+    expect(monday.text()).not.toContain('저녁 시세')
+  })
+
   it('순위·기준일·값을 보인다 — 금액은 조/억, 등락은 부호와 함께', async () => {
     const w = await mountWith(ok(LIST))
     const text = w.text()

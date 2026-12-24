@@ -295,13 +295,14 @@ export const LEADERS_LIST_BASIS = '시가총액 1조 원 이상 종목을 최근
   + '우선주·ETF 제외 · 사라는 신호가 아니며 실제 성과는 아직 검증 전입니다'
 
 /**
- * 주도주 목록의 기준 — '11.18 종가 기준'(값이 굳은 마지막 거래일). 갱신이 이틀 넘게 밀리면 '· 갱신 지연'. 기준일을 모르면 ''.
+ * 주도주 목록의 기준 — '11.18 종가 기준'. 갱신이 이틀 넘게 밀리면 '· 갱신 지연'. 기준일을 모르면 ''.
+ * 주말·휴장일에 보는 직전 거래일 값은 아직 저녁 시세(대체거래소 포함)라 '종가'라 하지 않는다(서버 closeFinal=false).
  * @param {string|null|undefined} basisDate 'YYYY-MM-DD'
  */
-export function leadersBasisLabel(basisDate, stale = false) {
+export function leadersBasisLabel(basisDate, stale = false, closeFinal = true) {
   const md = toMonthDay(basisDate)
   if (!md) return ''
-  return `${md} 종가 기준` + (stale ? ' · 갱신 지연' : '')
+  return `${md} ${closeFinal === false ? '저녁 시세' : '종가'} 기준` + (stale ? ' · 갱신 지연' : '')
 }
 
 /**

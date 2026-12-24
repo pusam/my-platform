@@ -59,6 +59,21 @@ public interface SignalOutcomeRepository extends JpaRepository<SignalOutcome, Lo
                                       @Param("fetchRetryBefore") java.time.LocalDateTime fetchRetryBefore,
                                       Pageable pageable);
 
+    /**
+     * 끝난(OK) 평가의 회차 — [D+3 날짜, 평가 시각] 쌍(2026-12-24). 한 실행은 모든 행에 같은 시각을 쓰므로 쌍은 실행 수만큼뿐이다.
+     * D+3 종가가 굳기 전에 잰 회차를 서비스가 달력으로 골라 {@link #findD3OkOfRun} 으로 그 행만 읽는다.
+     */
+    @Query("SELECT DISTINCT s.d3EndDate, s.d3EvaluatedAt FROM SignalOutcome s WHERE s.signalDate >= :from "
+            + "AND s.d3Status = :ok AND s.d3EndDate IS NOT NULL AND s.d3EvaluatedAt IS NOT NULL")
+    List<Object[]> findD3OkRuns(@Param("from") LocalDate from, @Param("ok") String ok);
+
+    /** 한 회차({@link #findD3OkRuns} 의 쌍)가 쓴 OK 행. */
+    @Query("SELECT s FROM SignalOutcome s WHERE s.signalDate >= :from AND s.d3Status = :ok "
+            + "AND s.d3EndDate = :endDate AND s.d3EvaluatedAt = :evaluatedAt ORDER BY s.id ASC")
+    List<SignalOutcome> findD3OkOfRun(@Param("from") LocalDate from, @Param("ok") String ok,
+                                      @Param("endDate") LocalDate endDate,
+                                      @Param("evaluatedAt") java.time.LocalDateTime evaluatedAt);
+
     /** 구값·교정값 비교표용 — 컷오프 이후 전 행(타입 무관, 미평가 포함). */
     @Query("SELECT s FROM SignalOutcome s WHERE s.signalDate >= :from ORDER BY s.signalDate ASC, s.id ASC")
     List<SignalOutcome> findAllSince(@Param("from") LocalDate from);

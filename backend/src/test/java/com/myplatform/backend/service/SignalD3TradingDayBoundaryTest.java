@@ -40,8 +40,8 @@ import static org.mockito.Mockito.when;
  *       정상 장마감 평가가 일주일 밀린다.</li>
  * </ul>
  *
- * <p><b>경계(2026-11-04 변경)</b>: D+3 은 <b>다음 날 08:00</b> 뒤에 평가한다({@link SignalD3EvaluationService#lastFinalTradingDay}).
- * 일봉의 '그날' 행은 장 마감 뒤에도 저녁 내내 값이 바뀌고 다음 날에야 KRX 종가가 된다 — 19:45 에 받은 값은 KRX 종가가 아니었다
+ * <p><b>경계(2026-11-04 변경, 2026-12-24 정정)</b>: D+3 은 <b>다음 거래일 08:00</b> 뒤에 평가한다({@link SignalD3EvaluationService#lastFinalTradingDay}).
+ * 일봉의 '그날' 행은 장 마감 뒤에도 저녁 내내 값이 바뀌고 다음 거래일 아침에야 KRX 종가가 된다 — 토요일·휴장일 아침엔 아직 저녁 값이다 — 19:45 에 받은 값은 KRX 종가가 아니었다
  * (10/12~11/2 평가 756행 중 86%가 확정 봉과 달랐다, 평균 오차 0.3~1.4%, 최대 7%, 수익 부호가 뒤집힌 행 39건).
  * 예: 삼성전자 11/3 — 15:39 통합 시세·다음 날 기준가·야후가 모두 219,500 인데 그날 저녁 받은 봉은 222,000.
  */
@@ -95,7 +95,8 @@ class SignalD3TradingDayBoundaryTest {
         when(kis.getIndexDailyOhlcv(any(), anyInt(), any())).thenReturn(List.of(
                 new KoreaInvestmentService.IndexOhlcvData("20260915", null, null, null, new BigDecimal("3010")),
                 new KoreaInvestmentService.IndexOhlcvData("20260916", null, null, null, new BigDecimal("3020")),
-                new KoreaInvestmentService.IndexOhlcvData("20260917", null, null, null, new BigDecimal("3030"))));
+                new KoreaInvestmentService.IndexOhlcvData("20260917", null, null, null, new BigDecimal("3030")),
+                new KoreaInvestmentService.IndexOhlcvData("20260918", null, null, null, new BigDecimal("3040"))));
 
         SignalOutcome pending = SignalOutcome.builder()
                 .signalType("BUY").stockCode("005930").stockName("삼성전자").signalDate(signalDate)
@@ -268,9 +269,26 @@ class SignalD3TradingDayBoundaryTest {
     class Holidays {
 
         @Test
-        @DisplayName("토요일 오전: 금요일이 마지막 확정일 — 금요일 D+3 행은 평가된다")
-        void saturdayUsesFridayAsSettled() {
-            // 9/14(월) 기록 → D+3 9/17(목). 9/19(토) 오전 = 9/18(금)까지 확정
+        @DisplayName("재현: 토요일엔 금요일이 D+3 인 행을 평가하지 않는다 — KIS 는 금요일 봉을 월요일 아침에야 KRX 종가로 바꾼다(11/28·12/19 부팅이 157행을 저녁 값으로 굳혔다)")
+        void saturdayDoesNotEvaluateFriday() {
+            LocalDate fri = LocalDate.of(2026, 9, 18);
+            LocalDate signal = LocalDate.of(2026, 9, 15);   // 화 → D+3 금
+            for (LocalDateTime t : List.of(fri.plusDays(1).atTime(13, 59), fri.plusDays(2).atTime(21, 0), fri.plusDays(3).atTime(7, 59))) {
+                Rig g = rig(at(t.toLocalDate(), t.toLocalTime()), signal);
+                respondWith(g, true);
+
+                var report = g.svc().run(false, 120, false);
+
+                assertThat(g.pending().getD3Status()).as("%s", t).isNull();
+                assertThat(report.notDue()).isEqualTo(1);
+                verify(g.repo(), never()).save(any());
+            }
+        }
+
+        @Test
+        @DisplayName("토요일 오전: 목요일까지 확정 — 목요일이 D+3 인 행은 평가된다")
+        void saturdayUsesThursdayAsSettled() {
+            // 9/14(월) 기록 → D+3 9/17(목). 9/19(토) 오전 = 9/17(목)까지 확정
             Rig g = rig(at(LocalDate.of(2026, 9, 19), LocalTime.of(9, 0)), SIGNAL);
             respondWith(g, true);
 
@@ -292,6 +310,90 @@ class SignalD3TradingDayBoundaryTest {
 
             assertThat(g.pending().getD3Status()).isNull();
             assertThat(report.notDue()).isEqualTo(1);
+        }
+    }
+
+    // ==================== 굳기 전에 잰 OK 행 ====================
+
+    @Nested
+    @DisplayName("값이 굳기 전에 잰 OK 행은 확정 종가로 다시 잰다(2026-12-24)")
+    class EvaluatedTooEarly {
+
+        /** 9/15(화) 기록 → D+3 9/18(금). 토요일에 저녁 종가 10,400 으로 OK 가 됐고 KRX 종가는 10,300 이다. */
+        private final LocalDate signal = LocalDate.of(2026, 9, 15);
+        private final LocalDate fri = LocalDate.of(2026, 9, 18);
+        private final LocalDateTime saturday = fri.plusDays(1).atTime(13, 59);
+
+        private Rig monday(LocalDateTime evaluatedAt, String finalClose) {
+            Rig g = rig(at(fri.plusDays(3), LocalTime.of(19, 45)), signal);
+            SignalOutcome row = g.pending();
+            row.setD3Status("OK");
+            row.setD3EndDate(fri);
+            row.setD3Close(new BigDecimal("10400"));
+            row.setD3PctChange(new BigDecimal("4.0000"));
+            row.setD3EvaluatedAt(evaluatedAt);
+            when(g.repo().findD3Pending(any(), any(), any(), any(), any(), any(), any())).thenReturn(List.of());
+            when(g.repo().findD3OkRuns(any(), any())).thenReturn(List.<Object[]>of(new Object[]{fri, evaluatedAt}));
+            when(g.repo().findD3OkOfRun(any(), any(), any(), any())).thenReturn(List.of(row));
+            List<KoreaInvestmentService.OhlcvData> bars = new ArrayList<>(List.of(
+                    bar(signal, "10000"), bar(LocalDate.of(2026, 9, 16), "10100"), bar(LocalDate.of(2026, 9, 17), "10200")));
+            if (finalClose != null) bars.add(bar(fri, finalClose));
+            when(g.analysis().collectPriceHistoryRange(any(), any(), any()))
+                    .thenReturn(new StockAnalysisService.CollectResult(false, bars, bars.size()));
+            return g;
+        }
+
+        @Test
+        @DisplayName("재현: 토요일에 저녁 값으로 굳은 행을 월요일 실행이 KRX 종가로 고친다 — OK 라고 그대로 두면 영영 틀린다")
+        void reevaluatesWithFinalClose() {
+            Rig g = monday(saturday, "10300");
+
+            g.svc().run(false, 120, false);
+
+            assertThat(g.pending().getD3Status()).isEqualTo("OK");
+            assertThat(g.pending().getD3Close()).isEqualByComparingTo("10300");
+            assertThat(g.pending().getD3PctChange()).isEqualByComparingTo("3.0000");
+            assertThat(g.pending().getD3EvaluatedAt()).isEqualTo(fri.plusDays(3).atTime(19, 45));
+            verify(g.repo()).save(g.pending());
+        }
+
+        @Test
+        @DisplayName("굳은 뒤에 잰 행은 읽지도 다시 재지도 않는다")
+        void leavesFinalRowsAlone() {
+            Rig g = monday(fri.plusDays(3).atTime(8, 0), "10300");
+
+            g.svc().run(false, 120, false);
+
+            verify(g.repo(), never()).findD3OkOfRun(any(), any(), any(), any());
+            verify(g.analysis(), never()).collectPriceHistoryRange(any(), any(), any());
+            assertThat(g.pending().getD3Close()).isEqualByComparingTo("10400");
+        }
+
+        @Test
+        @DisplayName("다시 잰 결과가 OK 가 아니면 값은 두고 시각만 남긴다 — 표본에서 빼지도, 날마다 되풀이하지도 않는다")
+        void keepsValueWhenRecheckIsNotOk() {
+            Rig g = monday(saturday, null);   // D+3 봉이 응답에 없다
+
+            g.svc().run(false, 120, false);
+
+            assertThat(g.pending().getD3Status()).isEqualTo("OK");
+            assertThat(g.pending().getD3Close()).isEqualByComparingTo("10400");
+            assertThat(g.pending().getD3EvaluatedAt()).isEqualTo(fri.plusDays(3).atTime(19, 45));
+        }
+
+        @Test
+        @DisplayName("아직 토요일이면 다시 재지 않는다 — 그때 받는 값도 저녁 값이다")
+        void waitsUntilFinal() {
+            Rig g = monday(saturday, "10300");
+            Rig sat = rig(at(fri.plusDays(1), LocalTime.of(20, 0)), signal);
+            when(sat.repo().findD3Pending(any(), any(), any(), any(), any(), any(), any())).thenReturn(List.of());
+            when(sat.repo().findD3OkRuns(any(), any())).thenReturn(List.<Object[]>of(new Object[]{fri, saturday}));
+            when(sat.repo().findD3OkOfRun(any(), any(), any(), any())).thenReturn(List.of(g.pending()));
+
+            sat.svc().run(false, 120, false);
+
+            verify(sat.analysis(), never()).collectPriceHistoryRange(any(), any(), any());
+            verify(sat.repo(), never()).save(any());
         }
     }
 
@@ -355,12 +457,24 @@ class SignalD3TradingDayBoundaryTest {
         }
 
         @Test
-        @DisplayName("주말을 건너뛴다 — 금요일 봉은 토요일 08:00 부터, 월요일 아침에도 금요일")
+        @DisplayName("재현: 금요일 봉은 월요일 08:00 부터 — 주말 내내 KIS 는 금요일 저녁 값을 준다")
         void acrossWeekend() {
+            LocalDate thu = LocalDate.of(2026, 9, 17);
             LocalDate fri = LocalDate.of(2026, 9, 18);
-            assertThat(at(fri.plusDays(1), 7, 0)).isEqualTo(LocalDate.of(2026, 9, 17));
-            assertThat(at(fri.plusDays(1), 9, 0)).isEqualTo(fri);
-            assertThat(at(fri.plusDays(3), 7, 0)).isEqualTo(fri);
+            assertThat(at(fri.plusDays(1), 7, 0)).isEqualTo(thu);
+            assertThat(at(fri.plusDays(1), 9, 0)).isEqualTo(thu);
+            assertThat(at(fri.plusDays(2), 23, 0)).isEqualTo(thu);
+            assertThat(at(fri.plusDays(3), 7, 59)).isEqualTo(thu);
+            assertThat(at(fri.plusDays(3), 8, 0)).isEqualTo(fri);
+        }
+
+        @Test
+        @DisplayName("재현: 휴장일도 같다 — 12/24(목) 봉은 성탄절이 아니라 12/28(월) 08:00 부터")
+        void acrossHoliday() {
+            LocalDate eve = LocalDate.of(2026, 12, 24);
+            assertThat(at(eve.plusDays(1), 19, 45)).isEqualTo(eve.minusDays(1));
+            assertThat(at(eve.plusDays(4), 7, 59)).isEqualTo(eve.minusDays(1));
+            assertThat(at(eve.plusDays(4), 8, 0)).isEqualTo(eve);
         }
 
         @Test

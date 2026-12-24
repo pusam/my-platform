@@ -36,10 +36,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p><b>표시 전용</b>: 추천 점수·봇·시그널 기록 어디에도 들어가지 않는다({@code LeaderIsolationTest}). '사라'는 신호가 아니고
  * 성과를 재 본 적도 없다. 규칙은 {@link LeaderRules}.
  *
- * <p><b>언제 계산하나</b>: 매일 08:20:40(보완 10:40:40). KIS 일봉의 그날 값은 저녁 내내 바뀌고 다음 날 08:00 에야 KRX 종가로 굳는다
- * ({@link SignalD3EvaluationService#lastFinalTradingDay}) — 그래서 굳은 마지막 거래일(기준일)까지로만 계산한다. 저녁에 보면 목록은
- * 전 거래일 종가 기준이다(20거래일 평균이라 하루 차이로 순위가 거의 달라지지 않는다). 주말에도 도는 까닭은 금요일 값이 토요일 아침에
- * 굳기 때문이다. 행의 날짜는 '오늘'이 아니라 달력이 정한 기준일이고, 그 기준일 목록이 이미 있으면 KIS 를 부르지 않는다 —
+ * <p><b>언제 계산하나</b>: 매일 08:20:40(보완 10:40:40). KIS 일봉의 그날 값은 저녁 내내 바뀌고 다음 거래일 08:00 에야 KRX 종가로 굳는다
+ * ({@link SignalD3EvaluationService#barFinalAt}) — 저녁에 보면 목록은 전 거래일 종가 기준이다(20거래일 평균이라 하루 차이로 순위가 거의
+ * 달라지지 않는다). 주말·휴장일 아침에도 도는 까닭은 주말 내내 목요일 목록을 보이지 않으려는 것이다 — 그때 KIS 가 주는 금요일 값은 아직 저녁
+ * 값이라 화면이 '저녁 시세 기준'이라 말하고, 다음 거래일 08:20 회차가 정규장 종가로 다시 만든다(2026-12-24). 행의 날짜는 '오늘'이 아니라 달력이 정한 기준일이고, 그 기준일 목록이 이미 있으면 KIS 를 부르지 않는다 —
  * 휴장일·주말에 가짜 날짜 행이 생기지 않는다. 못 낸 회차는 다음 회차, 부팅 따라잡기(부팅 4분·26분 뒤)가 다시 시도한다.
  *
  * <p><b>일봉은 저장하지 않는다</b>: {@code stock_price_history} 는 추천 기술 점수·낙폭과대 트랙·거래정지 감지의 입력이라 대형주 봉을
@@ -161,7 +161,14 @@ public class LeaderStockService {
         }
     }
 
-    /** 기준일(값이 굳은 마지막 거래일) 목록이 없을 때만 계산한다. 예외는 삼키고 결과로 말한다 — 실패로 알리는 건 {@link #throwIfNotPublished}. */
+    /** 그 시각에 받은 일봉이면 기준일 종가가 정규장(KRX) 종가인가 — 주말·휴장일엔 다음 거래일 08:00 까지 저녁 값이다. */
+    private boolean madeFromFinalCloses(LocalDate basis, LocalDateTime at) {
+        return !at.isBefore(SignalD3EvaluationService.barFinalAt(basis, marketCalendar));
+    }
+
+    /**
+     * 기준일(마감하고 밤이 지난 마지막 거래일) 목록이 없을 때만 계산한다. 주말·휴장일 아침에 낸 목록은 KIS 가 아직 저녁 값을 주므로 다음 거래일
+     * 회차가 정규장 종가로 한 번 다시 만든다(2026-12-24 — 그 전엔 금요일 목록이 화요일 아침까지 저녁 값이었다). 예외는 삼키고 결과로 말한다 — 실패로 알리는 건 {@link #throwIfNotPublished}. */
     Outcome refreshIfMissing(String trigger) {
         if (!running.compareAndSet(false, true)) {
             log.info("[주도주] 이미 도는 중 — {} 실행 건너뜀", trigger);
@@ -170,8 +177,9 @@ public class LeaderStockService {
         boolean locked = false;
         try {
             LocalDateTime now = LocalDateTime.now(clock);
-            LocalDate basis = SignalD3EvaluationService.lastFinalTradingDay(now, marketCalendar);
-            if (repository.existsByBasisDate(basis)) {
+            LocalDate basis = SignalD3EvaluationService.lastDayAfterOvernight(now, marketCalendar);
+            LocalDateTime madeAt = repository.findMadeAt(basis);
+            if (madeAt != null && (madeFromFinalCloses(basis, madeAt) || !madeFromFinalCloses(basis, now))) {
                 log.debug("[주도주] {} 기준 목록이 이미 있다 — {} 실행 건너뜀", basis, trigger);
                 return Outcome.ALREADY_DONE;
             }
@@ -321,13 +329,14 @@ public class LeaderStockService {
      * 화면에 주는 목록.
      *
      * @param basisDate     목록의 기준일(그날 종가). 아직 한 번도 계산하지 않았으면 null
+     * @param closeFinal    기준일 종가가 정규장(KRX) 종가인가 — false 면 저녁 값이고 다음 거래일 아침에 다시 만든다
      * @param stale         기준일이 값이 굳은 마지막 거래일보다 한 거래일 넘게 뒤처졌는가(갱신이 이틀 이상 실패)
      * @param rankedCount   그 기준일에 순위를 매긴 종목 수(대상 가운데 잰 종목)
      * @param netAvailable  외국인·기관 순매수 표를 읽었는가 — false 면 항목의 순매수 칸은 '모름'이다(0 아님)
      * @param netFrom       순매수 합의 첫 날(20거래일 창의 시작)
      * @param netThrough    순매수 표에서 실제로 읽힌 마지막 날 — 창 끝(기준일)보다 앞이면 수급이 그날까지만 있다
      */
-    public record LeaderList(LocalDate basisDate, boolean stale, long rankedCount, BigDecimal minMarketCapEok,
+    public record LeaderList(LocalDate basisDate, boolean closeFinal, boolean stale, long rankedCount, BigDecimal minMarketCapEok,
                              int windowDays, boolean netAvailable, LocalDate netFrom, LocalDate netThrough,
                              List<LeaderItem> items) {}
 
@@ -336,7 +345,7 @@ public class LeaderStockService {
         int n = Math.max(1, Math.min(MAX_LIMIT, limit <= 0 ? DEFAULT_LIMIT : limit));
         LocalDate basis = repository.findLatestBasisDate();
         if (basis == null) {
-            return new LeaderList(null, false, 0, LeaderRules.MIN_MARKET_CAP_EOK, LeaderRules.SHORT_DAYS, false, null, null, List.of());
+            return new LeaderList(null, true, false, 0, LeaderRules.MIN_MARKET_CAP_EOK, LeaderRules.SHORT_DAYS, false, null, null, List.of());
         }
         List<LeaderStockDaily> rows = repository.findByBasisDateOrderByRankOrderAsc(basis, PageRequest.of(0, n));
         long ranked = repository.countByBasisDate(basis);
@@ -370,7 +379,8 @@ public class LeaderStockService {
                     r.getClosePrice(), r.getAvgTradedValueEok(), r.getReturn20d(), r.getReturn60d(),
                     net == null ? null : net.sumEok(), net == null ? null : net.days()));
         }
-        return new LeaderList(basis, isStale(basis, LocalDateTime.now(clock)), ranked, LeaderRules.MIN_MARKET_CAP_EOK,
+        boolean closeFinal = rows.isEmpty() || madeFromFinalCloses(basis, rows.get(0).getCreatedAt());
+        return new LeaderList(basis, closeFinal, isStale(basis, LocalDateTime.now(clock)), ranked, LeaderRules.MIN_MARKET_CAP_EOK,
                 LeaderRules.SHORT_DAYS, netRows != null, netFrom, netThrough, items);
     }
 

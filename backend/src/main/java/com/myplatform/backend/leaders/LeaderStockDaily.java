@@ -36,7 +36,7 @@ public class LeaderStockDaily {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    /** 값이 굳은 마지막 거래일 — 그날 종가 기준. */
+    /** 기준일 — 그날 종가 기준(주말·휴장일에 만든 행은 저녁 값이고 다음 거래일 아침에 다시 만든다). */
     @Column(name = "basis_date", nullable = false)
     private LocalDate basisDate;
 

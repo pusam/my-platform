@@ -20,10 +20,12 @@ import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,12 +53,15 @@ import java.util.TreeMap;
  * 먹어 뒤쪽 신규 종목이 계속 밀린다. 수집 실패는 일시 장애일 수 있어 다음 날 다시({@link
  * #FETCH_RETRY_INTERVAL_DAYS}), 봉/지수 없음은 {@link #RETRY_INTERVAL_DAYS} 뒤에 다시.
  *
- * <p><b>값이 굳은 거래일까지만 평가한다(F2 2026-09-17, 경계 변경 2026-11-04).</b> {@link #lastFinalTradingDay} 가 시계와
+ * <p><b>값이 굳은 거래일까지만 평가한다(F2 2026-09-17, 경계 변경 2026-11-04·12-24).</b> {@link #lastFinalTradingDay} 가 시계와
  * 거래일 달력으로 "일봉 값이 굳은 마지막 거래일"을 정하고, 크론·기동 따라잡기·수동·force·dryRun 이
  * <b>모두 같은 경계</b>를 쓴다. D+3 봉이 아직 굳지 않았으면 <b>아무 상태도 쓰지 않고</b> 미도래로 둔다 —
  * 잠정 봉으로 OK 를 굳히지도, 장전에 MISSING_BARS 를 박아 재시도를 7일 밀지도 않는다.
  * 반대로 D+3 이 과거 확정일이면 <b>장중에도 평가한다</b>(장중이라는 이유로 전체 백필을 막지 않는다).
- * 그래서 D+3 그날 저녁(19:45)에는 평가하지 않고, 다음 거래일 19:45(또는 다음 날 08:00 뒤 기동 따라잡기)에 평가한다.
+ * 그래서 D+3 그날 저녁(19:45)에는 평가하지 않고, 다음 거래일 19:45(또는 다음 거래일 08:00 뒤 기동 따라잡기)에 평가한다.
+ *
+ * <p><b>굳기 전에 잰 OK 행은 다시 잰다(2026-12-24).</b> 경계가 '다음 날 08:00'이던 동안 토요일에 부팅한 날(11/28·12/19)의
+ * 따라잡기가 금요일 저녁 값으로 157행을 굳혔다. 실행마다 그런 회차를 찾아({@link #evaluatedTooEarly}) 확정 종가로 고친다.
  *
  * <p><b>멱등.</b> OK 행은 대상에서 빠지고, 결과의 <b>모든 저장 필드</b>가 같으면 쓰지 않는다
  * ({@link #needsWrite}). {@code force} 는 관리자가 비교표를 다시 만들 때만 — 그때 수집이 실패해도 OK 행은
@@ -81,10 +86,18 @@ public class SignalD3EvaluationService {
     /** 일봉 저장 여유(분) — KRX 종가 단일가 종료(15:40) 후 KIS 일봉에 반영되기까지. */
     static final int BAR_SETTLE_MARGIN_MINUTES = 30;
     /**
-     * 일봉 값이 굳을 때까지의 시간(분) — 마감(15:40) + 16시간 20분 = 다음 날 08:00(2026-11-04).
+     * 일봉 값이 굳을 때까지의 최소 시간(분) — 마감(15:40) + 16시간 20분 = 다음 날 08:00(2026-11-04).
      * KIS 종목마스터가 매일 07:35 에 전일 최종 기준가·거래량을 담아 나오니 그때면 KIS 는 최종값을 갖고 있고, 다음 날 09:00 봉은 실측으로 전부 KRX 종가였다.
+     * 다음 날이 휴장이면 그때도 안 굳는다 — {@link #barFinalAt}.
      */
     static final int BAR_FINAL_DELAY_MINUTES = 16 * 60 + 20;
+    /** 다음 거래일의 이 시각이면 전 거래일 봉이 굳어 있다. */
+    static final LocalTime BAR_FINAL_TIME = LocalTime.of(8, 0);
+    /**
+     * 굳기 전에 잰 OK 행을 다시 재는 범위(시그널일, 달력일). 더 오래된 창은 다시 받지 않는다 — 그 사이 증자·분할이 있으면 수정주가가 달라져
+     * 기록 시점 가격과 단위가 어긋난다(작은 비율은 단위 판정에 안 걸린다).
+     */
+    static final int RECHECK_DAYS = 45;
     /** 기동 따라잡기 지연(ms) — 토큰·마스터 동기화가 끝난 뒤. */
     static final long STARTUP_DELAY_MS = 120_000L;
     static final Set<String> RETRYABLE = Set.of(
@@ -206,6 +219,13 @@ public class SignalD3EvaluationService {
                 : repository.findD3Pending(SignalOutcomeService.PHASE38_CUTOFF, latestDue,
                         RETRYABLE, now.minusDays(RETRY_INTERVAL_DAYS), FETCH_FAILED, now.minusDays(FETCH_RETRY_INTERVAL_DAYS),
                         PageRequest.of(0, MAX_ROWS_PER_RUN));
+        // 굳기 전에 잰 OK 행 — 대기 행 뒤에 붙인다(종목 상한은 새 행이 먼저 쓴다). force 는 이미 전부 읽었다.
+        Set<SignalOutcome> recheck = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (!force) {
+            recheck.addAll(evaluatedTooEarly(today));
+            candidates = new ArrayList<>(candidates);
+            candidates.addAll(recheck);
+        }
 
         // ① 창 계산 + 도래 필터 — D+3 이 확정일 뒤면 저장하지 않고 미도래로 둔다(실패 이력도 쓰지 않는다).
         List<Due> due = new ArrayList<>();
@@ -294,16 +314,18 @@ public class SignalD3EvaluationService {
                         settled, d.window(), row.getPriceAtSignal(), row.getBmPriceAtSignal(),
                         bars, indexClose.get(d.window().get(2)), caLabel);
                 if (r.status() == SignalD3Evaluator.Status.NOT_DUE) continue;
-                // force 재평가가 OK 행을 OK 아님으로 내리지 않는다(2026-10-19) — 오래된 창은 지수 일봉(오늘 기준 약 100개 상한)·봉 응답
+                boolean again = recheck.contains(row);
+                // 재평가(force·굳기 전에 잰 행)가 OK 행을 OK 아님으로 내리지 않는다(2026-10-19) — 오래된 창은 지수 일봉(오늘 기준 약 100개 상한)·봉 응답
                 // 밖이라 NO_INDEX·MISSING_BARS 가 되는데, 그걸로 덮으면 확정된 표본이 영구히 빠졌다. 다시 잰 OK 값만 쓴다.
-                if (force && SignalD3Evaluator.Status.OK.name().equals(row.getD3Status())
+                if ((force || again) && SignalD3Evaluator.Status.OK.name().equals(row.getD3Status())
                         && r.status() != SignalD3Evaluator.Status.OK) {
                     keptOk++;
+                    if (again) { row.setD3EvaluatedAt(now); repository.save(row); }   // 날마다 되풀이하지 않게 시각만
                     continue;
                 }
                 if (!needsWrite(row, r)) {
-                    // 값은 같아도 "시도했다"는 남긴다 — 재시도 간격이 여기에 걸린다.
-                    if (isRetryStatus(r.status())) { row.setD3EvaluatedAt(now); repository.save(row); }
+                    // 값은 같아도 "시도했다"는 남긴다 — 재시도 간격과 '굳기 전에 잰 행' 판정이 여기에 걸린다.
+                    if (again || isRetryStatus(r.status())) { row.setD3EvaluatedAt(now); repository.save(row); }
                     unchanged++;
                     continue;
                 }
@@ -314,8 +336,8 @@ public class SignalD3EvaluationService {
         }
         ScheduledJobRun.markFailedIfMost("D+3 평가 일봉 수집", fetchFailed, fetched + fetchFailed);
         if (keptOk > 0) {
-            notes.add("force: OK 행 " + keptOk + "건은 재평가가 OK 아님(지수·봉 응답 밖 등)이라 덮지 않았다");
-            log.warn("[D3평가] force 재평가 — OK 행 {}건은 다시 잰 결과가 OK 아님이라 그대로 둔다(덮으면 표본에서 영구히 빠진다)", keptOk);
+            notes.add("재평가: OK 행 " + keptOk + "건은 다시 잰 결과가 OK 아님(지수·봉 응답 밖 등)이라 덮지 않았다");
+            log.warn("[D3평가] 재평가 — OK 행 {}건은 다시 잰 결과가 OK 아님이라 그대로 둔다(덮으면 표본에서 영구히 빠진다)", keptOk);
         }
         Report report = new Report(false, today, settled, candidates.size(), notDue, due.size(), byStock.size(),
                 coverage, fetched, fetchFailed, fetchFailedRows, skippedByCap, unchanged, byStatus, notes);
@@ -373,14 +395,49 @@ public class SignalD3EvaluationService {
     /**
      * 일봉 값이 <b>굳은</b> 마지막 거래일 — 평가 경계(2026-11-04). 순수 함수(테스트 대상).
      *
-     * <p>KIS 일봉(시장 코드 J)의 그날 행은 장 마감 뒤에도 저녁 내내 종가·거래량이 바뀌고, 다음 날에야 KRX 종가가 된다. 11/3 삼성전자:
+     * <p>KIS 일봉(시장 코드 J)의 그날 행은 장 마감 뒤에도 저녁 내내 종가·거래량이 바뀌고, 다음 거래일 아침에야 KRX 종가가 된다({@link #barFinalAt}). 11/3 삼성전자:
      * 15:39 통합 시세·다음 날 기준가·KIS 마스터·야후가 모두 219,500 인데 그날 저녁 받은 봉은 222,000. 이 사실을 모르고 D+3 그날 19:45 에
      * 평가해서, 'KRX 종가'라는 저장값이 10/12~11/2 756행 중 86% 달랐다(평균 오차 0.3~1.4%, 최대 7%, 수익 부호가 뒤집힌 행 39건) —
      * 비교 대상인 KOSPI 는 15:30 종가라 초과수익에는 저녁 움직임이 그대로 섞였다. OK 는 다시 재지 않으니 그 값이 그대로 굳었다.
-     * 저녁 값이 정확히 무엇인지(NXT·시간외)는 확인하지 못했다 — 15:39 시세와도, 그 시각 통합 시세와도 다르다.
+     * 주말에 받은 금요일 봉은 네이버 일별 표의 종가(대체거래소 포함)와 같다(12/24 실측, 589건 전부).
      */
     public static LocalDate lastFinalTradingDay(LocalDateTime now, MarketCalendarService calendar) {
+        LocalDate day = lastDayAfterOvernight(now, calendar);
+        return now.isBefore(barFinalAt(day, calendar)) ? calendar.minusTradingDays(day, 1) : day;
+    }
+
+    /**
+     * 마감하고 밤이 지난(다음 날 08:00) 마지막 거래일. 주말·휴장일이면 그 봉은 <b>아직 저녁 값</b>이다 — 평가·측정엔
+     * {@link #lastFinalTradingDay}. 주말에도 금요일 목록을 보여야 하는 화면(주도주)만 쓰고, 굳은 뒤 다시 만든다.
+     */
+    public static LocalDate lastDayAfterOvernight(LocalDateTime now, MarketCalendarService calendar) {
         return calendar.lastClosedTradingDay(now.minusMinutes(BAR_FINAL_DELAY_MINUTES));
+    }
+
+    /**
+     * 그 거래일의 일봉이 KRX 종가로 굳는 시각 — <b>다음 거래일</b> 08:00(2026-12-24 정정). 늦게 닫는 날은 마감 + 16시간 20분이 더 늦으면 그때.
+     *
+     * <p>'다음 날 08:00'이던 동안은 토요일·휴장일 아침을 굳은 것으로 봤다. 실측: 토요일 08:20 에 만든 주도주 목록(12/18 기준) 297종목의 종가가
+     * 전부 저녁 값(대체거래소 포함)이었고 KRX 종가와 같은 것은 30종목뿐이었다. 평일 아침에 만든 12/17 기준은 296종목 전부 KRX 종가였다.
+     */
+    public static LocalDateTime barFinalAt(LocalDate tradingDay, MarketCalendarService calendar) {
+        LocalDateTime nextMorning = calendar.plusTradingDays(tradingDay, 1).atTime(BAR_FINAL_TIME);
+        LocalDateTime afterClose = tradingDay.atTime(calendar.marketCloseOf(tradingDay)).plusMinutes(BAR_FINAL_DELAY_MINUTES);
+        return afterClose.isAfter(nextMorning) ? afterClose : nextMorning;
+    }
+
+    /** D+3 종가가 굳기 전에 잰 OK 행 — 최근 {@link #RECHECK_DAYS}일 시그널만. 회차(실행 시각)마다 달력으로 판단해 그 회차 행만 읽는다. */
+    private List<SignalOutcome> evaluatedTooEarly(LocalDate today) {
+        LocalDate from = today.minusDays(RECHECK_DAYS);
+        String ok = SignalD3Evaluator.Status.OK.name();
+        List<SignalOutcome> rows = new ArrayList<>();
+        for (Object[] run : repository.findD3OkRuns(from, ok)) {
+            LocalDate end = (LocalDate) run[0];
+            LocalDateTime evaluatedAt = (LocalDateTime) run[1];
+            if (evaluatedAt.isBefore(barFinalAt(end, calendar))) rows.addAll(repository.findD3OkOfRun(from, ok, end, evaluatedAt));
+        }
+        if (!rows.isEmpty()) log.info("[D3평가] 종가가 굳기 전에 잰 OK 행 {}건 — 굳은 뒤면 KRX 종가로 다시 잰다", rows.size());
+        return rows;
     }
 
     /** 달력이 정한 [D+1, D+2, D+3]. */

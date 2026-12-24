@@ -102,12 +102,16 @@ class LeaderStockServiceTest {
      * 20거래일 평균 거래대금 = 최근 20봉(k = 0~19, 평균 종가 109.5) → volumeMillions × 1.095 억 원.
      */
     private List<KoreaInvestmentService.OhlcvData> bars(int volumeMillions) {
+        return bars(volumeMillions, BASIS);
+    }
+
+    private List<KoreaInvestmentService.OhlcvData> bars(int volumeMillions, LocalDate basis) {
         List<KoreaInvestmentService.OhlcvData> out = new ArrayList<>();
         for (int k = 0; k <= 60; k++) {
             BigDecimal price = BigDecimal.valueOf(100 + k);
             KoreaInvestmentService.OhlcvData d = new KoreaInvestmentService.OhlcvData(price, price, price, price,
                     BigDecimal.valueOf(volumeMillions * 1_000_000L));
-            d.setTradeDate(calendar.minusTradingDays(BASIS, k));
+            d.setTradeDate(calendar.minusTradingDaysInclusive(basis, k));
             out.add(d);
         }
         return out;
@@ -158,22 +162,80 @@ class LeaderStockServiceTest {
     @Test
     @DisplayName("그 기준일 목록이 이미 있으면 KIS 를 부르지 않는다 — 주말·휴장일·재시작에 같은 계산을 되풀이하지 않는다")
     void doesNothingWhenBasisAlreadyPublished() {
-        when(repository.existsByBasisDate(BASIS)).thenReturn(true);
+        when(repository.findMadeAt(BASIS)).thenReturn(NOW.minusMinutes(5));
 
         assertThat(service(true, NOW).refreshIfMissing("CRON")).isEqualTo(LeaderStockService.Outcome.ALREADY_DONE);
 
         verifyNoInteractions(kis, store, financials);
     }
 
+    // ==================== 주말·휴장일 — KIS 는 다음 거래일 아침까지 저녁 값을 준다(2026-12-24) ====================
+
+    private static final LocalDate FRIDAY = LocalDate.of(2026, 11, 20);
+    private static final LocalDateTime SATURDAY_RUN = LocalDateTime.of(2026, 11, 21, 8, 20, 40);
+    private static final LocalDateTime MONDAY_RUN = LocalDateTime.of(2026, 11, 23, 8, 20, 40);
+
+    private void fridayBars() {
+        universe(60);
+        for (int i = 1; i <= 60; i++) {
+            when(kis.getDailyOhlcvRange(eq(code(i)), any(LocalDate.class), any(LocalDate.class))).thenReturn(bars(i, FRIDAY));
+        }
+    }
+
     @Test
-    @DisplayName("토요일 아침이면 기준일은 금요일 — 주말에도 한 번 돌아 금요일 종가 기준 목록을 낸다")
+    @DisplayName("토요일 아침이면 기준일은 금요일 — 주말 내내 목요일 목록을 보이지 않게 한 번 낸다")
     void saturdayRunUsesFriday() {
-        LocalDateTime saturday = LocalDateTime.of(2026, 11, 21, 8, 20, 40);
-        when(repository.existsByBasisDate(LocalDate.of(2026, 11, 20))).thenReturn(true);
+        fridayBars();
 
-        assertThat(service(true, saturday).refreshIfMissing("CRON")).isEqualTo(LeaderStockService.Outcome.ALREADY_DONE);
+        assertThat(service(true, SATURDAY_RUN).refreshIfMissing("CRON")).isEqualTo(LeaderStockService.Outcome.PUBLISHED);
 
-        verify(repository).existsByBasisDate(LocalDate.of(2026, 11, 20));
+        verify(store).replace(eq(FRIDAY), any());
+    }
+
+    @Test
+    @DisplayName("토요일에 낸 목록이 있으면 주말엔 다시 계산하지 않는다 — 다시 받아도 같은 저녁 값이다")
+    void weekendDoesNotRecompute() {
+        when(repository.findMadeAt(FRIDAY)).thenReturn(SATURDAY_RUN);
+
+        assertThat(service(true, SATURDAY_RUN.plusDays(1)).refreshIfMissing("CRON")).isEqualTo(LeaderStockService.Outcome.ALREADY_DONE);
+        assertThat(service(true, LocalDateTime.of(2026, 11, 23, 7, 59)).refreshIfMissing("BOOT")).isEqualTo(LeaderStockService.Outcome.ALREADY_DONE);
+
+        verifyNoInteractions(kis, store);
+    }
+
+    @Test
+    @DisplayName("재현: 토요일에 저녁 값으로 낸 금요일 목록을 월요일 08:20 회차가 정규장 종가로 다시 만든다 — '이미 있다'고 넘기면 화요일까지 틀린 값이 보인다")
+    void mondayRebuildsFridayListFromFinalCloses() {
+        when(repository.findMadeAt(FRIDAY)).thenReturn(SATURDAY_RUN);
+        fridayBars();
+
+        assertThat(service(true, MONDAY_RUN).refreshIfMissing("CRON")).isEqualTo(LeaderStockService.Outcome.PUBLISHED);
+
+        verify(store).replace(eq(FRIDAY), any());
+    }
+
+    @Test
+    @DisplayName("월요일에 다시 만든 뒤에는 되풀이하지 않는다")
+    void mondayRebuildsOnlyOnce() {
+        when(repository.findMadeAt(FRIDAY)).thenReturn(MONDAY_RUN);
+
+        assertThat(service(true, MONDAY_RUN.plusHours(2)).refreshIfMissing("CRON")).isEqualTo(LeaderStockService.Outcome.ALREADY_DONE);
+
+        verifyNoInteractions(kis, store);
+    }
+
+    @Test
+    @DisplayName("재현: 성탄절(금) 아침에 낸 12/24 목록은 12/28(월) 아침에 다시 만든다")
+    void holidayListIsRebuiltOnNextTradingDay() {
+        LocalDate eve = LocalDate.of(2026, 12, 24);
+        when(repository.findMadeAt(eve)).thenReturn(LocalDateTime.of(2026, 12, 25, 8, 20, 40));
+        universe(60);
+        for (int i = 1; i <= 60; i++) {
+            when(kis.getDailyOhlcvRange(eq(code(i)), any(LocalDate.class), any(LocalDate.class))).thenReturn(bars(i, eve));
+        }
+
+        assertThat(service(true, LocalDateTime.of(2026, 12, 26, 10, 40, 40)).refreshIfMissing("CRON")).isEqualTo(LeaderStockService.Outcome.ALREADY_DONE);
+        assertThat(service(true, LocalDateTime.of(2026, 12, 28, 8, 20, 40)).refreshIfMissing("CRON")).isEqualTo(LeaderStockService.Outcome.PUBLISHED);
     }
 
     @Test
@@ -258,7 +320,7 @@ class LeaderStockServiceTest {
         when(lock.tryLock(anyString(), any(Duration.class))).thenReturn(false);
         assertThatCode(() -> service(true, NOW).catchUpOnStartup()).doesNotThrowAnyException();       // SKIPPED
 
-        when(repository.existsByBasisDate(BASIS)).thenReturn(true);
+        when(repository.findMadeAt(BASIS)).thenReturn(NOW.minusMinutes(5));
         assertThatCode(() -> service(true, NOW).scheduledRefresh()).doesNotThrowAnyException();       // ALREADY_DONE
     }
 
@@ -303,7 +365,7 @@ class LeaderStockServiceTest {
     @Test
     @DisplayName("기준일 목록이 이미 있으면 잠금을 잡지도 풀지도 않는다")
     void alreadyDoneDoesNotTouchLock() {
-        when(repository.existsByBasisDate(BASIS)).thenReturn(true);
+        when(repository.findMadeAt(BASIS)).thenReturn(NOW.minusMinutes(5));
 
         assertThat(service(true, NOW).refreshIfMissing("BOOT")).isEqualTo(LeaderStockService.Outcome.ALREADY_DONE);
 
@@ -376,6 +438,7 @@ class LeaderStockServiceTest {
         LeaderStockService.LeaderList list = service(true, NOW).getLeaders(20);
 
         assertThat(list.basisDate()).isEqualTo(BASIS);
+        assertThat(list.closeFinal()).isTrue();
         assertThat(list.stale()).isFalse();
         assertThat(list.rankedCount()).isEqualTo(280);
         assertThat(list.netAvailable()).isTrue();
@@ -390,6 +453,24 @@ class LeaderStockServiceTest {
         LeaderStockService.LeaderItem samsung = list.items().get(1);
         assertThat(samsung.netBuyEok()).isNull();        // 확정치 표에 행이 없다
         assertThat(samsung.netBuyDays()).isNull();
+    }
+
+    @Test
+    @DisplayName("재현: 주말에 보는 금요일 목록은 저녁 값이라고 말한다(closeFinal=false) — 월요일에 다시 만든 뒤부터 정규장 종가")
+    void saysWhetherClosesAreFinal() {
+        when(repository.findLatestBasisDate()).thenReturn(FRIDAY);
+        LeaderStockDaily madeOnSaturday = row(1, "000660"), madeOnMonday = row(1, "000660");
+        madeOnSaturday.setCreatedAt(SATURDAY_RUN);
+        madeOnMonday.setCreatedAt(MONDAY_RUN);
+        when(repository.findByBasisDateOrderByRankOrderAsc(eq(FRIDAY), any(Pageable.class)))
+                .thenReturn(List.of(madeOnSaturday), List.of(madeOnMonday));
+
+        LeaderStockService.LeaderList weekend = service(true, SATURDAY_RUN.plusHours(3)).getLeaders(20);
+        LeaderStockService.LeaderList monday = service(true, MONDAY_RUN.plusHours(1)).getLeaders(20);
+
+        assertThat(weekend.closeFinal()).isFalse();
+        assertThat(weekend.stale()).isFalse();
+        assertThat(monday.closeFinal()).isTrue();
     }
 
     @Test
