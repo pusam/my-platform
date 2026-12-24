@@ -51,11 +51,11 @@ HTTP 80
   /*                           → 301 https
 
 HTTPS 443  (TLS 1.2+, HSTS, CSP, X-Frame DENY)
-  /api/sse/*       → backend:8080   (SSE: buffering off, 600s, HTTP/1.1)
+  /api/sse/*       → myplatform-backend:8080   (SSE: buffering off, 600s, HTTP/1.1)
   /api/v2/*        → python-backend:8000  (resolver 127.0.0.11, 120s)
   /api/auth/login  → backend  (limit_req login_zone 10r/m burst5)
   /api/auth/signup → backend  (limit_req signup_zone 5r/m burst2)
-  /api/*           → backend:8080  (limit_conn 50, 120s)
+  /api/*           → myplatform-backend:8080  (limit_conn 50, 120s)
   /actuator        → 404 (외부 차단)
   /assets/*        → 정적 (1y immutable)
   /index.html      → no-cache
@@ -304,7 +304,7 @@ app/indicators/  (순수함수 + pytest)
 app/config.py          Settings(Redis) + ChartPatternConfig(모든 임계값 파라미터화 + merge override)
 app/utils/korean_market.py     KST·장중판정·최근거래일·TTL
 tests/  pytest: test_indicators.py · **test_backtest.py**(27건) · **test_index_source.py** ⭐2026-06-30
-환경변수: **JAVA_BACKEND_URL=http://backend:8080**(index_source가 Java 호출). requests(pykrx 전이의존, 명시 추가).
+환경변수: **JAVA_BACKEND_URL=http://myplatform-backend:8080**(index_source가 Java 호출). requests(pykrx 전이의존, 명시 추가).
 ```
 국면 규칙 v1: BULL=종가>MA60 AND MA20상승 / BEAR=종가<MA60 AND MA20하락 / else SIDEWAYS. 검증 데이터 전 임의변경 금지.
 > ⚠ **pykrx 지수·ticker_list 엔드포인트는 2026-06-30 현재 KRX 포맷변경으로 전구간 빈값**(종목 OHLCV는 정상). 지수는 KIS로 우회 완료, ticker_list(reconstructed 백테스트 전용)는 P3-4 잔여. 종목마스터는 KRX KIND HTML이라 무관.

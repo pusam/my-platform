@@ -20,11 +20,11 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
   - 특정만: `./gradlew test --tests "*StockDetailServiceTest"`
   - 빌드: `./gradlew build`
   - 실제로 쓰는 명령: `./gradlew :backend:test -PskipFrontend --offline --tests "*이름"` — `-PskipFrontend` 가 없으면 npm 프론트 빌드까지 돈다. Windows 에서 Gradle 이 뜨지 않으면 `JAVA_TOOL_OPTIONS="-Djdk.net.unixdomain.tmpdir=C:/tmp/jdkuds"` 를 붙인다.
-- **프론트(Vue/Vite)**: ✅ **vitest 셋업 완료** (`vitest.config.js` — vite.config 와 분리, jsdom + @vue/test-utils).
+- **프론트(Vue/Vite)**: vitest(`vitest.config.js` — vite.config 와 분리, jsdom).
   - 테스트: `cd frontend && npm test` (= `vitest run`) / watch: `npm run test:watch`
   - 빌드: `cd frontend && npm run build` (lint 스크립트는 아직 없음)
   - 테스트 파일 규약: `src/**/*.{test,spec}.js`. 브라우저 API 스텁은 `vitest.setup.js`.
-- **python-backend(FastAPI)**: ✅ **pytest 도입(2026-06-29, 이후 확대)** — 테스트: `cd python-backend && pytest`(`pytest.ini` pythonpath=., `testpaths=tests`).
+- **python-backend(FastAPI)**: `cd python-backend && pytest`
 
 ## 작업 완료 기준 (반드시 지킬 것)
 1. 버그 수정은 **재현 테스트(고치기 전엔 실패)부터** 작성한 뒤 구현한다.
@@ -279,7 +279,7 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 - **장중 배포 가드(`scripts/deploy-window.sh`): 평일 08:20~16:25 보류(늦게 닫는 날 16:49), 16:50~17:03 은 대기** — 판정 두 번, 고장 나면 막는다. 즉시 배포는 마지막 커밋 제목 `[deploy-now]`·수동 `deploy_now` 만, 밀린 배포는 16:27·17:12 일정 실행(`scripts/deploy-pending.sh`) — 옛 보류 실행 Re-run 금지, 보류 창 늘리기 금지. 한국 시각은 UTC 초 + 9시간(`TZ=Asia/Seoul` 로 바꾸지 말 것), prod 이미지 태그는 main 에서만. 재시작 기록 V74(`ServerBootRecorder` — 저장 실패는 WARN 후 부팅 계속). 회귀 `scripts/test-deploy-window.sh`·`scripts/test-deploy-pending.sh`·`DeployWindowLateCloseTableTest`·`ServerBootRecorderTest`. (§5.12)
 - **헬스체크는 앱 자신만 본다(`management.health.mail.enabled=false`) — 외부 서비스 지시자를 되살리지 말 것.** 회귀 `ActuatorMailHealthOffTest`. (§5.13)
 - **진단 API(`/api/diagnostics`)·python API(`/api/v2`)는 nginx 가 403 으로 막는다 — 이 블록을 지우거나 프록시로 되돌리지 말 것**(다시 열려면 로그인·권한부터). 밖에서 403 은 고장이 아니다(점검은 서버 안에서). 회귀 `NginxExternalBlockTest`. (§5.14)
-- **API 권한은 세 층 — 공개 목록(`ApiAccessPolicyTest.PUBLIC`)·서버 안 요청(`InternalCaller`)·관리자.** 새 공개 주소는 이유와 함께 목록에, 수집·배치를 일으키는 쓰기 주소는 `SecurityConfig`·`ApiAccessPolicyTest.ADMIN_ONLY` 에 같이(`@PreAuthorize` 는 무효 — URL 규칙만). nginx 의 새 프록시 location 엔 `X-Real-IP` 필수. 진단 시세 스캔 168시간·1,000건 상한은 올리지 말 것. 회귀 `ApiAccessPolicyTest`·`InternalCallerTest`·`PriceScalingDiagnosticServiceTest`·`NginxExternalBlockTest`·프론트 `collectButtonsAdminOnly`. (§5.15)
+- **API 권한은 세 층 — 공개 목록(`ApiAccessPolicyTest.PUBLIC`)·서버 안 요청(`InternalCaller`)·관리자.** 새 공개 주소는 이유와 함께 목록에, 수집·배치를 일으키는 쓰기 주소는 `SecurityConfig`·`ApiAccessPolicyTest.ADMIN_ONLY` 에 같이(`@PreAuthorize` 는 무효 — URL 규칙만). nginx 의 새 프록시 location 엔 `X-Real-IP` 필수, 주소는 컨테이너 이름(`myplatform-backend` — `backend` 는 jewelry-leads 로도 풀린다). 진단 시세 스캔 168시간·1,000건 상한은 올리지 말 것. 회귀 `ApiAccessPolicyTest`·`InternalCallerTest`·`PriceScalingDiagnosticServiceTest`·`NginxExternalBlockTest`·`UpstreamContainerNameTest`·프론트 `collectButtonsAdminOnly`. (§5.15, §5.17)
 - **금·은 시세 `GET /api/gold/price`·`/api/silver/price` 는 서버 안 목록(`ApiAccessPolicyTest.INTERNAL`)이다 — 같은 서버의 jewelry-leads 가 토큰 없이 읽는다(이 저장소엔 부르는 코드가 없다). 닫지도, `/api/gold/**`·공개로 넓히지도 말 것 — `InternalCaller` 를 좁힐 때도 볼 것.** (§5.16)
 
 ### 6. 인증/세션·실시간 동시성 (2026-06-22 점검)

@@ -64,7 +64,7 @@ services:
     container_name: myplatform-backend
     restart: unless-stopped
     logging: *default-logging
-    # 외부 노출 금지 — nginx 가 같은 도커 네트워크에서 backend:8080 으로만 접근.
+    # 외부 노출 금지 — nginx 가 같은 도커 네트워크에서 myplatform-backend:8080 으로만 접근.
     # 호스트에서 직접 디버깅이 필요하면 127.0.0.1:8080 만 노출.
     ports:
       - "127.0.0.1:8080:8080"
@@ -247,7 +247,7 @@ services:
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD}
       # regime/sector 가 KOSPI 일봉을 Java(KIS 지수)에서 받아옴 — pykrx 지수 엔드포인트 대체(2026-06-30)
-      - JAVA_BACKEND_URL=http://backend:8080
+      - JAVA_BACKEND_URL=http://myplatform-backend:8080
       - TZ=Asia/Seoul
     depends_on:
       redis:

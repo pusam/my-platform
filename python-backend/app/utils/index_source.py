@@ -14,7 +14,7 @@ import requests
 
 logger = logging.getLogger(__name__)
 
-JAVA_BACKEND_URL = os.getenv("JAVA_BACKEND_URL", "http://backend:8080")
+JAVA_BACKEND_URL = os.getenv("JAVA_BACKEND_URL", "http://myplatform-backend:8080")
 _ENDPOINT = "/api/market/index/kospi-daily"
 _TIMEOUT_SEC = 5
 
