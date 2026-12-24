@@ -60,6 +60,8 @@
 
 #### §5.14
 
+추가(2026-12-24): 로그인 없이 부를 수 있는 POST 주소(로그인·회원가입·토큰 갱신·로그아웃·인증 메일·비밀번호 재설정·패스키)는 본문이 짧은 글자뿐인데 파일 올리기 한도(300M)가 그대로 걸려 있었다. nginx 가 64KB 를 넘으면 413 으로 끝낸다(`location = /api/auth/login`·`= /api/auth/signup`·`~ ^/api/(auth|password|webauthn)/`). 파일 올리기는 로그인한 뒤의 `/api/` 주소라 그대로다. 공개 주소의 단일 출처는 `ApiAccessPolicyTest.PUBLIC` 이고, 새 공개 POST 주소가 이 규칙 밖에 생기면 `NginxExternalBlockTest` 가 실패한다. 같은 날 토큰 검사(`JwtTokenProvider.parseClaims`)도 압축 표시가 붙었거나 4,096자를 넘는 것은 열지 않고 거절하게 했다 — 우리 토큰은 압축하지 않고 수백 자다(`JwtCompressedTokenTest`).
+
 - **밖에서 부를 일이 없는 로그인 없는 주소는 nginx 가 막는다(2026-11-10)**: 진단 API(`/api/diagnostics`)와 python API(`/api/v2`)는 로그인 없이 응답하는데 nginx 가 `/api/**` 를 그대로 넘겨 인터넷에서 닿았다. 화면은 둘 다 쓰지 않는다 — 진단은 서버 안에서 `curl localhost:8080/api/diagnostics/…` 로 보고, python 은 백엔드가 도커 내부망(`python-backend:8000`)으로 직접 부른다. 그래서 nginx 가 두 접두 경로를 403 으로 끝낸다(`nginx/default.conf` — 접두 location 은 가장 긴 것이 이겨 일반 `/api/` 프록시보다 먼저 맞는다). 운영과 같은 nginx 1.25 에 실제 설정을 올려, 경로를 비튼 요청(`//`·`%64`·`..`·`;`)까지 403 이고 다른 API·SSE·로그인·화면은 그대로 통하는 것을 확인했다. **밖에서 진단 주소가 403 인 것은 고장이 아니다** — 점검은 서버 안에서 한다. 처음엔 임시 차단이었고, 같은 날 Spring 권한 규칙도 정리했다(바로 아래 항목) — 이 블록은 두 번째 겹으로 남긴다. **이 블록을 지우거나 프록시로 되돌리지 말 것** — 다시 열려면 로그인·권한부터 붙인다. 회귀 `NginxExternalBlockTest`(설정에서 블록이 빠지거나 프록시로 바뀌는 것을 막는다 — 실제 동작은 배포 뒤 바깥 호출로 확인).
 
 #### §5.15

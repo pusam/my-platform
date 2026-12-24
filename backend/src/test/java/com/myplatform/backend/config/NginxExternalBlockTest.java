@@ -89,6 +89,45 @@ class NginxExternalBlockTest {
         assertThat(httpsServer).as("백엔드 프록시 대상").contains("proxy_pass $upstream_backend;");
     }
 
+    /**
+     * 로그인 없이 부를 수 있는 주소는 짧은 글자만 받는다(2026-12-24) — 예전엔 파일 올리기 한도(300M)가 그대로 걸려 있었다.
+     * 새 공개 주소가 이 규칙 밖에 생기면 실패한다({@link ApiAccessPolicyTest#PUBLIC} 이 단일 출처).
+     */
+    @Test
+    @DisplayName("재현: 로그인 없이 부를 수 있는 주소는 본문이 64KB 를 넘으면 백엔드로 보내지 않는다 — 파일 올리기 한도는 그대로")
+    void publicEndpointsAcceptOnlySmallBodies() {
+        int checked = 0;
+        for (String endpoint : ApiAccessPolicyTest.PUBLIC) {
+            if (!endpoint.startsWith("POST ")) continue;
+            checked++;
+            assertThat(matchedLocation(endpoint.substring(5))).as(endpoint)
+                    .contains("client_max_body_size 64k;").contains("proxy_pass $upstream_backend;");
+        }
+        assertThat(checked).as("공개 POST 주소 수").isGreaterThanOrEqualTo(10);
+        assertThat(matchedLocation("/api/files/upload")).as("파일 올리기는 서버 기본 한도(300M)")
+                .contains("proxy_pass $upstream_backend;").doesNotContain("client_max_body_size");
+        assertThat(httpsServer).contains("client_max_body_size 300M;");
+    }
+
+    /** nginx 가 고르는 location 의 본문 — '=' 일치 → 적힌 순서의 정규식 → 가장 긴 접두. */
+    private static String matchedLocation(String uri) {
+        Matcher m = Pattern.compile("(?m)^ *location +(?:(=|~[*]?|\\^~) +)?(\\S+) *[{]").matcher(httpsServer);
+        String regex = null, prefix = null;
+        int prefixLength = -1;
+        while (m.find()) {
+            String modifier = m.group(1), target = m.group(2);
+            if ("=".equals(modifier)) {
+                if (target.equals(uri)) return blockBody(m.end());
+            } else if (modifier != null && modifier.startsWith("~")) {
+                if (regex == null && Pattern.compile(target).matcher(uri).find()) regex = blockBody(m.end());
+            } else if (uri.startsWith(target) && target.length() > prefixLength) {
+                prefixLength = target.length();
+                prefix = blockBody(m.end());
+            }
+        }
+        return regex != null ? regex : prefix;
+    }
+
     /** 여는 중괄호 바로 뒤 위치부터 짝이 맞는 닫는 중괄호까지의 본문. 짝이 안 맞으면 null. */
     private static String blockBody(int start) {
         int depth = 1;

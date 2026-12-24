@@ -279,13 +279,13 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 - **배포는 한 번에 하나(deploy.yml `concurrency: deploy-main`), 떠 있는 커밋은 이미지 라벨 `org.opencontainers.image.revision` 으로 확인한다**(`docker inspect … myplatform-backend`) — 로그 문구로 추측하지 말 것. 'Verify deployed revision' 단계가 라벨과 실행 커밋을 대조한다. (§5.11)
 - **장중 배포 가드(`scripts/deploy-window.sh`): 평일 08:20~16:25 보류(늦게 닫는 날 16:49), 16:50~17:03 은 대기** — 판정 두 번, 고장 나면 막는다. 즉시 배포는 마지막 커밋 제목 `[deploy-now]`·수동 `deploy_now` 만, 밀린 배포는 16:27·17:12 일정 실행(`scripts/deploy-pending.sh`) — 옛 보류 실행 Re-run 금지, 보류 창 늘리기 금지. 한국 시각은 UTC 초 + 9시간(`TZ=Asia/Seoul` 로 바꾸지 말 것), prod 이미지 태그는 main 에서만. 재시작 기록 V74(`ServerBootRecorder` — 저장 실패는 WARN 후 부팅 계속). 회귀 `scripts/test-deploy-window.sh`·`scripts/test-deploy-pending.sh`·`DeployWindowLateCloseTableTest`·`ServerBootRecorderTest`. (§5.12)
 - **헬스체크는 앱 자신만 본다(`management.health.mail.enabled=false`) — 외부 서비스 지시자를 되살리지 말 것.** 회귀 `ActuatorMailHealthOffTest`. (§5.13)
-- **진단 API(`/api/diagnostics`)·python API(`/api/v2`)는 nginx 가 403 으로 막는다 — 이 블록을 지우거나 프록시로 되돌리지 말 것**(다시 열려면 로그인·권한부터). 밖에서 403 은 고장이 아니다(점검은 서버 안에서). 회귀 `NginxExternalBlockTest`. (§5.14)
+- **진단 API(`/api/diagnostics`)·python API(`/api/v2`)는 nginx 가 403 으로 막는다 — 이 블록을 지우거나 프록시로 되돌리지 말 것**(다시 열려면 로그인·권한부터). 밖에서 403 은 고장이 아니다(점검은 서버 안에서). 로그인 없이 부르는 주소(auth·password·webauthn)는 본문 64KB 까지 — 파일 한도 300M 으로 되돌리지 말 것. 회귀 `NginxExternalBlockTest`. (§5.14)
 - **API 권한은 세 층 — 공개 목록(`ApiAccessPolicyTest.PUBLIC`)·서버 안 요청(`InternalCaller`)·관리자.** 새 공개 주소는 이유와 함께 목록에, 수집·배치를 일으키는 쓰기 주소는 `SecurityConfig`·`ApiAccessPolicyTest.ADMIN_ONLY` 에 같이(`@PreAuthorize` 는 무효 — URL 규칙만). nginx 의 새 프록시 location 엔 `X-Real-IP` 필수, 주소는 컨테이너 이름(`myplatform-backend` — `backend` 는 jewelry-leads 로도 풀린다). 진단 시세 스캔 168시간·1,000건 상한은 올리지 말 것. 회귀 `ApiAccessPolicyTest`·`InternalCallerTest`·`PriceScalingDiagnosticServiceTest`·`NginxExternalBlockTest`·`UpstreamContainerNameTest`·프론트 `collectButtonsAdminOnly`. (§5.15, §5.17)
 - **금·은 시세 `GET /api/gold/price`·`/api/silver/price` 는 서버 안 목록(`ApiAccessPolicyTest.INTERNAL`)이다 — 같은 서버의 jewelry-leads 가 토큰 없이 읽는다(이 저장소엔 부르는 코드가 없다). 닫지도, `/api/gold/**`·공개로 넓히지도 말 것 — `InternalCaller` 를 좁힐 때도 볼 것.** (§5.16)
 - **nginx 는 12시간마다 스스로 reload 한다(compose `command`) — 빼면 갱신된 인증서를 못 읽는다.** 회귀 `NginxCertificateReloadTest`. (§5.18)
 
 ### 6. 인증/세션·실시간 동시성 (2026-06-22 점검)
-- **인증 필터는 Access Token 만 통과**: `JwtAuthenticationFilter` 는 `validateAccessToken`(type 검사) 사용 — `validateToken`(서명·만료만)으로 되돌리면 REFRESH 토큰을 Authorization 헤더로 보내 API 통과(보안 결함). 레거시 type=null 토큰은 여전히 허용.
+- **인증 필터는 Access Token 만 통과**: `JwtAuthenticationFilter` 는 `validateAccessToken`(type 검사) 사용 — `validateToken`(서명·만료만)으로 되돌리면 REFRESH 토큰을 Authorization 헤더로 보내 API 통과(보안 결함). 레거시 type=null 토큰은 여전히 허용. 압축됐거나 4,096자를 넘는 토큰은 열지 않고 거절(`JwtCompressedTokenTest`).
 - **라우터 가드는 RT 보존**(`frontend/src/main.js` beforeEach): AT(15분) 만료라도 RT(7일) 있으면 세션 유지(API 401 인터셉터가 자동 갱신). AT `exp` 만 보고 `UserManager.logout()`(=RT까지 삭제)으로 `/login` 튕기지 말 것 — "로그인 15분 뒤 풀림" 버그의 원인이었음.
 - **authAPI 는 `apiClient` 경유**(raw axios 금지 — baseURL `/api`·인터셉터 일관). 로그인 실패는 200+success:false(401 아님)라 자동갱신 인터셉터 영향 없음.
 - **로그아웃은 서버 토큰도 삭제**: `UserManager.logout()` 가 best-effort `POST /api/auth/logout`(raw fetch — api.js 순환참조 회피) 호출 → Redis AT/RT 삭제. 백엔드 `AuthController.logout`(SecurityContext username, 멱등).
@@ -324,13 +324,10 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 - 유튜브 참고 의견(V61, 표시 전용): `youtubeopinion/` — 등록·자막 `YoutubeOpinionAdminService`, 분석 `YoutubeOpinionAnalysisService`(규칙 `OpinionValidator`·`OpinionAggregator`·`TranscriptParser`·`StockMentionResolver`), 조회 `YoutubeOpinionQueryService`. 프론트 `YoutubeOpinion*.vue`·`utils/youtubeOpinion.js`
 - 유튜브 의견 Claude 작업자(V66): 서버 `OpinionAnalyzerSettings`(분석기 선택)·`YoutubeOpinionWorkerService`/`YoutubeOpinionWorkerController`(임대·보고), 로컬 `tools/youtube-claude-worker/`
 - 현재 산식 표본(화면 성적·게이트 단일 출처): `SignalSampleBoundary`(시작일·잠정/확정) → `SignalOutcomeService.currentSample`/`correctedView`/`currentTrackAggregates`/`currentMfeMae`. 투자자 일별 확정 판정 `InvestorDailyConfirmation`
-- 백테스트 API: `BacktestController` `/api/backtest/performance`
 - 수급 확정치(V70): `InvestorFinalDataService`(16:15·18:10, 순위 재구성) · 파서·순위 `InvestorFinalRows`(순수) · 표 `investor_stock_daily` · 순위 행 기준 `investor_daily_trade.data_basis`
 - 공매도(거래 비중, 표시 전용): `shortselling/` — 수집·조회 `ShortSellingTradeService`(KIS 상위종목·일별추이), 파서 `ShortSaleRows`(순수), 표 `short_selling_trade`(V67), API `/api/short-selling/**`. 화면 `InvestorAnalysisPage.vue` 공매도 탭
 - 모닝브리핑+재료워밍: `MorningBriefingService`
-- 시세: `StockPriceService`, KIS: `KoreaInvestmentService`
 - 체결강도: `ScalpingAnalysisService` (ccnl 폴백 `getCcnlVolumePower`), 게이지: `VolumePowerGauge.vue`
-- 섹터 거래대금: `SectorTradingService`
 - 시장 폭·ADR: `MarketBreadth`(순수) → `MarketTimingService`(수집 16:30·화면·이력), 관제실 규칙 ⑮. 매매 사유 이름 `TradeReasonLabels`, 화면 이름표 `frontend/src/utils/marketDataLabels.js`
 - 시장 국면(V32): python `regime_service.py` ↔ Java `MarketRegimeClient`
 - 차트기법 신호(미검증 베타): python 지표 `app/indicators/*` + `chart_pattern_service.py`/`sector_strength_service.py` + `routers/chart_patterns.py`. Java `ChartPatternClient`/`ChartSignalRanker`/`ChartSignalController`. 프론트는 §ia.4
