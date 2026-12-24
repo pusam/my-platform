@@ -208,11 +208,14 @@ public class TelegramNotificationService {
         sendSignal(message);
     }
 
-    /** 마법의 공식 알림 → 시그널 채널 */
+    /**
+     * 마법의 공식 알림 → 시그널 채널. 08:30 에 나가고 가격은 직전 거래일 15:38 에 저장한 재무 행의 값이라 '현재가'라 하지 않는다
+     * (2026-12-24 — 08:00 부터 넥스트레이드가 열려 있다). 턴어라운드 알림도 같다.
+     */
     @Async("notificationExecutor")
     public void sendMagicFormulaAlert(String stockName, String stockCode,
                                        int rank, BigDecimal per, BigDecimal roe,
-                                       BigDecimal operatingMargin, BigDecimal price) {
+                                       BigDecimal operatingMargin, BigDecimal price, String riskNote) {
         if (!isEnabled()) return;
 
         String message = String.format(
@@ -221,8 +224,8 @@ public class TelegramNotificationService {
 
             🏆 순위: <b>#%d</b>
             📊 <b>%s</b> (%s)
-            💰 현재가: <b>%s원</b>
-
+            💰 직전 거래일 시세: <b>%s원</b>
+            %s
             📈 <b>핵심 지표</b>
             • PER: %.1f배
             • ROE: %.1f%%
@@ -232,7 +235,7 @@ public class TelegramNotificationService {
             ━━━━━━━━━━━━━━━━
             🤖 MyPlatform 퀀트 알림
             """,
-            rank, escapeHtml(stockName), stockCode, formatPrice(price),
+            rank, escapeHtml(stockName), stockCode, formatPrice(price), riskLine(riskNote),
             per, roe, operatingMargin,
             LocalDateTime.now().format(TIME_FORMATTER)
         );
@@ -240,11 +243,16 @@ public class TelegramNotificationService {
         sendSignal(message);
     }
 
+    /** 가격 줄 아래에 붙는 위험 공시 줄 — 없으면 빈 줄(종전 모양 그대로). 공시 제목은 남의 글이라 태그를 막는다. */
+    public static String riskLine(String riskNote) {
+        return riskNote == null || riskNote.isBlank() ? "" : "⚠️ " + escapeHtml(riskNote) + "\n";
+    }
+
     /** 턴어라운드 종목 알림 → 시그널 채널 */
     @Async("notificationExecutor")
     public void sendTurnaroundAlert(String stockName, String stockCode,
                                      String turnaroundType, BigDecimal changeRate,
-                                     BigDecimal price) {
+                                     BigDecimal price, String riskNote) {
         if (!isEnabled()) return;
 
         String typeEmoji = "LOSS_TO_PROFIT".equals(turnaroundType) ? "🔄" : "📈";
@@ -257,8 +265,8 @@ public class TelegramNotificationService {
             <b>%s 턴어라운드 종목!</b>
 
             📊 <b>%s</b> (%s)
-            💰 현재가: <b>%s원</b>
-
+            💰 직전 거래일 시세: <b>%s원</b>
+            %s
             💡 <b>실적 변화</b>
             %s
 
@@ -266,7 +274,7 @@ public class TelegramNotificationService {
             ━━━━━━━━━━━━━━━━
             🤖 MyPlatform 실적 알림
             """,
-            typeEmoji, escapeHtml(stockName), stockCode, formatPrice(price),
+            typeEmoji, escapeHtml(stockName), stockCode, formatPrice(price), riskLine(riskNote),
             typeText,
             LocalDateTime.now().format(TIME_FORMATTER)
         );

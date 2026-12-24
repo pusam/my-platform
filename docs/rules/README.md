@@ -41,6 +41,7 @@
 | §4b.6-3 | `docs/rules/4b-catalyst-gemini.md` | §4c 하드닝 |
 | §4b.7 | `docs/rules/4b-catalyst-gemini.md` | Gemini quota — 무료 티어 rate 제한(2026-07-01 해소) |
 | §4b.8 | `docs/rules/4b-catalyst-gemini.md` | 네이버 검색 API → NAVER API HUB 이전(2026-11-19) |
+| §4b.9 | `docs/rules/4b-catalyst-gemini.md` | 종목을 소개하는 텔레그램은 그 종목의 최근 위험 공시도 말한다(2026-12-24) |
 | §4c.1 | `CLAUDE.md` | 체결강도 |
 | §4c.2 | `CLAUDE.md` | 시장 진단 condition 은 ADR(20일) 기반만 |
 | §4c.3 | `CLAUDE.md` | 섹터 거래대금은 실측만 |

@@ -256,6 +256,37 @@ public class RiskManagementService {
     }
 
     /**
+     * 종목 알림에 붙일 최근 위험 공시 한 줄(2026-12-24) — {@link #riskNote}. 표시 전용이다(목록·순위·점수에 쓰지 않는다).
+     * 재현: 08:30 '마법의 공식 유망주!' 1위로 나간 피델릭스는 회계처리 위반으로 정지됐다가 12/9 에야 풀린 종목이고 서버도 08:00 에
+     * '위험 공시 발견'이라 적어 뒀는데, 알림엔 PER·ROE 만 있었다.
+     */
+    public String recentRiskNote(String stockCode, String stockName) {
+        return riskNote(fetchDisclosures(stockCode, stockName));
+    }
+
+    static final String RISK_UNKNOWN_NOTE = "최근 공시를 확인하지 못했습니다 — 위험 공시가 있는지 모릅니다";
+
+    /** 조회 실패(null)는 '모른다', 위험 공시가 없으면 null(줄을 만들지 않는다), 있으면 건수와 가장 최근 것의 접수일·제목. */
+    static String riskNote(List<DartDisclosure> disclosures) {
+        if (disclosures == null) return RISK_UNKNOWN_NOTE;
+        List<DartDisclosure> risky = disclosures.stream().filter(DartDisclosure::isDangerous).toList();
+        if (risky.isEmpty()) return null;
+        // 응답은 최신순이지만 순서에 기대지 않는다. 같은 날이면 앞의 것(나중에 접수된 것).
+        DartDisclosure latest = risky.get(0);
+        for (DartDisclosure d : risky) {
+            if (dateOf(d).compareTo(dateOf(latest)) > 0) latest = d;
+        }
+        String date = dateOf(latest);
+        String day = date.length() == 8 ? date.substring(4, 6) + "/" + date.substring(6) + " " : "";
+        String title = latest.getReportNm() == null ? "" : latest.getReportNm().replaceAll("\\s+", " ").trim();
+        return "최근 3개월 위험 공시 " + risky.size() + "건 — " + day + title;
+    }
+
+    private static String dateOf(DartDisclosure d) {
+        return d.getRceptDt() == null ? "" : d.getRceptDt().trim();
+    }
+
+    /**
      * 공시 정보를 AI 분석용 텍스트로 변환
      */
     private String formatDisclosuresForAi(List<DartDisclosure> disclosures) {

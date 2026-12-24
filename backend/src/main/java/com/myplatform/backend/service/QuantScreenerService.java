@@ -40,6 +40,10 @@ public class QuantScreenerService {
     private final StockStatusService stockStatusService;
     private final EarningSurpriseService earningSurpriseService;
 
+    /** 아침 알림에 붙일 위험 공시 한 줄(표시 전용 — 목록·순위에는 쓰지 않는다)(2026-12-24). 없으면(단위테스트) 붙이지 않는다. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RiskManagementService riskManagementService;
+
     private static final BigDecimal MAX_DEBT_RATIO = new BigDecimal("200"); // 부채비율 상한 200%
 
     /**
@@ -631,7 +635,8 @@ public class QuantScreenerService {
                     stock.getPer(),
                     stock.getRoe(),
                     stock.getOperatingMargin(),
-                    stock.getCurrentPrice()
+                    stock.getCurrentPrice(),
+                    riskNoteOf(stock)
             );
             sentCount++;
 
@@ -664,7 +669,8 @@ public class QuantScreenerService {
                     stock.getStockCode(),
                     stock.getTurnaroundType(),
                     stock.getNetIncomeChangeRate(),
-                    stock.getCurrentPrice()
+                    stock.getCurrentPrice(),
+                    riskNoteOf(stock)
             );
             sentCount++;
 
@@ -674,6 +680,12 @@ public class QuantScreenerService {
 
         log.info("턴어라운드 알림 발송 완료 - {}건", sentCount);
         return sentCount;
+    }
+
+    /** 그 종목의 최근 위험 공시 한 줄 — 조회 실패는 예외가 아니라 '확인하지 못했습니다'로 온다. */
+    private String riskNoteOf(ScreenerResultDto stock) {
+        return riskManagementService == null ? null
+                : riskManagementService.recentRiskNote(stock.getStockCode(), stock.getStockName());
     }
 
     // ========== 데이터 품질 개선 메서드 ==========

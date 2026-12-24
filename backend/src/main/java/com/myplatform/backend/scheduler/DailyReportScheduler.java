@@ -7,6 +7,7 @@ import com.myplatform.backend.entity.AiStrategySnapshot;
 import com.myplatform.backend.entity.AiStrategySnapshot.StrategyType;
 import com.myplatform.backend.repository.AiStrategySnapshotRepository;
 import com.myplatform.backend.service.MarketCalendarService;
+import com.myplatform.backend.service.RiskManagementService;
 import com.myplatform.backend.service.SchedulerLockService;
 import com.myplatform.backend.service.TelegramNotificationService;
 import com.myplatform.backend.service.VirtualTradeService;
@@ -20,6 +21,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
@@ -37,6 +39,10 @@ public class DailyReportScheduler {
     private final TelegramNotificationService telegramNotificationService;
     private final SchedulerLockService schedulerLockService;
     private final MarketCalendarService marketCalendar;   // 휴장일 게이트(2026-10-07)
+
+    /** 이름을 올린 종목의 최근 위험 공시 한 줄(2026-12-24) — 없으면(단위테스트) 붙이지 않는다. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RiskManagementService riskManagementService;
 
     @Value("${alert.scheduler.enabled:false}")
     private boolean schedulerEnabled;
@@ -130,8 +136,12 @@ public class DailyReportScheduler {
                 if (!snapshots.isEmpty()) {
                     AiStrategySnapshot top = snapshots.get(0);
                     String label = getStrategyLabel(type);
-                    sb.append(String.format("• %s 1위: <b>%s</b> (AI %d점)\n",
-                            label, top.getStockName(), top.getScore()));
+                    sb.append(String.format("• %s 1위: <b>%s</b> (AI %d점)%s\n",
+                            label, top.getStockName(), top.getScore(), notTodayNote(top.getCreatedAt())));
+                    if (riskManagementService != null) {
+                        sb.append(TelegramNotificationService.riskLine(
+                                riskManagementService.recentRiskNote(top.getStockCode(), top.getStockName())));
+                    }
                     hasRecommendation = true;
                 }
             }
@@ -148,6 +158,12 @@ public class DailyReportScheduler {
         sb.append("🤖 MyPlatform 일일 리포트");
 
         return sb.toString();
+    }
+
+    /** 후보가 없는 회차는 저장하지 않아 직전 스냅샷이 남는다 — 오늘 것이 아니면 그 날짜를 적는다(2026-12-24). */
+    private static String notTodayNote(LocalDateTime createdAt) {
+        if (createdAt == null || createdAt.toLocalDate().equals(LocalDate.now())) return "";
+        return " — " + createdAt.format(DateTimeFormatter.ofPattern("MM/dd")) + " 회차";
     }
 
     private String formatPrice(BigDecimal price) {
