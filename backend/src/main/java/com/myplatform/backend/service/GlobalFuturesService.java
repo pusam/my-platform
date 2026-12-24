@@ -42,6 +42,7 @@ public class GlobalFuturesService {
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
     private final KisApiService kisApiService;
+    private final MarketCalendarService marketCalendar;
 
     private static final String YAHOO_FINANCE_URL = "https://query1.finance.yahoo.com/v8/finance/chart/%s?interval=1d&range=1d";
 
@@ -336,10 +337,9 @@ public class GlobalFuturesService {
 
     /** 코스피가 아직 반영하지 못한 직전 미국 세션 — 그 시간대가 아니거나 시세가 없으면 비어 있다. */
     private LastUsSession lastUsSession(LocalDateTime kstNow) {
-        if (!usCloseNotYetInKospi(kstNow)) return LastUsSession.NONE;
-        DayOfWeek day = kstNow.getDayOfWeek();
-        return new LastUsSession(OvernightUsMarketService.sessionRateOrNull(getFuturesQuote("NDX"), day),
-                OvernightUsMarketService.sessionRateOrNull(getFuturesQuote("SPX"), day));
+        if (!usCloseNotYetInKospi(kstNow, marketCalendar)) return LastUsSession.NONE;
+        return new LastUsSession(OvernightUsMarketService.sessionRateOrNull(getFuturesQuote("NDX"), kstNow, marketCalendar),
+                OvernightUsMarketService.sessionRateOrNull(getFuturesQuote("SPX"), kstNow, marketCalendar));
     }
 
     /** 가중 지표 수 — 나스닥100·S&P500·WTI·달러/원·VIX. */
@@ -382,17 +382,23 @@ public class GlobalFuturesService {
         static final LastUsSession NONE = new LastUsSession(null, null);
     }
 
-    /** 미국 장이 끝난 뒤 코스피가 아직 안 열렸나 — 평일 05:00~09:00, 토 05:00 부터 월 09:00 까지. 순수 함수. */
-    static boolean usCloseNotYetInKospi(LocalDateTime kstNow) {
+    /** 이보다 이른 새벽(화~토)엔 미국 장이 아직 열려 있을 수 있다 — 서머타임 기준 마감(05:00 KST). */
+    private static final LocalTime US_CLOSED = LocalTime.of(5, 0);
+    /** 그날 밤 미국 장이 열리는 시각 — 서머타임 기준(22:30 KST). */
+    private static final LocalTime US_OPEN = LocalTime.of(22, 30);
+
+    /**
+     * 미국 장이 끝난 뒤 코스피가 아직 안 열렸나 — 순수 함수. 평소엔 평일 05:00~09:00, 토 05:00 부터 월 09:00 까지다. 여는 시각과 휴장일은 달력이
+     * 정한다(2026-12-24): 평일 휴장일(12/25)은 09:00 이 지나도 열리지 않으니 그날 밤 미국 장이 열릴 때까지, 연초 개장일(1/4)은 10:00 까지.
+     */
+    static boolean usCloseNotYetInKospi(LocalDateTime kstNow, MarketCalendarService calendar) {
+        LocalDate today = kstNow.toLocalDate();
         LocalTime t = kstNow.toLocalTime();
-        LocalTime usClosed = LocalTime.of(5, 0);
-        LocalTime kospiOpen = LocalTime.of(9, 0);
-        return switch (kstNow.getDayOfWeek()) {
-            case SUNDAY -> true;
-            case SATURDAY -> !t.isBefore(usClosed);
-            case MONDAY -> t.isBefore(kospiOpen);
-            default -> !t.isBefore(usClosed) && t.isBefore(kospiOpen);
-        };
+        DayOfWeek day = kstNow.getDayOfWeek();
+        if (day == DayOfWeek.SUNDAY) return true;
+        if (day != DayOfWeek.MONDAY && t.isBefore(US_CLOSED)) return false;
+        if (!calendar.isMarketClosed(today)) return t.isBefore(calendar.marketOpenOf(today));
+        return day == DayOfWeek.SATURDAY || t.isBefore(US_OPEN);
     }
 
     Map<String, Object> analyzeImpact(List<FuturesQuote> quotes, LocalDateTime kstNow, LastUsSession lastSession) {

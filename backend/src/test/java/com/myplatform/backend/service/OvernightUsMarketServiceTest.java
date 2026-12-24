@@ -13,7 +13,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
@@ -147,6 +150,16 @@ class OvernightUsMarketServiceTest {
     @Mock private ObjectProvider<MarketRegimeClient> regimeProvider;
     @Mock private MarketRegimeClient regimeClient;
 
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+    private static final MarketCalendarService CALENDAR = new MarketCalendarService();
+    /** 고정 시각 — 화요일 08:10(직전 거래일은 월요일). 실제 시계면 연휴에 '오래된 세션'의 뜻이 달라져 시험이 흔들린다. */
+    private static final LocalDateTime TUE_0810 = LocalDateTime.of(2026, 10, 20, 8, 10);
+
+    private OvernightUsMarketService serviceAt(LocalDateTime kst) {
+        return new OvernightUsMarketService(futures, snapshotRepo, regimeProvider, CALENDAR,
+                Clock.fixed(kst.atZone(KST).toInstant(), KST));
+    }
+
     @Test
     @DisplayName("snapshotToday: 판정 입력 4종 + tilt + regime v1 동시 스냅 저장 (신규 행)")
     void snapshotInsertsNewRow() {
@@ -158,12 +171,12 @@ class OvernightUsMarketServiceTest {
         when(regimeClient.getCurrentRegimeQuiet()).thenReturn("SIDEWAYS");
         when(snapshotRepo.findBySnapshotDate(any())).thenReturn(Optional.empty());
 
-        new OvernightUsMarketService(futures, snapshotRepo, regimeProvider).snapshotToday();
+        serviceAt(TUE_0810).snapshotToday();
 
         ArgumentCaptor<OvernightUsSnapshot> captor = ArgumentCaptor.forClass(OvernightUsSnapshot.class);
         verify(snapshotRepo).save(captor.capture());
         OvernightUsSnapshot saved = captor.getValue();
-        assertThat(saved.getSnapshotDate()).isEqualTo(LocalDate.now());
+        assertThat(saved.getSnapshotDate()).isEqualTo(TUE_0810.toLocalDate());
         assertThat(saved.getTilt()).isEqualTo("BULL");   // 표시와 같은 classifyOvernight 결과
         assertThat(saved.getEsRate()).isEqualByComparingTo("0.80");
         assertThat(saved.getNqRate()).isEqualByComparingTo("1.20");
@@ -182,10 +195,10 @@ class OvernightUsMarketServiceTest {
         when(futures.getFuturesQuote("VIX")).thenReturn(quote(null, 27.0, null, true));
         when(regimeProvider.getIfAvailable()).thenReturn(null);   // regime 미가용 → null(미수집)
         OvernightUsSnapshot existing = OvernightUsSnapshot.builder()
-                .id(7L).snapshotDate(LocalDate.now()).tilt("NEUTRAL").build();
+                .id(7L).snapshotDate(TUE_0810.toLocalDate()).tilt("NEUTRAL").build();
         when(snapshotRepo.findBySnapshotDate(any())).thenReturn(Optional.of(existing));
 
-        new OvernightUsMarketService(futures, snapshotRepo, regimeProvider).snapshotToday();
+        serviceAt(TUE_0810).snapshotToday();
 
         ArgumentCaptor<OvernightUsSnapshot> captor = ArgumentCaptor.forClass(OvernightUsSnapshot.class);
         verify(snapshotRepo).save(captor.capture());
@@ -209,24 +222,64 @@ class OvernightUsMarketServiceTest {
         when(futures.getFuturesQuote("SOX")).thenReturn(quote(-5.86, 5200.0, null, true));
         when(futures.getFuturesQuote("VIX")).thenReturn(quote(null, 17.1, null, true));
 
-        java.util.Map<String, Object> view = new OvernightUsMarketService(futures, snapshotRepo, regimeProvider).getOvernightView();
+        java.util.Map<String, Object> view = serviceAt(TUE_0810).getOvernightView();
 
         @SuppressWarnings("unchecked")
         List<String> drivers = (List<String>) view.get("drivers");
         assertThat(drivers).contains("S&P500 -1.20%", "나스닥 -2.10%", "SOX -5.86%");
     }
 
+    /** {@code sessionClose}(KST)에 끝난 미국 세션을 {@code now}(KST)에 '간밤'으로 쓰는가. */
+    private static boolean overnight(String now, String sessionClose) {
+        LocalDateTime at = LocalDateTime.parse(now);
+        long age = java.time.Duration.between(LocalDateTime.parse(sessionClose), at).toMinutes();
+        return OvernightUsMarketService.lastNightSession(age, at, CALENDAR);
+    }
+
     @Test
-    @DisplayName("재현: 지수 등락률은 직전 미국 세션 것만 — 평일 24시간·월(일)요일 72시간 밖이면 모름")
+    @DisplayName("재현: 지수 등락률은 코스피가 마지막으로 닫힌 뒤에 끝난 미국 세션 것만 — 그 전 세션은 그날 코스피가 이미 반영했다")
     void lastNightSessionWindow() {
-        // 평일 08:10 — 05:00 종가(약 3시간 전)는 간밤
-        assertThat(OvernightUsMarketService.lastNightSession(190, java.time.DayOfWeek.TUESDAY)).isTrue();
-        // 미국 월요일 휴장 다음 화요일 — 금요일 종가(약 75시간 전)는 간밤이 아니다
-        assertThat(OvernightUsMarketService.lastNightSession(75 * 60, java.time.DayOfWeek.TUESDAY)).isFalse();
-        // 월요일 아침 — 금요일 세션(약 51시간 전)이 직전 세션
-        assertThat(OvernightUsMarketService.lastNightSession(51 * 60, java.time.DayOfWeek.MONDAY)).isTrue();
-        // 미국 금요일 휴장 다음 월요일 — 목요일 종가(약 99시간 전)는 아니다
-        assertThat(OvernightUsMarketService.lastNightSession(99 * 60, java.time.DayOfWeek.MONDAY)).isFalse();
+        // 평일 08:10 — 그날 새벽 종가는 간밤
+        assertThat(overnight("2026-09-09T08:10", "2026-09-09T05:00")).isTrue();
+        // 미국 월요일 휴장(노동절 9/7) 다음 화요일 — 금요일 종가는 월요일 코스피가 반영했다
+        assertThat(overnight("2026-09-08T08:10", "2026-09-05T05:00")).isFalse();
+        // 월요일 아침 — 금요일 세션이 직전 세션
+        assertThat(overnight("2026-09-14T08:10", "2026-09-12T05:00")).isTrue();
+        // 미국 금요일 휴장(성금요일) 다음 월요일 — 목요일 종가는 금요일 코스피가 반영했다
+        assertThat(overnight("2027-03-29T08:10", "2027-03-26T05:00")).isFalse();
+        // 추수감사절(목) 다음 금요일 — 수요일 종가는 목요일 코스피가 반영했다
+        assertThat(overnight("2026-11-27T08:10", "2026-11-26T06:00")).isFalse();
+    }
+
+    // 재현(2026-12-24, 나흘 뒤에 보일 화면): 12/25 는 두 나라 모두 휴장이고 12/24 미국 장은 13시(= 12/25 03:00 KST)에 일찍 닫는다. 월요일
+    // 12/28 08:10 이면 그 세션은 77시간 전이라 '월요일 72시간' 창 밖 — 코스피가 아직 반영하지 못한 하나뿐인 세션인데 '간밤 세션 값 없음 ·
+    // 판단 보류'가 된다. 2027-01-04(12/31 폐장·1/1 휴일)도 74시간이라 같다. 토요일은 24시간 창이라 12/26 하루도 그렇다.
+    @Test
+    @DisplayName("재현: 우리 휴장이 낀 연휴 뒤 아침 — 직전 미국 세션이 사흘 전이어도 코스피는 아직 반영하지 못했다")
+    void koreanHolidayKeepsTheLastUsSession() {
+        assertThat(overnight("2026-12-28T08:10", "2026-12-25T03:00")).isTrue();
+        assertThat(overnight("2026-12-26T10:00", "2026-12-25T03:00")).isTrue();
+        assertThat(overnight("2027-01-04T08:10", "2027-01-01T06:00")).isTrue();
+        // 연휴 앞 세션(12/29 미국 = 12/30 06:00)은 12/30 코스피가 이미 반영했다
+        assertThat(overnight("2027-01-04T08:10", "2026-12-30T06:00")).isFalse();
+    }
+
+    @Test
+    @DisplayName("재현: 12/28(월) 아침 '간밤 미국장'은 12/24 세션으로 판정한다 — '간밤 세션 값 없음'이 아니다")
+    void mondayAfterChristmasReadsTheEarlyCloseSession() {
+        long age = 77 * 60 + 10;
+        when(futures.getFuturesQuote("SPX")).thenReturn(aged(0.30, 6900.0, "12/25 03:00 (금) KST", age));
+        when(futures.getFuturesQuote("NDX")).thenReturn(aged(0.50, 25500.0, "12/25 03:00 (금) KST", age));
+        when(futures.getFuturesQuote("SOX")).thenReturn(aged(1.20, 7100.0, "12/25 03:00 (금) KST", age));
+        when(futures.getFuturesQuote("VIX")).thenReturn(aged(null, 15.0, "12/25 03:15 (금) KST", age));
+
+        java.util.Map<String, Object> view = serviceAt(LocalDateTime.of(2026, 12, 28, 8, 10)).getOvernightView();
+
+        assertThat(view.get("tilt")).isEqualTo("BULL");
+        assertThat(view.get("asOf")).isEqualTo("12/25 03:00 (금) KST");   // 언제 세션인지는 기준 시각이 말한다
+        @SuppressWarnings("unchecked")
+        List<String> drivers = (List<String>) view.get("drivers");
+        assertThat(drivers).containsExactly("S&P500 +0.30%", "나스닥 +0.50%", "SOX +1.20%", "VIX 15.0(보통)");
     }
 
     @Test
@@ -234,18 +287,18 @@ class OvernightUsMarketServiceTest {
     void staleIndexSessionIsDropped() {
         FuturesQuote staleSox = FuturesQuote.builder().changeRate(BigDecimal.valueOf(3.38))
                 .currentPrice(BigDecimal.valueOf(5200)).success(true).dataAgeMinutes(75 * 60).build();
-        assertThat(OvernightUsMarketService.sessionRateOrNull(staleSox, java.time.DayOfWeek.TUESDAY)).isNull();
+        assertThat(OvernightUsMarketService.sessionRateOrNull(staleSox, TUE_0810, CALENDAR)).isNull();
         FuturesQuote freshSox = FuturesQuote.builder().changeRate(BigDecimal.valueOf(1.59))
                 .currentPrice(BigDecimal.valueOf(5200)).success(true).dataAgeMinutes(180).build();
-        assertThat(OvernightUsMarketService.sessionRateOrNull(freshSox, java.time.DayOfWeek.TUESDAY)).isNotNull();
+        assertThat(OvernightUsMarketService.sessionRateOrNull(freshSox, TUE_0810, CALENDAR)).isNotNull();
     }
 
     // ==================== 지수 등락을 모르면 '중립'이 아니다 (2026-10-19) ====================
     // 재현: 미국 휴장 다음 날 아침엔 세 지수 등락률이 전부 직전 세션 값이 아니라 입력에서 빠지는데(위 staleIndexSessionIsDropped),
     // VIX 레벨은 남아 dataAvailable=true · tilt=NEUTRAL 이 됐다 — '오늘' 탭과 종합판단 보드가 "🌙 간밤 미국장 중립 · VIX 18.0(보통)"
-    // 을 보였다. 간밤 미국 세션 값이 하나도 없는데 '중립'(지수가 보합권이었다는 말)이라 했다. 99시간 = 어느 요일이든 창(24·72시간) 밖.
+    // 을 보였다. 간밤 미국 세션 값이 하나도 없는데 '중립'(지수가 보합권이었다는 말)이라 했다. 화요일 08:10 의 99시간 전 = 지난 금요일 새벽(이미 반영).
 
-    private static final long STALE = 99 * 60;   // 직전 세션 아님(어느 요일이든)
+    private static final long STALE = 99 * 60;   // 직전 세션 아님({@code TUE_0810} 기준)
     private static final long FRESH = 180;       // 간밤(평일 08:00 의 05:00 종가)
 
     private static FuturesQuote aged(Double rate, Double price, String tradingTime, long ageMinutes) {
@@ -267,7 +320,7 @@ class OvernightUsMarketServiceTest {
     void vixAloneIsNotNeutral() {
         usHolidayMorning(18.0);
 
-        java.util.Map<String, Object> view = new OvernightUsMarketService(futures, snapshotRepo, regimeProvider).getOvernightView();
+        java.util.Map<String, Object> view = serviceAt(TUE_0810).getOvernightView();
 
         assertThat(view.get("tilt")).isEqualTo("UNKNOWN");
         assertThat(view.get("dataAvailable")).isEqualTo(true);   // VIX 는 실제 값이라 줄은 남긴다 — 무엇을 모르는지 말한다
@@ -293,7 +346,7 @@ class OvernightUsMarketServiceTest {
         when(regimeProvider.getIfAvailable()).thenReturn(null);
         when(snapshotRepo.findBySnapshotDate(any())).thenReturn(Optional.empty());
 
-        new OvernightUsMarketService(futures, snapshotRepo, regimeProvider).snapshotToday();
+        serviceAt(TUE_0810).snapshotToday();
 
         ArgumentCaptor<OvernightUsSnapshot> captor = ArgumentCaptor.forClass(OvernightUsSnapshot.class);
         verify(snapshotRepo).save(captor.capture());
@@ -318,7 +371,7 @@ class OvernightUsMarketServiceTest {
         when(futures.getFuturesQuote("SOX")).thenReturn(aged(4.21, 7000.0, "11/07 07:15 (토) KST", FRESH));
         when(futures.getFuturesQuote("VIX")).thenReturn(aged(null, 25.6, "11/07 07:15 (토) KST", FRESH));
 
-        java.util.Map<String, Object> view = new OvernightUsMarketService(futures, snapshotRepo, regimeProvider).getOvernightView();
+        java.util.Map<String, Object> view = serviceAt(TUE_0810).getOvernightView();
 
         assertThat(view.get("tilt")).isEqualTo("BEAR");                     // 판정은 그대로
         assertThat(view.get("reason")).isEqualTo("VIX 25 이상(공포 경계) — 지수 등락과 별개");
@@ -363,7 +416,7 @@ class OvernightUsMarketServiceTest {
         when(futures.getFuturesQuote("SOX")).thenReturn(aged(1.5, 5200.0, "10/20 05:00 (화) KST", FRESH));
         when(futures.getFuturesQuote("VIX")).thenReturn(aged(null, 15.0, "10/20 05:15 (화) KST", FRESH));
 
-        java.util.Map<String, Object> view = new OvernightUsMarketService(futures, snapshotRepo, regimeProvider).getOvernightView();
+        java.util.Map<String, Object> view = serviceAt(TUE_0810).getOvernightView();
 
         assertThat(view.get("asOf")).isEqualTo("10/20 05:00 (화) KST");
     }
@@ -372,7 +425,7 @@ class OvernightUsMarketServiceTest {
     @DisplayName("배치 기록: 미국 휴장 다음 날(지수만 빔)은 '성공' — 지수와 VIX 를 하나도 못 받은 아침만 '실패'다(2026-12-17)")
     void batchRecordTellsHolidayFromOutage() throws Exception {
         when(snapshotRepo.findBySnapshotDate(any())).thenReturn(Optional.empty());
-        OvernightUsMarketService service = new OvernightUsMarketService(futures, snapshotRepo, regimeProvider);
+        OvernightUsMarketService service = serviceAt(TUE_0810);
         usHolidayMorning(18.0);
         assertThat(ScheduledJobRuns.failureOf(service::snapshotToday)).isNull();
 

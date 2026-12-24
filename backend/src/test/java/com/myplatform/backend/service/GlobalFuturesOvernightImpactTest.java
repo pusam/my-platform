@@ -41,7 +41,7 @@ class GlobalFuturesOvernightImpactTest {
     }
 
     private static GlobalFuturesService service() {
-        return new GlobalFuturesService(mock(RestTemplate.class), new ObjectMapper(), mock(KisApiService.class));
+        return new GlobalFuturesService(mock(RestTemplate.class), new ObjectMapper(), mock(KisApiService.class), new MarketCalendarService());
     }
 
     @Test
@@ -74,18 +74,40 @@ class GlobalFuturesOvernightImpactTest {
         assertThat((String) a.get("comment")).contains("간밤 나스닥 +1.20%");
     }
 
+    private static boolean notYet(LocalDateTime kst) {
+        return GlobalFuturesService.usCloseNotYetInKospi(kst, new MarketCalendarService());
+    }
+
+    @Test
+    @DisplayName("재현: 우리 휴장일·늦게 여는 날 — 코스피가 열리기 전이면 직전 미국 세션은 아직 반영되지 않았다")
+    void windowFollowsTheKoreanCalendar() {
+        // 12/25(금)는 우리만의 평일 휴장 — 12/24 미국 세션은 월요일 코스피가 처음 반영한다. 예전엔 09:00 부터 '반영됨'이었다
+        assertThat(notYet(LocalDateTime.of(2026, 12, 25, 4, 0))).isFalse();     // 미국 장이 아직 열려 있을 새벽
+        assertThat(notYet(LocalDateTime.of(2026, 12, 25, 10, 0))).isTrue();
+        assertThat(notYet(LocalDateTime.of(2026, 12, 28, 8, 59))).isTrue();
+        assertThat(notYet(LocalDateTime.of(2026, 12, 28, 9, 0))).isFalse();
+        // 휴장일 밤엔 미국의 새 세션이 열린다 — 그때부터는 종전대로 선물로 계산한다(어린이날 5/5 수)
+        assertThat(notYet(LocalDateTime.of(2027, 5, 5, 22, 0))).isTrue();
+        assertThat(notYet(LocalDateTime.of(2027, 5, 5, 22, 30))).isFalse();
+        // 휴장 월요일(개천절 대체 10/4)도 09:00 에 끊기지 않는다
+        assertThat(notYet(LocalDateTime.of(2027, 10, 4, 11, 0))).isTrue();
+        // 연초 10시 개장 — 09:30 은 아직 열리기 전이다
+        assertThat(notYet(LocalDateTime.of(2027, 1, 4, 9, 30))).isTrue();
+        assertThat(notYet(LocalDateTime.of(2027, 1, 4, 10, 0))).isFalse();
+    }
+
     @Test
     @DisplayName("간밤 미국장이 코스피에 아직 안 들어간 시간 — 평일 05:00~09:00, 토 05:00 부터 월 09:00 까지")
     void windowIsBetweenUsCloseAndKospiOpen() {
-        assertThat(GlobalFuturesService.usCloseNotYetInKospi(LocalDateTime.of(2026, 11, 6, 4, 59))).isFalse();   // 금
-        assertThat(GlobalFuturesService.usCloseNotYetInKospi(LocalDateTime.of(2026, 11, 6, 5, 0))).isTrue();
-        assertThat(GlobalFuturesService.usCloseNotYetInKospi(LocalDateTime.of(2026, 11, 6, 8, 59))).isTrue();
-        assertThat(GlobalFuturesService.usCloseNotYetInKospi(LocalDateTime.of(2026, 11, 6, 9, 0))).isFalse();
-        assertThat(GlobalFuturesService.usCloseNotYetInKospi(LocalDateTime.of(2026, 11, 6, 21, 0))).isFalse();
-        assertThat(GlobalFuturesService.usCloseNotYetInKospi(LocalDateTime.of(2026, 11, 7, 4, 0))).isFalse();    // 토 새벽 — 미국 장중
-        assertThat(GlobalFuturesService.usCloseNotYetInKospi(LocalDateTime.of(2026, 11, 7, 10, 0))).isTrue();
-        assertThat(GlobalFuturesService.usCloseNotYetInKospi(LocalDateTime.of(2026, 11, 8, 15, 0))).isTrue();    // 일
-        assertThat(GlobalFuturesService.usCloseNotYetInKospi(LocalDateTime.of(2026, 11, 9, 1, 0))).isTrue();     // 월 새벽 — 금요일 세션
-        assertThat(GlobalFuturesService.usCloseNotYetInKospi(LocalDateTime.of(2026, 11, 9, 9, 0))).isFalse();
+        assertThat(notYet(LocalDateTime.of(2026, 11, 6, 4, 59))).isFalse();   // 금
+        assertThat(notYet(LocalDateTime.of(2026, 11, 6, 5, 0))).isTrue();
+        assertThat(notYet(LocalDateTime.of(2026, 11, 6, 8, 59))).isTrue();
+        assertThat(notYet(LocalDateTime.of(2026, 11, 6, 9, 0))).isFalse();
+        assertThat(notYet(LocalDateTime.of(2026, 11, 6, 21, 0))).isFalse();
+        assertThat(notYet(LocalDateTime.of(2026, 11, 7, 4, 0))).isFalse();    // 토 새벽 — 미국 장중
+        assertThat(notYet(LocalDateTime.of(2026, 11, 7, 10, 0))).isTrue();
+        assertThat(notYet(LocalDateTime.of(2026, 11, 8, 15, 0))).isTrue();    // 일
+        assertThat(notYet(LocalDateTime.of(2026, 11, 9, 1, 0))).isTrue();     // 월 새벽 — 금요일 세션
+        assertThat(notYet(LocalDateTime.of(2026, 11, 9, 9, 0))).isFalse();
     }
 }

@@ -11,7 +11,9 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,6 +48,8 @@ public class OvernightUsMarketService {
     private final GlobalFuturesService futures;
     private final OvernightUsSnapshotRepository snapshotRepo;
     private final ObjectProvider<MarketRegimeClient> regimeProvider;
+    private final MarketCalendarService calendar;
+    private final Clock clock;
 
     /** 판정 입력 4종 + 참고 맥락 — 스냅샷 재현용으로 전부 유지(§4c: null=미수집). */
     record OvernightInputs(Double esRate, Double nqRate, Double soxRate, Double vixLevel,
@@ -81,7 +85,7 @@ public class OvernightUsMarketService {
         MarketRegimeClient regimeClient = regimeProvider.getIfAvailable();
         String regimeV1 = regimeClient != null ? regimeClient.getCurrentRegimeQuiet() : null;
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(clock);
         OvernightUsSnapshot snap = snapshotRepo.findBySnapshotDate(today)
                 .orElseGet(() -> OvernightUsSnapshot.builder().snapshotDate(today).build());
         snap.setTilt(tilt);
@@ -104,14 +108,14 @@ public class OvernightUsMarketService {
 
     /** 4종 시세 조회 → 입력 변환 — 표시/스냅샷 공용 단일 compute 경로. 지수는 현물, 직전 세션 것만. */
     private OvernightInputs computeInputs() {
-        java.time.DayOfWeek kstDay = LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).getDayOfWeek();
+        LocalDateTime kstNow = LocalDateTime.now(clock);
         FuturesQuote spx = futures.getFuturesQuote("SPX");
         FuturesQuote ndx = futures.getFuturesQuote("NDX");
         FuturesQuote sox = futures.getFuturesQuote("SOX");
         FuturesQuote vix = futures.getFuturesQuote("VIX");
-        Double es = sessionRateOrNull(spx, kstDay);
-        Double nq = sessionRateOrNull(ndx, kstDay);
-        Double sx = sessionRateOrNull(sox, kstDay);
+        Double es = sessionRateOrNull(spx, kstNow, calendar);
+        Double nq = sessionRateOrNull(ndx, kstNow, calendar);
+        Double sx = sessionRateOrNull(sox, kstNow, calendar);
         Double vixLevel = level(vix);
         // 기준 시각은 판정에 쓴 시세의 것(2026-10-19) — 오래된 세션이라 빠진 지수의 시각을 붙이면 지난 금요일 시각이 오늘 판정에 붙는다
         String asOf = firstTradingTime(nq != null ? ndx : null, es != null ? spx : null,
@@ -120,19 +124,23 @@ public class OvernightUsMarketService {
     }
 
     /**
-     * 지수 등락률이 직전 미국 세션 것인가 — 순수(테스트 대상). 미국 종가는 05~06시(KST)라 평일 아침엔 몇 시간 전이다.
-     * KST 월·일요일은 직전 세션이 금요일(주말)이라 72시간, 그 밖엔 24시간 안의 종가만 '간밤'이다 — 미국 휴장 다음 날
-     * (예: 노동절 다음 화요일)엔 Yahoo 가 직전 세션 등락률을 그대로 줘서 같은 움직임이 두 번 들어갔다(9/7·9/8 SOX +3.38%).
+     * 이 지수 값이 코스피가 아직 반영하지 못한 미국 세션 것인가 — 순수(테스트 대상). 뜻은 하나다: <b>코스피가 마지막으로 닫힌 뒤에 끝난 세션</b>.
+     *
+     * <p>그 전에 끝난 세션은 이미 반영됐다 — 미국 휴장 다음 날(예: 노동절 다음 화요일)엔 Yahoo 가 지난 세션 등락률을 그대로 줘서 같은 움직임이
+     * 두 번 들어갔다(9/7·9/8 SOX +3.38%). 그래서 시간 창(평일 24시간·일요일과 월요일 72시간)으로 걸렀는데, 창은 우리 휴장을 몰랐다 — 12/25(금)처럼
+     * 평일 하루가 쉬면 월요일 아침의 직전 세션(12/24 미국 조기 마감 = 12/25 03:00 KST)이 77시간 전이라 '간밤 세션 값 없음'이 됐다(2026-12-24).
      */
-    static boolean lastNightSession(long dataAgeMinutes, java.time.DayOfWeek kstDay) {
-        long maxHours = (kstDay == java.time.DayOfWeek.MONDAY || kstDay == java.time.DayOfWeek.SUNDAY) ? 72 : 24;
-        return dataAgeMinutes >= 0 && dataAgeMinutes <= maxHours * 60;
+    static boolean lastNightSession(long dataAgeMinutes, LocalDateTime kstNow, MarketCalendarService calendar) {
+        if (dataAgeMinutes < 0) return false;
+        LocalDateTime sessionEnd = kstNow.minusMinutes(dataAgeMinutes);
+        LocalDate previousTradingDay = calendar.minusTradingDays(kstNow.toLocalDate(), 1);
+        return sessionEnd.isAfter(previousTradingDay.atTime(calendar.marketCloseOf(previousTradingDay)));
     }
 
     /** 직전 세션 지수 등락률 — 실패·결측·오래된 세션이면 null(모름, §4c). 순수. */
-    static Double sessionRateOrNull(FuturesQuote q, java.time.DayOfWeek kstDay) {
+    static Double sessionRateOrNull(FuturesQuote q, LocalDateTime kstNow, MarketCalendarService calendar) {
         Double r = rate(q);
-        return (r != null && lastNightSession(q.getDataAgeMinutes(), kstDay)) ? r : null;
+        return (r != null && lastNightSession(q.getDataAgeMinutes(), kstNow, calendar)) ? r : null;
     }
 
     /** 시세 → 판정 입력 — 순수 함수(테스트 대상). 실패/결측 축은 null(§4c). */

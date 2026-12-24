@@ -29,7 +29,7 @@ class GlobalFuturesIndexFactorBandTest {
     }
 
     private static GlobalFuturesService service() {
-        return new GlobalFuturesService(mock(RestTemplate.class), new ObjectMapper(), mock(KisApiService.class));
+        return new GlobalFuturesService(mock(RestTemplate.class), new ObjectMapper(), mock(KisApiService.class), new MarketCalendarService());
     }
 
     @SuppressWarnings("unchecked")

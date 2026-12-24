@@ -40,7 +40,7 @@ class GlobalFuturesImpactWithheldTest {
     }
 
     private static GlobalFuturesService service(RestTemplate rt) {
-        return new GlobalFuturesService(rt, new ObjectMapper(), mock(KisApiService.class));
+        return new GlobalFuturesService(rt, new ObjectMapper(), mock(KisApiService.class), new MarketCalendarService());
     }
 
     @Test

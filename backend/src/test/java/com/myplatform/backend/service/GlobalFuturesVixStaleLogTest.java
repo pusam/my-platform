@@ -35,7 +35,7 @@ class GlobalFuturesVixStaleLogTest {
 
     @BeforeEach
     void setUp() {
-        service = new GlobalFuturesService(mock(RestTemplate.class), new ObjectMapper(), mock(KisApiService.class));
+        service = new GlobalFuturesService(mock(RestTemplate.class), new ObjectMapper(), mock(KisApiService.class), new MarketCalendarService());
         logger = (Logger) LoggerFactory.getLogger(GlobalFuturesService.class);
         appender = new ListAppender<>();
         appender.start();
