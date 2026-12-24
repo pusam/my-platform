@@ -126,7 +126,7 @@ public class PositionDropMonitorService {
 
         StringBuilder msg = new StringBuilder();
         msg.append("🔴 <b>보유 종목 평가손실 −3% 이하</b> (평단 대비)\n\n");
-        msg.append(String.format("<b>%s</b> (%s)\n", stockName, item.getStockCode()));
+        msg.append(String.format("<b>%s</b> (%s)\n", TelegramNotificationService.escapeHtml(stockName), item.getStockCode()));
         if (currentPrice != null) {
             msg.append(String.format("현재가: %,d원\n", currentPrice.longValue()));
         }
@@ -147,7 +147,7 @@ public class PositionDropMonitorService {
         // 관련 뉴스 — Gemini 요약은 '추정'(미검증)이라고 밝히고, 실패하면 제목을 그대로 둔다
         String newsReason = summarizeRelatedNews(stockName);
         if (newsReason != null && !newsReason.isBlank()) {
-            msg.append("\n📰 <b>관련 뉴스</b>\n").append(newsReason);
+            msg.append("\n📰 <b>관련 뉴스</b>\n").append(TelegramNotificationService.escapeHtml(newsReason));
         } else {
             msg.append("\n📰 최근 6시간 수집 뉴스 중 종목명이 들어간 기사 없음");
         }

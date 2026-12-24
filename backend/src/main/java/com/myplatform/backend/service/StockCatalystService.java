@@ -282,15 +282,18 @@ public class StockCatalystService {
         boolean positive = c.getDirection() == Direction.POSITIVE;
         StringBuilder sb = new StringBuilder();
         sb.append(positive ? "<b>🔥 재료 포착 (호재)</b>\n\n" : "<b>⚠️ 재료 경보 (악재)</b>\n\n");
-        sb.append("📊 <b>").append(c.getStockName() != null ? c.getStockName() : c.getStockCode())
+        sb.append("📊 <b>").append(TelegramNotificationService.escapeHtml(c.getStockName() != null ? c.getStockName() : c.getStockCode()))
                 .append("</b> (").append(c.getStockCode()).append(")\n");
         sb.append("🏷 유형: <b>").append(com.myplatform.backend.dto.StockCatalystDto.labelOf(c.getCatalystType()))
                 .append("</b>\n");
         if (c.getSummary() != null && !c.getSummary().isBlank()) {
-            sb.append("📝 ").append(c.getSummary()).append('\n');
+            sb.append("📝 ").append(TelegramNotificationService.escapeHtml(c.getSummary())).append('\n');
         }
         if (c.getHeadline() != null && !c.getHeadline().isBlank()) {
-            sb.append("📰 ").append(c.getHeadline()).append('\n');
+            sb.append("📰 ").append(TelegramNotificationService.escapeHtml(c.getHeadline())).append('\n');
+        }
+        if (c.getNewsLink() != null && !c.getNewsLink().isBlank()) {
+            sb.append("🔗 ").append(TelegramNotificationService.escapeHtml(c.getNewsLink())).append('\n');
         }
         sb.append("\nℹ️ 뉴스 기반 자동 분류 — 산식 미반영, 직접 확인 후 판단하세요.\n");
         sb.append("━━━━━━━━━━━━━━━━\n");

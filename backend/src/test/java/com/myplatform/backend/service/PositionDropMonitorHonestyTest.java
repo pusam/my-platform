@@ -92,7 +92,7 @@ class PositionDropMonitorHonestyTest {
         when(realTrade.tryGetPortfolio()).thenReturn(Optional.of(List.of(holding("-4.0"))));
         when(priceService.getStockPrice("009150")).thenReturn(null);
         NewsSummaryDto n = new NewsSummaryDto();
-        n.setTitle("삼성전기, 3분기 실적 우려");
+        n.setTitle("<특징주>삼성전기, 3분기 실적 우려");
         when(newsService.getNewsSince(any())).thenReturn(List.of(n));
         when(gemini.chat(anyString())).thenReturn(null);
 
@@ -100,7 +100,7 @@ class PositionDropMonitorHonestyTest {
 
         String m = sentMessage();
         assertThat(m).doesNotContain("관련 최근 뉴스 없음");
-        assertThat(m).contains("삼성전기, 3분기 실적 우려");
+        assertThat(m).as("꺾쇠는 글자로 보낸다 — 텔레그램이 태그로 읽으면 발송을 거절한다").contains("&lt;특징주&gt;삼성전기, 3분기 실적 우려");
     }
 
     @Test

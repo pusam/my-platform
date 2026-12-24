@@ -310,6 +310,31 @@ class StockCatalystServiceTest {
     }
 
     @Test
+    @DisplayName("재현: '직접 확인'하라는 알림에 근거 기사 링크가 있고, 제목의 꺾쇠·& 는 글자로 보낸다 — 악재 경보도 같다")
+    void alertMessagesCarryTheArticleAndEscapeIt() {
+        StockCatalyst c = StockCatalyst.builder().stockCode("036530").stockName("S&T홀딩스")
+                .catalystDate(LocalDate.now()).catalystType(CatalystType.ORDER_WIN).direction(Direction.POSITIVE)
+                .headline("<특징주>S&T홀딩스, 대형 수주").summary("R&D 계약 <1조")
+                .newsLink("https://n.news.naver.com/mnews/article/293/0000094951?sid=101&x=1").build();
+
+        for (String msg : List.of(StockCatalystService.buildAlertMessage(c),
+                CatalystRiskAlertService.buildTargetAlertMessage(c, c.getNewsLink(), true))) {
+            assertThat(msg)
+                    .contains("🔗 https://n.news.naver.com/mnews/article/293/0000094951?sid=101&amp;x=1")
+                    .contains("&lt;특징주&gt;S&amp;T홀딩스, 대형 수주").contains("R&amp;D 계약 &lt;1조")
+                    .contains("<b>S&amp;T홀딩스</b> (036530)");
+        }
+    }
+
+    @Test
+    @DisplayName("§4c — 링크를 모르면 링크 줄이 없다")
+    void alertWithoutLink() {
+        assertThat(StockCatalystService.buildAlertMessage(StockCatalyst.builder().stockCode("005930")
+                .catalystDate(LocalDate.now()).catalystType(CatalystType.OTHER).direction(Direction.NEGATIVE)
+                .headline("제목").build())).doesNotContain("🔗").doesNotContain("null");
+    }
+
+    @Test
     @DisplayName("알림 메시지 — 종목/유형 라벨/요약/면책 문구 포함 (HTML 포맷)")
     void buildAlertMessage_format() {
         String msg = StockCatalystService.buildAlertMessage(StockCatalyst.builder()

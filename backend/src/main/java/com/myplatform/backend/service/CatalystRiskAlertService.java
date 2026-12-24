@@ -174,18 +174,18 @@ public class CatalystRiskAlertService {
     static String buildTargetAlertMessage(StockCatalyst c, String newsLink, boolean held) {
         StringBuilder sb = new StringBuilder();
         sb.append(held ? "<b>🚨 보유 종목 악재 경보</b>\n\n" : "<b>⚠️ 관심 종목 악재 경보</b>\n\n");
-        sb.append("📊 <b>").append(c.getStockName() != null ? c.getStockName() : c.getStockCode())
+        sb.append("📊 <b>").append(TelegramNotificationService.escapeHtml(c.getStockName() != null ? c.getStockName() : c.getStockCode()))
                 .append("</b> (").append(c.getStockCode()).append(")\n");
         sb.append("🏷 유형: <b>").append(com.myplatform.backend.dto.StockCatalystDto.labelOf(c.getCatalystType()))
                 .append("</b> (악재)\n");
         if (c.getSummary() != null && !c.getSummary().isBlank()) {
-            sb.append("📝 ").append(c.getSummary()).append('\n');
+            sb.append("📝 ").append(TelegramNotificationService.escapeHtml(c.getSummary())).append('\n');
         }
         if (c.getHeadline() != null && !c.getHeadline().isBlank()) {
-            sb.append("📰 ").append(c.getHeadline()).append('\n');
+            sb.append("📰 ").append(TelegramNotificationService.escapeHtml(c.getHeadline())).append('\n');
         }
         if (newsLink != null && !newsLink.isBlank()) {
-            sb.append("🔗 ").append(newsLink).append('\n');
+            sb.append("🔗 ").append(TelegramNotificationService.escapeHtml(newsLink)).append('\n');
         }
         sb.append("\nℹ️ 뉴스 기반 자동 분류 — 산식 미반영, 직접 확인 후 판단하세요.\n");
         sb.append("━━━━━━━━━━━━━━━━\n");
