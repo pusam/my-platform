@@ -15,6 +15,7 @@
         <span class="c-rank">#</span>
         <span class="c-name">종목</span>
         <span class="c-num">시가총액</span>
+        <span class="c-num">PER · PBR</span>
         <span class="c-num">20일 평균 거래대금</span>
         <span class="c-num">20거래일</span>
         <span class="c-num">60거래일</span>
@@ -29,6 +30,7 @@
               <span v-if="it.market" class="leaders-market">{{ it.market }}</span>
             </span>
             <span class="c-num" data-label="시가총액">{{ eokLabel(it.marketCapEok) }}</span>
+            <span class="c-num" data-label="PER · PBR">{{ leadersMultiplesCell(it) }}</span>
             <span class="c-num c-value" data-label="20일 평균 거래대금">{{ eokLabel(it.avgTradedValueEok) }}</span>
             <span class="c-num" data-label="20거래일" :class="signClass(it.return20d)">{{ signedPctLabel(it.return20d) }}</span>
             <span class="c-num" data-label="60거래일" :class="signClass(it.return60d)">{{ signedPctLabel(it.return60d) }}</span>
@@ -37,7 +39,8 @@
         </li>
       </ol>
       <p class="leaders-foot">
-        순위를 매긴 {{ rankedCount }}종목 중 위 {{ items.length }}개 · 등락은 기준일 종가를 20·60거래일 전 종가와 견준 값(수정주가) ·
+        순위를 매긴 {{ rankedCount }}종목 중 위 {{ items.length }}개 · PER 은 최근 4분기 이익, PBR 은 최근 분기 자본으로 나눈 값(재무 수집 때 주가,
+        일부는 최근 결산 기준) · 등락은 기준일 종가를 20·60거래일 전 종가와 견준 값(수정주가) ·
         외국인+기관은 수급 확정치 표의 순매수 합이며 표에 없는 종목은 '-' 입니다<template v-if="!closeFinal"> ·
         기준일 값은 저녁 시세이고 다음 거래일 아침에 정규장 종가로 다시 계산합니다</template>
       </p>
@@ -52,7 +55,7 @@
 <script>
 import { recommendationAPI } from '../../utils/api'
 import {
-  LEADERS_LIST_BASIS, leadersBasisLabel, leadersNetHeader, leadersNetCell, eokLabel, signedPctLabel, signClass
+  LEADERS_LIST_BASIS, leadersBasisLabel, leadersNetHeader, leadersNetCell, leadersMultiplesCell, eokLabel, signedPctLabel, signClass
 } from '../../utils/marketDataLabels'
 
 export default {
@@ -100,6 +103,7 @@ export default {
     eokLabel,
     signedPctLabel,
     signClass,
+    leadersMultiplesCell,
     netCell(item) {
       return leadersNetCell(item, this.windowDays)
     },
@@ -191,7 +195,7 @@ export default {
 
 .leaders-row {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1.7fr) repeat(4, minmax(0, 1fr)) minmax(0, 1.4fr);
+  grid-template-columns: 32px minmax(0, 1.7fr) minmax(0, 0.9fr) minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr);
   align-items: center;
   gap: 8px;
   width: 100%;

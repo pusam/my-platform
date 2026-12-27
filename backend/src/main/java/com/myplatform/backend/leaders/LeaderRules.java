@@ -1,6 +1,7 @@
 package com.myplatform.backend.leaders;
 
 import com.myplatform.backend.entity.InvestorStockDaily;
+import com.myplatform.backend.entity.StockFinancialData;
 import com.myplatform.backend.entity.StockPriceHistory;
 import com.myplatform.backend.service.LiquidityFloor;
 
@@ -120,6 +121,28 @@ public final class LeaderRules {
 
     /** 외국인 + 기관 순매수 합(억 원)과 그 합에 든 날 수. */
     public record NetBuy(BigDecimal sumEok, int days) {}
+
+    /** PER·PBR — PER 이 음수면 최근 4분기 적자다(화면이 '적자'라 말한다). 모르면 null(0 은 파싱 실패라 모름 — §4c). */
+    public record Multiples(BigDecimal per, BigDecimal pbr) {
+        static final Multiples UNKNOWN = new Multiples(null, null);
+    }
+
+    /**
+     * 한 종목의 PER·PBR — <b>가장 새 재무 일별 행 하나</b>에서만 읽는다(2026-12-28). 그 행이 모르면 모른다 — 전날 값으로 메우면 오늘
+     * '모름'이 된 까닭(보고서가 묵었다·자본잠식)이 지워진다. 💎저평가 카드와 같은 칸이라 두 목록이 같은 종목에 같은 배수를 말한다.
+     */
+    static Multiples multiples(java.util.Collection<StockFinancialData> rows, LocalDate today) {
+        StockFinancialData newest = null;
+        if (rows != null) {
+            for (StockFinancialData r : rows) {
+                if (r == null || r.getMarketCap() == null || r.getReportDate() == null || r.getReportDate().isAfter(today)) continue;
+                if (newest == null || r.getReportDate().isAfter(newest.getReportDate())) newest = r;
+            }
+        }
+        if (newest == null) return Multiples.UNKNOWN;
+        BigDecimal per = newest.getPer(), pbr = newest.getPbr();
+        return new Multiples(per != null && per.signum() != 0 ? per : null, pbr != null && pbr.signum() > 0 ? pbr : null);
+    }
 
     /**
      * 외국인 + 기관 순매수 합 — 두 값이 다 있는 날만 더한다(한쪽만 있으면 그날 합은 모른다). 기관 계에 연기금이 들어 있으므로

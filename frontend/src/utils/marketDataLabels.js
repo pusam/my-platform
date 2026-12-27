@@ -317,6 +317,16 @@ export function leadersNetHeader(list) {
   return through && list.netThrough !== list.basisDate ? `${base}(${through}까지)` : base
 }
 
+/**
+ * 주도주 목록의 'PER · PBR' 칸 — '4.4배 · 2.70배'(2026-12-28). 거래가 몰리는 큰 회사가 싼지 비싼지 목록에서 바로 보이게.
+ * PER 이 음수면 최근 4분기 적자라 배수가 뜻이 없다 — '적자'. 모르면 '-'. 💎저평가 카드와 같은 재무 행·같은 자릿수다.
+ */
+export function leadersMultiplesCell(item) {
+  const raw = item?.per
+  const per = raw != null && raw !== '' && Number(raw) < 0 ? '적자' : multipleOrDash(raw, 1)
+  return `${per} · ${multipleOrDash(item?.pbr, 2)}`
+}
+
 /** 순매수 칸 — '+1,234억', 창(20거래일)보다 적은 날만 있으면 '+1,234억 (12일치)', 모르면 '-'. */
 export function leadersNetCell(item, windowDays = 20) {
   if (!item || item.netBuyEok == null) return '-'

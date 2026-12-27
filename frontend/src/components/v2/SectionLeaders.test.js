@@ -15,9 +15,11 @@ const LIST = {
   netAvailable: true, netFrom: '2026-10-22', netThrough: '2026-11-18',
   items: [
     { rank: 1, stockCode: '000660', stockName: 'SK하이닉스', market: 'KOSPI', marketCapEok: 8000000, closePrice: 1098000,
-      avgTradedValueEok: 49484.12, return20d: -10.2, return60d: -26.8, netBuyEok: -63994, netBuyDays: 20 },
+      avgTradedValueEok: 49484.12, return20d: -10.2, return60d: -26.8, netBuyEok: -63994, netBuyDays: 20,
+      per: 4.4, pbr: 2.7 },
     { rank: 2, stockCode: '005930', stockName: '삼성전자', market: 'KOSPI', marketCapEok: 11200000, closePrice: 190300,
-      avgTradedValueEok: 37847.5, return20d: -10.0, return60d: null, netBuyEok: 1234.4, netBuyDays: 12 },
+      avgTradedValueEok: 37847.5, return20d: -10.0, return60d: null, netBuyEok: 1234.4, netBuyDays: 12,
+      per: -21.3, pbr: 0.98 },
     { rank: 3, stockCode: '009150', stockName: '삼성전기', market: 'KOSPI', marketCapEok: 250000, closePrice: 300000,
       avgTradedValueEok: 5120, return20d: 3.44, return60d: 21.0, netBuyEok: null, netBuyDays: null }
   ]
@@ -75,20 +77,33 @@ describe('SectionLeaders', () => {
     const w = await mountWith(ok(LIST))
     const rows = w.findAll('.leaders-item')
     const samsungCells = rows[1].findAll('.c-num').map(c => c.text())
-    expect(samsungCells[3]).toBe('-')                          // 60거래일 등락 모름
-    expect(samsungCells[4]).toBe('+1,234억 (12일치)')            // 창(20거래일)보다 적은 날만 있다
+    expect(samsungCells[4]).toBe('-')                          // 60거래일 등락 모름
+    expect(samsungCells[5]).toBe('+1,234억 (12일치)')            // 창(20거래일)보다 적은 날만 있다
     const semcoCells = rows[2].findAll('.c-num').map(c => c.text())
-    expect(semcoCells[4]).toBe('-')                            // 수급 표에 행이 없다
-    expect(rows[2].findAll('.c-num')[4].classes()).not.toContain('positive')
-    expect(rows[2].findAll('.c-num')[4].classes()).not.toContain('negative')
+    expect(semcoCells[5]).toBe('-')                            // 수급 표에 행이 없다
+    expect(rows[2].findAll('.c-num')[5].classes()).not.toContain('positive')
+    expect(rows[2].findAll('.c-num')[5].classes()).not.toContain('negative')
+  })
+
+  it('재현: 주도주가 싼지 비싼지 보인다 — PER·PBR 한 칸, 적자는 "적자", 모르면 "-"', async () => {
+    const w = await mountWith(ok(LIST))
+    expect(w.find('.leaders-head').text()).toContain('PER · PBR')
+    const cell = (i) => w.findAll('.leaders-item')[i].findAll('.c-num')[1]
+    expect(cell(0).text()).toBe('4.4배 · 2.70배')
+    expect(cell(1).text()).toBe('적자 · 0.98배')       // 음수 PER 은 배수가 아니라 적자다
+    expect(cell(2).text()).toBe('- · -')              // 재무 행이 없다
+    expect(cell(0).attributes('data-label')).toBe('PER · PBR')
+    // 무엇으로 나눈 값인지 — 화면 아래 설명
+    expect(w.find('.leaders-foot').text()).toContain('PER 은 최근 4분기 이익')
+    expect(w.find('.leaders-foot').text()).toContain('PBR 은 최근 분기 자본')
   })
 
   it('오른 값은 positive, 내린 값은 negative 로 칠한다', async () => {
     const w = await mountWith(ok(LIST))
     const cells = w.findAll('.leaders-item')[2].findAll('.c-num')
-    expect(cells[2].classes()).toContain('positive')    // +3.4%
-    expect(cells[2].text()).toBe('+3.4%')
-    expect(w.findAll('.leaders-item')[0].findAll('.c-num')[2].classes()).toContain('negative')
+    expect(cells[3].classes()).toContain('positive')    // +3.4%
+    expect(cells[3].text()).toBe('+3.4%')
+    expect(w.findAll('.leaders-item')[0].findAll('.c-num')[3].classes()).toContain('negative')
   })
 
   it('줄을 누르면 그 종목을 연다', async () => {

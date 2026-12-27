@@ -1,6 +1,7 @@
 package com.myplatform.backend.leaders;
 
 import com.myplatform.backend.entity.InvestorStockDaily;
+import com.myplatform.backend.entity.StockFinancialData;
 import com.myplatform.backend.repository.InvestorStockDailyRepository;
 import com.myplatform.backend.repository.StockFinancialDataRepository;
 import com.myplatform.backend.service.KoreaInvestmentService;
@@ -486,6 +487,58 @@ class LeaderStockServiceTest {
         assertThat(list.items()).hasSize(1);
         assertThat(list.netAvailable()).isFalse();
         assertThat(list.items().get(0).netBuyEok()).isNull();
+    }
+
+    /** 재무 일별 행(KIS 일별 — 시가총액이 있는 행). PER 이 음수면 적자, 0 은 파싱 실패다. */
+    private static StockFinancialData finance(String code, LocalDate date, String per, String pbr) {
+        StockFinancialData f = new StockFinancialData();
+        f.setStockCode(code);
+        f.setReportDate(date);
+        f.setMarketCap(new BigDecimal("10000"));
+        f.setPer(per == null ? null : new BigDecimal(per));
+        f.setPbr(pbr == null ? null : new BigDecimal(pbr));
+        return f;
+    }
+
+    @Test
+    @DisplayName("재현: PER·PBR 을 붙인다 — 종목마다 가장 새 재무 행 하나에서만. 적자는 음수 그대로, 0·없음은 모름(null)")
+    void attachesMultiplesFromNewestDailyRow() {
+        when(repository.findLatestBasisDate()).thenReturn(BASIS);
+        when(repository.findByBasisDateOrderByRankOrderAsc(eq(BASIS), any(Pageable.class)))
+                .thenReturn(List.of(row(1, "000660"), row(2, "277810"), row(3, "088980"), row(4, "005930")));
+        LocalDate today = NOW.toLocalDate();
+        when(financials.findDailyRowsOf(anyCollection(), eq(today.minusDays(LeaderStockService.MARKET_CAP_LOOKBACK_DAYS)))).thenReturn(List.of(
+                finance("000660", today.minusDays(1), "9.9", "3.30"),
+                finance("000660", today, "4.40", "2.70"),
+                finance("000660", today.plusDays(42), "1.0", "0.10"),     // 미래 날짜(추정치 잔여) — 쓰지 않는다
+                finance("277810", today, "-66750.00", "79.17"),           // 적자
+                finance("088980", today, "0", "0"),                       // 파싱 실패
+                finance("088980", today.minusDays(1), "12.0", "1.20")));  // 어제 값으로 메우지 않는다
+
+        List<LeaderStockService.LeaderItem> items = service(true, NOW).getLeaders(20).items();
+
+        assertThat(items.get(0).per()).isEqualByComparingTo("4.40");
+        assertThat(items.get(0).pbr()).isEqualByComparingTo("2.70");
+        assertThat(items.get(1).per()).isEqualByComparingTo("-66750");
+        assertThat(items.get(1).pbr()).isEqualByComparingTo("79.17");
+        assertThat(items.get(2).per()).isNull();
+        assertThat(items.get(2).pbr()).isNull();
+        assertThat(items.get(3).per()).isNull();      // 재무 행이 없다
+        assertThat(items.get(3).pbr()).isNull();
+    }
+
+    @Test
+    @DisplayName("재무 표 조회가 실패해도 순위는 준다 — PER·PBR 칸만 모름")
+    void financialLookupFailureKeepsRanking() {
+        when(repository.findLatestBasisDate()).thenReturn(BASIS);
+        when(repository.findByBasisDateOrderByRankOrderAsc(eq(BASIS), any(Pageable.class))).thenReturn(List.of(row(1, "000660")));
+        when(financials.findDailyRowsOf(anyCollection(), any())).thenThrow(new IllegalStateException("db down"));
+
+        LeaderStockService.LeaderList list = service(true, NOW).getLeaders(20);
+
+        assertThat(list.items()).hasSize(1);
+        assertThat(list.items().get(0).per()).isNull();
+        assertThat(list.items().get(0).pbr()).isNull();
     }
 
     @Test

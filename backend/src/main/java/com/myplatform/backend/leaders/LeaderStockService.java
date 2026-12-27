@@ -1,6 +1,7 @@
 package com.myplatform.backend.leaders;
 
 import com.myplatform.backend.entity.InvestorStockDaily;
+import com.myplatform.backend.entity.StockFinancialData;
 import com.myplatform.backend.repository.InvestorStockDailyRepository;
 import com.myplatform.backend.repository.StockFinancialDataRepository;
 import com.myplatform.backend.service.KoreaInvestmentService;
@@ -320,10 +321,10 @@ public class LeaderStockService {
 
     // ==================== 조회 ====================
 
-    /** 화면에 주는 한 줄. 순매수는 모르면 null(0 아님). */
+    /** 화면에 주는 한 줄. 순매수·PER·PBR 은 모르면 null(0 아님) — PER 이 음수면 최근 4분기 적자다. */
     public record LeaderItem(int rank, String stockCode, String stockName, String market, BigDecimal marketCapEok,
                              BigDecimal closePrice, BigDecimal avgTradedValueEok, BigDecimal return20d, BigDecimal return60d,
-                             BigDecimal netBuyEok, Integer netBuyDays) {}
+                             BigDecimal netBuyEok, Integer netBuyDays, BigDecimal per, BigDecimal pbr) {}
 
     /**
      * 화면에 주는 목록.
@@ -372,16 +373,37 @@ public class LeaderStockService {
             netThrough = null;
         }
 
+        Map<String, LeaderRules.Multiples> multiples = multiplesOf(rows);
         List<LeaderItem> items = new ArrayList<>(rows.size());
         for (LeaderStockDaily r : rows) {
+            LeaderRules.Multiples m = multiples.getOrDefault(r.getStockCode(), LeaderRules.Multiples.UNKNOWN);
             LeaderRules.NetBuy net = netRows == null ? null : LeaderRules.netBuy(netRows.get(r.getStockCode()));
             items.add(new LeaderItem(r.getRankOrder(), r.getStockCode(), r.getStockName(), r.getMarket(), r.getMarketCapEok(),
                     r.getClosePrice(), r.getAvgTradedValueEok(), r.getReturn20d(), r.getReturn60d(),
-                    net == null ? null : net.sumEok(), net == null ? null : net.days()));
+                    net == null ? null : net.sumEok(), net == null ? null : net.days(), m.per(), m.pbr()));
         }
         boolean closeFinal = rows.isEmpty() || madeFromFinalCloses(basis, rows.get(0).getCreatedAt());
         return new LeaderList(basis, closeFinal, isStale(basis, LocalDateTime.now(clock)), ranked, LeaderRules.MIN_MARKET_CAP_EOK,
                 LeaderRules.SHORT_DAYS, netRows != null, netFrom, netThrough, items);
+    }
+
+    /** 목록 종목들의 PER·PBR — 재무 일별 표에서 읽을 때 붙인다. 조회 실패는 그 칸만 '모름'이고 순위는 그대로 준다. */
+    private Map<String, LeaderRules.Multiples> multiplesOf(List<LeaderStockDaily> rows) {
+        if (rows.isEmpty()) return Map.of();
+        try {
+            LocalDate today = LocalDate.now(clock);
+            Map<String, List<StockFinancialData>> byCode = new HashMap<>();
+            for (StockFinancialData f : financialRepository.findDailyRowsOf(
+                    rows.stream().map(LeaderStockDaily::getStockCode).toList(), today.minusDays(MARKET_CAP_LOOKBACK_DAYS))) {
+                if (f != null && f.getStockCode() != null) byCode.computeIfAbsent(f.getStockCode(), k -> new ArrayList<>()).add(f);
+            }
+            Map<String, LeaderRules.Multiples> out = new HashMap<>();
+            byCode.forEach((code, list) -> out.put(code, LeaderRules.multiples(list, today)));
+            return out;
+        } catch (Exception e) {
+            log.warn("[주도주] PER·PBR 조회 실패 — 그 칸 없이 목록을 준다: {}", e.getMessage());
+            return Map.of();
+        }
     }
 
     /** 기준일이 값이 굳은 마지막 거래일보다 한 거래일 넘게 뒤처졌는가 — 08:00~08:20 사이의 하루 차이는 정상이다. */

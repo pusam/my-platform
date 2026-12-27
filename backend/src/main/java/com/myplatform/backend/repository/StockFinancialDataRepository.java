@@ -285,6 +285,14 @@ public interface StockFinancialDataRepository extends JpaRepository<StockFinanci
     List<Object[]> findLatestStockNames();
 
     /**
+     * 주어진 종목들의 KIS 일별 행(시가총액이 있는 행) — {@code since} 이후, 종목코드 순·날짜 내림차순(2026-12-28, 주도주 목록의 PER·PBR 표시).
+     * 종목마다 여러 날이 온다 — 어느 행을 쓸지는 소비처가 정한다. 미래 날짜 행은 뺀다(§4c).
+     */
+    @Query("SELECT f FROM StockFinancialData f WHERE f.stockCode IN :codes AND f.marketCap IS NOT NULL AND f.reportDate >= :since "
+            + "AND f.reportDate <= CURRENT_DATE ORDER BY f.stockCode ASC, f.reportDate DESC")
+    List<StockFinancialData> findDailyRowsOf(@Param("codes") java.util.Collection<String> codes, @Param("since") LocalDate since);
+
+    /**
      * 종목마다 {@code since} 이후 가장 새 시가총액(억원) — {@code [stockCode, marketCap]}. 주도주 목록 대상 선정용(2026-11-19).
      *
      * <p>{@link #findLatestMarketCaps} 는 '가장 최근 수집일'의 행만 주므로 그날 수집이 도는 중(08:30~·15:38~)이면 일부 종목만 온다.
