@@ -612,74 +612,52 @@ public class QuantScreenerService {
     // ========== 텔레그램 알림 연동 메서드 ==========
 
     /**
-     * 마법의 공식 상위 종목 알림 발송
-     * - 상위 N개 종목을 텔레그램으로 알림
-     * - 스케줄러나 외부에서 호출하여 사용
+     * 마법의 공식 상위 종목 알림(08:30) — 한 통에 담는다(2026-12-28). 상위 종목이 없으면 보내지 않는다.
      *
-     * @param topN 알림 발송할 종목 수 (기본 3)
-     * @return 알림 발송된 종목 수
+     * @param topN 알릴 종목 수 (기본 3)
+     * @return 알림에 실린 종목 수
      */
     public int sendMagicFormulaAlerts(Integer topN) {
-        if (topN == null) topN = 3;
-
-        log.info("마법의 공식 상위 종목 알림 발송 시작 - top: {}", topN);
-
-        List<ScreenerResultDto> topStocks = getMagicFormulaStocks(topN, null);
-
-        int sentCount = 0;
-        for (ScreenerResultDto stock : topStocks) {
-            telegramNotificationService.sendMagicFormulaAlert(
-                    stock.getStockName(),
-                    stock.getStockCode(),
-                    stock.getMagicFormulaRank(),
-                    stock.getPer(),
-                    stock.getRoe(),
-                    stock.getOperatingMargin(),
-                    stock.getCurrentPrice(),
-                    riskNoteOf(stock)
-            );
-            sentCount++;
-
-            log.info("마법의 공식 알림 발송 - {} ({}), 순위: #{}",
-                    stock.getStockName(), stock.getStockCode(), stock.getMagicFormulaRank());
-        }
-
-        log.info("마법의 공식 알림 발송 완료 - {}건", sentCount);
-        return sentCount;
+        List<TelegramNotificationService.StockLine> lines = getMagicFormulaStocks(topN == null ? 3 : topN, null).stream()
+                .map(s -> new TelegramNotificationService.StockLine(s.getStockName(), s.getStockCode(), s.getCurrentPrice(),
+                        "PER " + oneDecimal(s.getPer(), "배") + " · ROE " + oneDecimal(s.getRoe(), "%")
+                                + " · 영업이익률 " + oneDecimal(s.getOperatingMargin(), "%"),
+                        riskNoteOf(s)))
+                .toList();
+        return sendStockList("✨ 마법의 공식 상위", lines);
     }
 
     /**
-     * 턴어라운드 종목 알림 발송
-     * - 적자→흑자 전환 또는 이익 급증 종목 알림
+     * 턴어라운드(적자→흑자 전환·이익 급증) 종목 알림(08:30) — 한 통에 담는다(2026-12-28).
      *
-     * @param topN 알림 발송할 종목 수 (기본 3)
-     * @return 알림 발송된 종목 수
+     * @param topN 알릴 종목 수 (기본 3)
+     * @return 알림에 실린 종목 수
      */
     public int sendTurnaroundAlerts(Integer topN) {
-        if (topN == null) topN = 3;
+        List<TelegramNotificationService.StockLine> lines = getTurnaroundStocks(topN == null ? 3 : topN).stream()
+                .map(s -> new TelegramNotificationService.StockLine(s.getStockName(), s.getStockCode(), s.getCurrentPrice(),
+                        turnaroundText(s), riskNoteOf(s)))
+                .toList();
+        return sendStockList("🔄 턴어라운드", lines);
+    }
 
-        log.info("턴어라운드 종목 알림 발송 시작 - top: {}", topN);
+    private int sendStockList(String title, List<TelegramNotificationService.StockLine> lines) {
+        if (!lines.isEmpty()) telegramNotificationService.sendStockList(title + " " + lines.size() + "종목", lines);
+        log.info("[아침알림] {} — {}종목: {}", title, lines.size(), lines.stream()
+                .map(l -> l.stockName() + "(" + l.stockCode() + ")").collect(Collectors.joining(", ")));
+        return lines.size();
+    }
 
-        List<ScreenerResultDto> turnaroundStocks = getTurnaroundStocks(topN);
+    /** '적자 → 흑자 전환 (2026.3Q)' — 어느 분기 실적인지 같이 말한다. 증가율을 모르면 숫자를 만들지 않는다. */
+    private static String turnaroundText(ScreenerResultDto s) {
+        String what = "LOSS_TO_PROFIT".equals(s.getTurnaroundType()) ? "적자 → 흑자 전환"
+                : s.getNetIncomeChangeRate() == null ? "순이익 급증"
+                : String.format("순이익 %.0f%% 급증", s.getNetIncomeChangeRate());
+        return s.getCurrentPeriod() == null ? what : what + " (" + s.getCurrentPeriod() + ")";
+    }
 
-        int sentCount = 0;
-        for (ScreenerResultDto stock : turnaroundStocks) {
-            telegramNotificationService.sendTurnaroundAlert(
-                    stock.getStockName(),
-                    stock.getStockCode(),
-                    stock.getTurnaroundType(),
-                    stock.getNetIncomeChangeRate(),
-                    stock.getCurrentPrice(),
-                    riskNoteOf(stock)
-            );
-            sentCount++;
-
-            log.info("턴어라운드 알림 발송 - {} ({}), 유형: {}",
-                    stock.getStockName(), stock.getStockCode(), stock.getTurnaroundType());
-        }
-
-        log.info("턴어라운드 알림 발송 완료 - {}건", sentCount);
-        return sentCount;
+    private static String oneDecimal(BigDecimal v, String unit) {
+        return v == null ? "-" : String.format("%.1f%s", v, unit);
     }
 
     /** 그 종목의 최근 위험 공시 한 줄 — 조회 실패는 예외가 아니라 '확인하지 못했습니다'로 온다. */

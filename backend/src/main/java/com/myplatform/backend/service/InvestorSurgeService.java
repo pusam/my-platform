@@ -848,12 +848,20 @@ public class InvestorSurgeService {
     // 텔레그램 급등 알림 관련
     // ============================================================
 
+    /** 회차 알림에서 자세히 적는 종목 수(갈래별) — 넘치는 종목도 이름과 금액은 적는다. */
+    private static final int ALERT_DETAIL_LIMIT = 8;
+
+    /** 회차 알림의 한 종목 — 순매수(쌍끌이는 합산)·새로 산 금액(억)과 그 아래 적을 말. */
+    private record SurgeLine(String stockName, BigDecimal netBuy, BigDecimal change, String detail) {}
+
     /**
-     * 수급 급증 종목 알림 발송 (고도화 버전)
+     * 수급 급증 알림 — 한 회차에 걸린 종목을 한 통으로 보낸다.
      *
-     * 알림 발송 조건:
-     * 1. 쌍끌이 (COMMON): 외국인 > 0 AND 기관 > 0, 합산 30억 이상 → 최우선 발송
-     * 2. 단독 (FOREIGN/INSTITUTION): 100억 이상(HOT)만 알림 → 쌍끌이 종목은 제외
+     * <p>고르는 조건은 그대로다: 쌍끌이(외국인·기관 둘 다 순매수, 합산 30억·새 매수 5억 이상) / 단독(100억·새 매수 10억 이상, 쌍끌이
+     * 종목 제외), 같은 종목은 30분 안에 다시 알리지 않는다.
+     *
+     * <p>2026-12-28: 예전엔 종목마다 한 통씩이었다. 가집계는 하루 네댓 번 한꺼번에 갱신돼 12/24 14:22 엔 16통이 같은 초에,
+     * 하루 50통 안팎이 갔다 — 시그널 채널의 다른 알림(매수 후보 가격·재료)이 그 사이에 묻혔다.
      */
     private void sendSurgeAlerts(List<InvestorIntradaySnapshot> foreignSnapshots,
                                   List<InvestorIntradaySnapshot> institutionSnapshots) {
@@ -872,63 +880,49 @@ public class InvestorSurgeService {
                 .filter(s -> s.getNetBuyAmount() != null)
                 .collect(Collectors.toMap(InvestorIntradaySnapshot::getStockCode, s -> s, (a, b) -> a));
 
-        // 쌍끌이 종목 추출: 외국인 > 0 AND 기관 > 0 AND 합산 >= 30억
         Set<String> commonCodes = extractCommonBuyingStocks(foreignMap, institutionMap);
 
-        // 1. 쌍끌이 종목 알림 (최우선)
+        List<SurgeLine> common = new ArrayList<>();
         for (String stockCode : commonCodes) {
             if (canSendAlert(stockCode, "COMMON")) {
                 InvestorIntradaySnapshot foreign = foreignMap.get(stockCode);
-                InvestorIntradaySnapshot institution = institutionMap.get(stockCode);
-                sendCommonSurgeAlert(foreign, institution);
+                common.add(commonLine(foreign, institutionMap.get(stockCode)));
                 markAlertSent(stockCode, foreign.getStockName(), "COMMON", "COMMON_BUY");
-                // 쌍끌이 알림 발송 시 개별 알림도 쿨다운 적용 (중복 알림 방지)
+                // 쌍끌이로 알렸으면 개별 알림도 쿨다운 적용 (중복 알림 방지)
                 markAlertSent(stockCode, foreign.getStockName(), "FOREIGN", "COMMON_BUY");
                 markAlertSent(stockCode, foreign.getStockName(), "INSTITUTION", "COMMON_BUY");
             }
         }
+        List<SurgeLine> foreignOnly = singleLines(foreignMap, commonCodes, "FOREIGN");
+        List<SurgeLine> institutionOnly = singleLines(institutionMap, commonCodes, "INSTITUTION");
+        if (common.isEmpty() && foreignOnly.isEmpty() && institutionOnly.isEmpty()) return;
 
-        // 2. 외국인 단독 HOT 종목 알림 (100억 이상 AND 변화량 10억 이상, 쌍끌이 제외)
-        for (Map.Entry<String, InvestorIntradaySnapshot> entry : foreignMap.entrySet()) {
+        LocalTime at = LocalTime.now(clock);
+        telegramService.sendSignal(surgeMessage(at, common, foreignOnly, institutionOnly));
+        log.info("[수급 급증] {} 알림 1통 — 쌍끌이 {} · 외국인 단독 {} · 기관 단독 {}종목",
+                at.format(DateTimeFormatter.ofPattern("HH:mm")), common.size(), foreignOnly.size(), institutionOnly.size());
+    }
+
+    /** 한쪽만 산 종목 — 100억 이상(HOT) AND 새 매수 10억 이상, 쌍끌이로 알린 종목 제외. */
+    private List<SurgeLine> singleLines(Map<String, InvestorIntradaySnapshot> byCode, Set<String> commonCodes, String investorType) {
+        List<SurgeLine> lines = new ArrayList<>();
+        for (Map.Entry<String, InvestorIntradaySnapshot> entry : byCode.entrySet()) {
             String stockCode = entry.getKey();
             InvestorIntradaySnapshot snapshot = entry.getValue();
-
-            // 쌍끌이 종목은 제외
             if (commonCodes.contains(stockCode)) {
                 continue;
             }
-
-            BigDecimal amountChange = snapshot.getAmountChange() != null ? snapshot.getAmountChange() : BigDecimal.ZERO;
-
-            // 100억 이상(HOT) AND 변화량 10억 이상만 알림 (스팸 방지)
+            BigDecimal change = zeroIfNull(snapshot.getAmountChange());
             if (snapshot.getNetBuyAmount().compareTo(SURGE_THRESHOLD_HOT) >= 0
-                    && amountChange.compareTo(HOT_CHANGE_THRESHOLD) >= 0
-                    && canSendAlert(stockCode, "FOREIGN")) {
-                sendSingleSurgeAlert(snapshot, "FOREIGN");
-                markAlertSent(stockCode, snapshot.getStockName(), "FOREIGN", "HOT");
+                    && change.compareTo(HOT_CHANGE_THRESHOLD) >= 0
+                    && canSendAlert(stockCode, investorType)) {
+                lines.add(new SurgeLine(snapshot.getStockName(), snapshot.getNetBuyAmount(), change, priceText(snapshot)));
+                markAlertSent(stockCode, snapshot.getStockName(), investorType, "HOT");
+                log.info("🌊 {} 단독 HOT 알림: {} ({}) - {}억 / 최근 {}", getInvestorTypeName(investorType),
+                        snapshot.getStockName(), stockCode, formatAmount(snapshot.getNetBuyAmount()), signedAmount(change));
             }
         }
-
-        // 3. 기관 단독 HOT 종목 알림 (100억 이상 AND 변화량 10억 이상, 쌍끌이 제외)
-        for (Map.Entry<String, InvestorIntradaySnapshot> entry : institutionMap.entrySet()) {
-            String stockCode = entry.getKey();
-            InvestorIntradaySnapshot snapshot = entry.getValue();
-
-            // 쌍끌이 종목은 제외
-            if (commonCodes.contains(stockCode)) {
-                continue;
-            }
-
-            BigDecimal amountChange = snapshot.getAmountChange() != null ? snapshot.getAmountChange() : BigDecimal.ZERO;
-
-            // 100억 이상(HOT) AND 변화량 10억 이상만 알림 (스팸 방지)
-            if (snapshot.getNetBuyAmount().compareTo(SURGE_THRESHOLD_HOT) >= 0
-                    && amountChange.compareTo(HOT_CHANGE_THRESHOLD) >= 0
-                    && canSendAlert(stockCode, "INSTITUTION")) {
-                sendSingleSurgeAlert(snapshot, "INSTITUTION");
-                markAlertSent(stockCode, snapshot.getStockName(), "INSTITUTION", "HOT");
-            }
-        }
+        return lines;
     }
 
     /**
@@ -984,113 +978,61 @@ public class InvestorSurgeService {
     private static final String TALLY_NOTE = "ℹ️ 장중 가집계 — 확정치는 장 마감 뒤에 나옵니다";
 
     /**
-     * 쌍끌이 종목 알림 발송 — '강력 매수'라 부르지 않는다(2026-12-24): 이 플랫폼에서 그 말은 종합추천 75점 이상의 등급이고,
+     * 쌍끌이 한 줄 — '강력 매수'라 부르지 않는다(2026-12-24): 이 플랫폼에서 그 말은 종합추천 75점 이상의 등급이고,
      * 이 알림은 가집계 금액 조건일 뿐이다.
      */
-    private void sendCommonSurgeAlert(InvestorIntradaySnapshot foreign, InvestorIntradaySnapshot institution) {
-        BigDecimal foreignNetBuy = foreign.getNetBuyAmount() != null ? foreign.getNetBuyAmount() : BigDecimal.ZERO;
-        BigDecimal instNetBuy = institution.getNetBuyAmount() != null ? institution.getNetBuyAmount() : BigDecimal.ZERO;
-        BigDecimal totalNetBuy = foreignNetBuy.add(instNetBuy);
-
-        // 변화량 계산
-        BigDecimal foreignChange = foreign.getAmountChange() != null ? foreign.getAmountChange() : BigDecimal.ZERO;
-        BigDecimal instChange = institution.getAmountChange() != null ? institution.getAmountChange() : BigDecimal.ZERO;
-        BigDecimal totalChange = foreignChange.add(instChange);
-
-        // 강도 레벨 결정
-        String intensity;
-        String intensityEmoji;
-        if (totalNetBuy.compareTo(SURGE_THRESHOLD_HOT) >= 0) {
-            intensity = "HOT";
-            intensityEmoji = "🔥🔥";
-        } else if (totalNetBuy.compareTo(SURGE_THRESHOLD_WARM) >= 0) {
-            intensity = "WARM";
-            intensityEmoji = "🔥";
-        } else {
-            intensity = "ACTIVE";
-            intensityEmoji = "✨";
-        }
-
-        String message = String.format(
-            """
-            <b>🤝 [쌍끌이] %s — 외국인·기관 동시 순매수</b>
-
-            %s 강도: <b>%s</b>
-
-            💰 합산 순매수: <b>%s억</b> (이번 집계 %s)
-               🌍 외국인: %s억 (%s)
-               🏢 기관: %s억 (%s)
-
-            💵 현재가: <b>%s원</b> (%s)
-            %s
-
-            ⏰ %s
-            ━━━━━━━━━━━━━━━━
-            🤖 MyPlatform 수급 알림
-            """,
-            foreign.getStockName(),
-            intensityEmoji,
-            intensity,
-            formatAmount(totalNetBuy),
-            signedAmount(totalChange),
-            formatAmount(foreignNetBuy),
-            signedAmount(foreignChange),
-            formatAmount(instNetBuy),
-            signedAmount(instChange),
-            formatPrice(foreign.getCurrentPrice()),
-            formatChangeRate(foreign.getChangeRate()),
-            TALLY_NOTE,
-            DateTimeUtil.kstNow().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
-        );
-
-        telegramService.sendSignal(message);
-        log.info("🚨 쌍끌이 알림 발송: {} ({}) - 합산 {}억 / 최근 +{}억 (외국인 {}억 + 기관 {}억)",
-                foreign.getStockName(), foreign.getStockCode(),
-                formatAmount(totalNetBuy), formatAmount(totalChange),
-                formatAmount(foreignNetBuy), formatAmount(instNetBuy));
+    private SurgeLine commonLine(InvestorIntradaySnapshot foreign, InvestorIntradaySnapshot institution) {
+        BigDecimal foreignChange = zeroIfNull(foreign.getAmountChange());
+        BigDecimal instChange = zeroIfNull(institution.getAmountChange());
+        BigDecimal total = foreign.getNetBuyAmount().add(institution.getNetBuyAmount());
+        BigDecimal change = foreignChange.add(instChange);
+        log.info("🚨 쌍끌이 알림: {} ({}) - 합산 {}억 / 최근 {} (외국인 {}억 + 기관 {}억)",
+                foreign.getStockName(), foreign.getStockCode(), formatAmount(total), signedAmount(change),
+                formatAmount(foreign.getNetBuyAmount()), formatAmount(institution.getNetBuyAmount()));
+        return new SurgeLine(foreign.getStockName(), total, change, priceText(foreign)
+                + "\n   외국인 " + formatAmount(foreign.getNetBuyAmount()) + "억 (" + signedAmount(foreignChange) + ")"
+                + " · 기관 " + formatAmount(institution.getNetBuyAmount()) + "억 (" + signedAmount(instChange) + ")");
     }
 
-    /**
-     * 단독 수급 HOT 종목 알림 발송 (100억 이상 AND 변화량 10억 이상만)
-     */
-    private void sendSingleSurgeAlert(InvestorIntradaySnapshot snapshot, String investorType) {
-        String investorEmoji = "FOREIGN".equals(investorType) ? "🌍" : "🏢";
-        String investorName = "FOREIGN".equals(investorType) ? "외국인" : "기관";
-        BigDecimal netBuy = snapshot.getNetBuyAmount();
-        BigDecimal amountChange = snapshot.getAmountChange() != null ? snapshot.getAmountChange() : BigDecimal.ZERO;
+    /** 한 회차의 알림 한 통 — 갈래마다 새로 산 금액이 큰 순. */
+    private String surgeMessage(LocalTime at, List<SurgeLine> common, List<SurgeLine> foreignOnly, List<SurgeLine> institutionOnly) {
+        StringBuilder sb = new StringBuilder("<b>🚨 장중 수급 급증 — ")
+                .append(at.format(DateTimeFormatter.ofPattern("HH:mm"))).append(" 가집계</b>\n");
+        appendSection(sb, "🤝 <b>[쌍끌이]</b> 외국인·기관 동시 순매수", common);
+        appendSection(sb, "🌊 <b>[수급 쏠림]</b> 외국인 순매수 100억 이상", foreignOnly);
+        appendSection(sb, "🌊 <b>[수급 쏠림]</b> 기관 순매수 100억 이상", institutionOnly);
+        return sb.append("\n괄호의 +는 직전 집계 뒤 새로 산 금액\n").append(TALLY_NOTE)
+                .append("\n━━━━━━━━━━━━━━━━\n🤖 MyPlatform 수급 알림").toString();
+    }
 
-        String message = String.format(
-            """
-            <b>🌊 [수급 쏠림] %s (%s %s억↑)</b>
+    private void appendSection(StringBuilder sb, String title, List<SurgeLine> lines) {
+        if (lines.isEmpty()) return;
+        List<SurgeLine> sorted = lines.stream()
+                .sorted(Comparator.comparing(SurgeLine::change).thenComparing(SurgeLine::netBuy).reversed())
+                .toList();
+        sb.append('\n').append(title).append(' ').append(sorted.size()).append("종목\n");
+        for (SurgeLine l : sorted.subList(0, Math.min(ALERT_DETAIL_LIMIT, sorted.size()))) {
+            sb.append("• <b>").append(TelegramNotificationService.escapeHtml(l.stockName())).append("</b> ")
+                    .append(formatAmount(l.netBuy())).append("억 (").append(signedAmount(l.change())).append(") · ")
+                    .append(l.detail()).append('\n');
+        }
+        if (sorted.size() > ALERT_DETAIL_LIMIT) {
+            List<SurgeLine> rest = sorted.subList(ALERT_DETAIL_LIMIT, sorted.size());
+            sb.append("외 ").append(rest.size()).append("종목: ").append(rest.stream()
+                    .map(l -> TelegramNotificationService.escapeHtml(l.stockName()) + " " + formatAmount(l.netBuy()) + "억")
+                    .collect(Collectors.joining(", "))).append('\n');
+        }
+    }
 
-            🔥 강도: <b>HOT</b>
-            %s 주체: <b>%s 단독 집중 매수</b>
+    private static BigDecimal zeroIfNull(BigDecimal v) {
+        return v != null ? v : BigDecimal.ZERO;
+    }
 
-            💰 순매수: <b>%s억</b> (이번 집계 %s)
-            💵 현재가: <b>%s원</b> (%s)
-            %s
-
-            ⏰ %s
-            ━━━━━━━━━━━━━━━━
-            🤖 MyPlatform 수급 알림
-            """,
-            snapshot.getStockName(),
-            investorName,
-            formatAmount(netBuy),
-            investorEmoji,
-            investorName,
-            formatAmount(netBuy),
-            signedAmount(amountChange),
-            formatPrice(snapshot.getCurrentPrice()),
-            formatChangeRate(snapshot.getChangeRate()),
-            TALLY_NOTE,
-            DateTimeUtil.kstNow().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
-        );
-
-        telegramService.sendSignal(message);
-        log.info("🌊 {} 단독 HOT 알림 발송: {} ({}) - {}억 / 최근 +{}억",
-                investorName, snapshot.getStockName(), snapshot.getStockCode(),
-                formatAmount(netBuy), formatAmount(amountChange));
+    /** '215,000원 (+2.30%)' — 모르는 값은 지어내지 않고 뺀다(§4c). */
+    private static String priceText(InvestorIntradaySnapshot s) {
+        if (s.getCurrentPrice() == null) return "현재가 모름";
+        String price = String.format("%,.0f원", s.getCurrentPrice());
+        return s.getChangeRate() == null ? price : price + String.format(" (%+.2f%%)", s.getChangeRate());
     }
 
     /**
@@ -1138,22 +1080,5 @@ public class InvestorSurgeService {
     private static String signedAmount(BigDecimal amount) {
         long eok = amount == null ? 0 : amount.setScale(0, RoundingMode.HALF_UP).longValue();
         return eok == 0 ? "0억" : String.format("%+,d억", eok);
-    }
-
-    /**
-     * 가격 포맷팅
-     */
-    private String formatPrice(BigDecimal price) {
-        if (price == null) return "N/A";
-        return String.format("%,.0f", price);
-    }
-
-    /**
-     * 등락률 포맷팅
-     */
-    private String formatChangeRate(BigDecimal rate) {
-        if (rate == null) return "0.00%";
-        String sign = rate.compareTo(BigDecimal.ZERO) > 0 ? "+" : "";
-        return String.format("%s%.2f%%", sign, rate);
     }
 }

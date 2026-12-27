@@ -208,78 +208,35 @@ public class TelegramNotificationService {
         sendSignal(message);
     }
 
+    /** 여러 종목을 한 통에 담을 때의 한 종목 — 가격(모르면 null)·지표나 사유 한 줄·위험 공시 한 줄(없으면 null). */
+    public record StockLine(String stockName, String stockCode, BigDecimal price, String detail, String riskNote) {}
+
     /**
-     * 마법의 공식 알림 → 시그널 채널. 08:30 에 나가고 가격은 직전 거래일 15:38 에 저장한 재무 행의 값이라 '현재가'라 하지 않는다
-     * (2026-12-24 — 08:00 부터 넥스트레이드가 열려 있다). 턴어라운드 알림도 같다.
+     * 아침 종목 알림(08:30 마법의 공식·턴어라운드) → 시그널 채널. 여러 종목을 한 통으로 보낸다 — 예전엔 종목마다 한 통이라
+     * 일곱 통이 1초 안에 갔다(2026-12-28).
+     *
+     * <p>가격은 직전 거래일 15:38 에 저장한 재무 행의 값이라 '현재가'라 하지 않는다(2026-12-24 — 08:00 부터 넥스트레이드가 열려 있다).
      */
     @Async("notificationExecutor")
-    public void sendMagicFormulaAlert(String stockName, String stockCode,
-                                       int rank, BigDecimal per, BigDecimal roe,
-                                       BigDecimal operatingMargin, BigDecimal price, String riskNote) {
-        if (!isEnabled()) return;
+    public void sendStockList(String title, List<StockLine> lines) {
+        if (!isEnabled() || lines.isEmpty()) return;
 
-        String message = String.format(
-            """
-            <b>✨ 마법의 공식 유망주!</b>
-
-            🏆 순위: <b>#%d</b>
-            📊 <b>%s</b> (%s)
-            💰 직전 거래일 시세: <b>%s원</b>
-            %s
-            📈 <b>핵심 지표</b>
-            • PER: %.1f배
-            • ROE: %.1f%%
-            • 영업이익률: %.1f%%
-
-            ⏰ %s
-            ━━━━━━━━━━━━━━━━
-            🤖 MyPlatform 퀀트 알림
-            """,
-            rank, escapeHtml(stockName), stockCode, formatPrice(price), riskLine(riskNote),
-            per, roe, operatingMargin,
-            LocalDateTime.now().format(TIME_FORMATTER)
-        );
-
-        sendSignal(message);
+        StringBuilder sb = new StringBuilder("<b>").append(escapeHtml(title)).append("</b>\n가격은 직전 거래일 시세\n\n");
+        int n = 0;
+        for (StockLine l : lines) {
+            sb.append(++n).append(". <b>").append(escapeHtml(l.stockName())).append("</b> (").append(l.stockCode()).append(") ")
+                    .append(l.price() == null ? "-" : formatPrice(l.price()) + "원").append('\n');
+            sb.append("   ").append(escapeHtml(l.detail())).append('\n');
+            String risk = riskLine(l.riskNote());
+            if (!risk.isEmpty()) sb.append("   ").append(risk);
+        }
+        sb.append("\n━━━━━━━━━━━━━━━━\n🤖 MyPlatform 퀀트 알림");
+        sendSignal(sb.toString());
     }
 
     /** 가격 줄 아래에 붙는 위험 공시 줄 — 없으면 빈 줄(종전 모양 그대로). 공시 제목은 남의 글이라 태그를 막는다. */
     public static String riskLine(String riskNote) {
         return riskNote == null || riskNote.isBlank() ? "" : "⚠️ " + escapeHtml(riskNote) + "\n";
-    }
-
-    /** 턴어라운드 종목 알림 → 시그널 채널 */
-    @Async("notificationExecutor")
-    public void sendTurnaroundAlert(String stockName, String stockCode,
-                                     String turnaroundType, BigDecimal changeRate,
-                                     BigDecimal price, String riskNote) {
-        if (!isEnabled()) return;
-
-        String typeEmoji = "LOSS_TO_PROFIT".equals(turnaroundType) ? "🔄" : "📈";
-        String typeText = "LOSS_TO_PROFIT".equals(turnaroundType)
-                ? "적자 → 흑자 전환!"
-                : String.format("순이익 %.0f%% 급증!", changeRate);
-
-        String message = String.format(
-            """
-            <b>%s 턴어라운드 종목!</b>
-
-            📊 <b>%s</b> (%s)
-            💰 직전 거래일 시세: <b>%s원</b>
-            %s
-            💡 <b>실적 변화</b>
-            %s
-
-            ⏰ %s
-            ━━━━━━━━━━━━━━━━
-            🤖 MyPlatform 실적 알림
-            """,
-            typeEmoji, escapeHtml(stockName), stockCode, formatPrice(price), riskLine(riskNote),
-            typeText,
-            LocalDateTime.now().format(TIME_FORMATTER)
-        );
-
-        sendSignal(message);
     }
 
     /**

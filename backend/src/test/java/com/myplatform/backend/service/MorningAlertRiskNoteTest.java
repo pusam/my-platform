@@ -14,9 +14,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -83,9 +81,42 @@ class MorningAlertRiskNoteTest {
 
         assertThat(service.sendMagicFormulaAlerts(5)).isEqualTo(1);
 
-        ArgumentCaptor<String> note = ArgumentCaptor.forClass(String.class);
-        verify(telegram).sendMagicFormulaAlert(eq("피델릭스"), eq("032580"), anyInt(), any(), any(), any(), any(), note.capture());
-        assertThat(note.getValue()).isEqualTo("최근 3개월 위험 공시 3건 — 12/09 기타시장안내");
+        ArgumentCaptor<List<TelegramNotificationService.StockLine>> lines = ArgumentCaptor.captor();
+        verify(telegram).sendStockList(anyString(), lines.capture());
+        assertThat(lines.getValue()).singleElement().satisfies(l -> {
+            assertThat(l.stockName()).isEqualTo("피델릭스");
+            assertThat(l.riskNote()).isEqualTo("최근 3개월 위험 공시 3건 — 12/09 기타시장안내");
+            assertThat(l.detail()).isEqualTo("PER 3.4배 · ROE 28.1% · 영업이익률 17.2%");
+        });
+    }
+
+    /** 재현(12/23·24): 08:30 에 마법의 공식 5통 + 턴어라운드 2통이 1초 안에 따로 갔다. */
+    @Test
+    @DisplayName("재현: 마법의 공식 상위 종목은 한 통으로 — 종목마다 한 통씩 보내지 않는다. 없으면 보내지 않는다")
+    void oneMessageForTheWholeList() {
+        StockFinancialDataRepository repo = mock(StockFinancialDataRepository.class);
+        List<StockFinancialData> rows = new java.util.ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            rows.add(StockFinancialData.builder().stockCode("00000" + i).stockName("종목" + i).reportDate(LocalDate.of(2026, 12, 23))
+                    .per(new BigDecimal(3 + i)).roe(new BigDecimal(28 - i)).operatingMargin(new BigDecimal(17 - i))
+                    .marketCap(new BigDecimal("900")).build());
+        }
+        when(repo.findForMagicFormula(any())).thenReturn(rows);
+        StockStatusService status = mock(StockStatusService.class);
+        when(status.isActive(anyString())).thenReturn(true);
+        TelegramNotificationService telegram = mock(TelegramNotificationService.class);
+        QuantScreenerService service = new QuantScreenerService(repo, telegram, mock(KoreaInvestmentService.class),
+                mock(StockPriceService.class), status, mock(EarningSurpriseService.class));
+
+        assertThat(service.sendMagicFormulaAlerts(5)).isEqualTo(3);
+        ArgumentCaptor<List<TelegramNotificationService.StockLine>> lines = ArgumentCaptor.captor();
+        verify(telegram).sendStockList(anyString(), lines.capture());
+        assertThat(lines.getValue()).extracting(TelegramNotificationService.StockLine::stockName)
+                .containsExactly("종목0", "종목1", "종목2");
+
+        when(repo.findForMagicFormula(any())).thenReturn(List.of());
+        assertThat(service.sendMagicFormulaAlerts(5)).isZero();
+        verify(telegram).sendStockList(anyString(), any());   // 늘지 않는다 — 빈 목록을 보내지 않는다
     }
 
     /**
@@ -99,15 +130,18 @@ class MorningAlertRiskNoteTest {
         org.mockito.Mockito.doReturn(true).when(telegram).isEnabled();
         org.mockito.Mockito.doNothing().when(telegram).sendSignal(anyString());
 
-        telegram.sendMagicFormulaAlert("피델릭스", "032580", 1, new BigDecimal("3.4"), new BigDecimal("28.1"),
-                new BigDecimal("17.2"), new BigDecimal("1234"), "최근 3개월 위험 공시 3건 — 12/09 기타시장안내");
-        telegram.sendTurnaroundAlert("LG전자", "066570", "LOSS_TO_PROFIT", null, new BigDecimal("98700"), null);
+        telegram.sendStockList("✨ 마법의 공식 상위 2종목", List.of(
+                new TelegramNotificationService.StockLine("피델릭스", "032580", new BigDecimal("1234"),
+                        "PER 3.4배 · ROE 28.1% · 영업이익률 17.2%", "최근 3개월 위험 공시 3건 — 12/09 기타시장안내"),
+                new TelegramNotificationService.StockLine("F&F", "383220", null, "적자 → 흑자 전환", null)));
 
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
-        verify(telegram, org.mockito.Mockito.times(2)).sendSignal(sent.capture());
-        assertThat(sent.getAllValues()).allSatisfy(m -> assertThat(m).contains("직전 거래일 시세: <b>").doesNotContain("현재가"));
-        assertThat(sent.getAllValues().get(0)).contains("1,234원</b>\n⚠️ 최근 3개월 위험 공시 3건 — 12/09 기타시장안내\n\n📈");
-        assertThat(sent.getAllValues().get(1)).contains("98,700원</b>\n\n💡");
+        verify(telegram).sendSignal(sent.capture());
+        assertThat(sent.getValue()).contains("직전 거래일 시세").doesNotContain("현재가");
+        assertThat(sent.getValue()).contains("1. <b>피델릭스</b> (032580) 1,234원\n   PER 3.4배 · ROE 28.1% · 영업이익률 17.2%\n"
+                + "   ⚠️ 최근 3개월 위험 공시 3건 — 12/09 기타시장안내\n");
+        assertThat(sent.getValue()).as("모르는 가격은 '-', 위험 공시가 없으면 줄도 없다. 종목명의 & 는 막는다")
+                .contains("2. <b>F&amp;F</b> (383220) -\n   적자 → 흑자 전환\n\n");
     }
 
     @Test

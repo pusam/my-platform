@@ -44,6 +44,7 @@ class InvestorSurgeNewBuyingTest {
     private final InvestorIntradaySnapshotRepository snapshots = mock(InvestorIntradaySnapshotRepository.class);
     private final KoreaInvestmentService kis = mock(KoreaInvestmentService.class);
     private final TelegramNotificationService telegram = mock(TelegramNotificationService.class);
+    private final AlertHistoryRepository history = mock(AlertHistoryRepository.class);
 
     @SuppressWarnings("unchecked")
     private InvestorSurgeService serviceAt(int hour, int minute) {
@@ -52,7 +53,7 @@ class InvestorSurgeNewBuyingTest {
         when(telegram.isEnabled()).thenReturn(true);
         when(snapshots.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
         when(snapshots.findLatestSnapshotTime(any(), any())).thenReturn(Optional.empty());
-        return new InvestorSurgeService(snapshots, mock(AlertHistoryRepository.class), kis, telegram,
+        return new InvestorSurgeService(snapshots, history, kis, telegram,
                 mock(StockPriceService.class), mock(RedisCacheService.class), lock,
                 (ObjectProvider<SignalOutcomeService>) mock(ObjectProvider.class),
                 Clock.fixed(LocalDateTime.of(2026, 12, 23, hour, minute).atZone(KST).toInstant(), KST),
@@ -137,7 +138,7 @@ class InvestorSurgeNewBuyingTest {
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
         verify(telegram).sendSignal(sent.capture());
         assertThat(sent.getValue()).contains("삼성전자", "쌍끌이", "가집계").doesNotContain("강력 매수").doesNotContain("+-");
-        assertThat(sent.getValue()).contains("외국인: 2,895억 (+796억)").contains("기관: 240억 (-14억)");
+        assertThat(sent.getValue()).contains("외국인 2,895억 (+796억)").contains("기관 240억 (-14억)");
     }
 
     @Test
@@ -152,5 +153,85 @@ class InvestorSurgeNewBuyingTest {
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
         verify(telegram).sendSignal(sent.capture());
         assertThat(sent.getValue()).contains("수급 쏠림", "360억", "+120억", "가집계");
+    }
+
+    /** 한 회차에 여러 종목 — 직전 스냅샷(억)과 이번 KIS 응답(억)을 종목마다 놓는다. */
+    private void givenMany(String type, String code, Object[]... rows) {
+        LocalTime prevTime = LocalTime.of(14, 10);
+        when(snapshots.findPreviousSnapshotTime(any(), eq(type), any())).thenReturn(Optional.of(prevTime));
+        List<InvestorIntradaySnapshot> prev = new java.util.ArrayList<>();
+        ObjectNode resp = om.createObjectNode();
+        resp.put("rt_cd", "0");
+        ArrayNode output = resp.putArray("output");
+        for (Object[] r : rows) {
+            prev.add(InvestorIntradaySnapshot.builder().stockCode((String) r[0]).stockName((String) r[1]).investorType(type).rankNum(1)
+                    .netBuyAmount(new BigDecimal((int) r[2])).currentPrice(new BigDecimal("10000")).build());
+            ObjectNode item = output.addObject();
+            item.put("mksc_shrn_iscd", (String) r[0]);
+            item.put("hts_kor_isnm", (String) r[1]);
+            item.put("FOREIGN".equals(type) ? "frgn_ntby_tr_pbmn" : "orgn_ntby_tr_pbmn", String.valueOf((int) r[3] * 100));
+            item.put("stck_prpr", "10000");
+            item.put("prdy_ctrt", "1.50");
+        }
+        when(snapshots.findBySnapshotDateAndSnapshotTimeAndInvestorTypeOrderByRankNumAsc(any(), eq(prevTime), eq(type))).thenReturn(prev);
+        when(kis.getForeignInstitutionTotal(eq(code), anyBoolean(), anyBoolean())).thenReturn(resp);
+    }
+
+    private static Object[] row(String code, String name, int prevEok, int nowEok) {
+        return new Object[]{code, name, prevEok, nowEok};
+    }
+
+    @Test
+    @DisplayName("재현(12/24 14:22): 한 회차에 걸린 종목이 여럿이면 한 통으로 — 종목마다 따로 16통이 한꺼번에 갔다")
+    void oneRoundIsOneMessage() {
+        InvestorSurgeService service = serviceAt(14, 22);
+        givenMany("FOREIGN", "1", row("005380", "현대차", 200, 300), row("383220", "F&F", 20, 40), row("402340", "SK스퀘어", 128, 254));
+        givenMany("INSTITUTION", "2", row("005380", "현대차", 100, 112), row("383220", "F&F", 10, 12), row("000660", "SK하이닉스", 300, 900));
+
+        service.collectIntradaySnapshot();
+
+        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+        verify(telegram).sendSignal(sent.capture());   // 한 통
+        assertThat(sent.getValue()).contains("14:22", "쌍끌이", "2종목", "현대차", "외국인 순매수 100억 이상 1종목", "SK스퀘어",
+                "기관 순매수 100억 이상 1종목", "SK하이닉스");
+        assertThat(sent.getValue()).as("종목명은 HTML 로 이스케이프 — 한 종목 때문에 전체가 평문으로 떨어지지 않게").contains("F&amp;F").doesNotContain("F&F");
+        assertThat(sent.getValue().indexOf("현대차")).as("새로 산 금액이 큰 순").isLessThan(sent.getValue().indexOf("F&amp;F"));
+        // 재발송 금지 기록은 종목마다(쌍끌이는 세 키, 단독은 한 키) 종전대로 남는다
+        verify(history, org.mockito.Mockito.times(2 * 3 + 2)).save(any());
+    }
+
+    @Test
+    @DisplayName("30분 안에 알린 종목은 빼고, 남는 종목이 없으면 보내지 않는다")
+    void cooldownStillApplies() {
+        InvestorSurgeService service = serviceAt(14, 22);
+        givenMany("FOREIGN", "1", row("402340", "SK스퀘어", 128, 254), row("005930", "삼성전자", 100, 400));
+        when(snapshots.findPreviousSnapshotTime(any(), eq("INSTITUTION"), any())).thenReturn(Optional.empty());
+        when(history.existsRecentAlert(eq("402340_FOREIGN"), any())).thenReturn(true);
+
+        service.collectIntradaySnapshot();
+        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+        verify(telegram).sendSignal(sent.capture());
+        assertThat(sent.getValue()).contains("삼성전자").doesNotContain("SK스퀘어");
+
+        when(history.existsRecentAlert(eq("005930_FOREIGN"), any())).thenReturn(true);
+        service.collectIntradaySnapshot();
+        verify(telegram).sendSignal(anyString());   // 늘지 않는다
+    }
+
+    @Test
+    @DisplayName("종목이 많으면 앞의 여덟만 자세히, 나머지는 이름과 금액으로 — 말없이 자르지 않는다")
+    void longListsNameTheRest() {
+        InvestorSurgeService service = serviceAt(14, 22);
+        Object[][] rows = new Object[12][];
+        for (int i = 0; i < 12; i++) rows[i] = row(String.format("%06d", 100000 + i), "종목" + (char) ('가' + i * 28), 200, 400 - i * 10);
+        givenMany("FOREIGN", "1", rows);
+        when(snapshots.findPreviousSnapshotTime(any(), eq("INSTITUTION"), any())).thenReturn(Optional.empty());
+
+        service.collectIntradaySnapshot();
+
+        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+        verify(telegram).sendSignal(sent.capture());
+        for (Object[] r : rows) assertThat(sent.getValue()).contains((String) r[1]);
+        assertThat(sent.getValue()).contains("12종목", "외 4종목").hasSizeLessThan(4096);
     }
 }
