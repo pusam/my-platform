@@ -488,45 +488,61 @@ public class SignalOutcomeService {
         }
     }
 
+    /** 강력 매수 성적 경보가 보는 기간(달력일) — 성적은 기록 뒤 4거래일째 저녁에 나와 7일로는 하루 이틀치만 담긴다. */
+    static final int ALPHA_HEALTH_WINDOW_DAYS = 14;
+    /** 이보다 적은 거래일의 기록뿐이면 판정하지 않는다 — 같은 날 추천은 같은 시장을 겪어 한 표본이나 다름없다. */
+    static final int ALPHA_HEALTH_MIN_SIGNAL_DAYS = 3;
+    /** 나쁜 상태가 이어질 때 다시 알리는 간격(일). */
+    static final int ALPHA_HEALTH_REPEAT_DAYS = 7;
+
     /**
-     * STRONG_BUY 평균 alpha 헬스 체크 — phase 33.
+     * 강력 매수(STRONG_BUY) 성적 헬스 체크 — phase 33.
      *
-     * <p>최근 7일 STRONG_BUY 시그널의 평균 alpha (vs KOSPI) 가 음수면 risk 채널 알림.
-     * 산식에 영향 주는 가드가 아니라 <b>관찰 가드</b>: 운영 관찰 기반 튜닝 (phase 31 등)
-     * 이 over-fit 됐을 때 빠르게 감지하기 위함.
+     * <p>최근 두 주에 기록한 강력 매수의 평균 alpha(코스피 대비, 교정 D+3)가 음수면 리스크 채널로 알린다.
+     * 산식에 영향 주는 가드가 아니라 <b>관찰 가드</b>: 산식 튜닝이 over-fit 됐을 때 빠르게 감지하기 위함.
      *
-     * <p>스팸 방지: 일 1회 (lastAlphaAlertDate). 표본 부족 (null) 이면 스킵.
-     * 텔레그램 미설정 환경에서는 로그만 출력.
+     * <p>2026-12-28: 예전엔 최근 7일만 봤다 — D+3 성적이 D+4 저녁에야 굳어(§4c.32) 그 창엔 하루 이틀치만 들어 있었고,
+     * 12/18 은 1건(−0.21%), 12/24 는 이틀치(두 주로는 +)로 '산식이 시장보다 못하다'고 매일 보냈다. 이제 두 주·사흘치 이상만 보고
+     * 같은 상태가 이어지면 이레에 한 번만 알린다(회복하면 다음엔 바로).
      */
     void checkStrongBuyAlphaHealth() {
-        try {
-            LocalDate today = LocalDate.now();
-            if (today.equals(lastAlphaAlertDate)) return;
-            // 현재 산식 표본(경계 이후 · 보드 신호 · 교정 D+3 OK · 종목·날짜당 1건)의 최근 7일 — 게이트·화면과 같은 정의(2026-10-19).
-            // 예전엔 레거시 alpha3d(평가 배치 시점 가격)를 경계 없이 평균내 교정 값과 부호가 반대일 수 있었다. 경계가 미정이면 표본이 없다.
-            CurrentSample cs = currentSample(7);
-            if (!cs.available()) return;
-            List<BigDecimal> alphas = cs.rows().stream()
-                    .filter(r -> "STRONG_BUY".equals(r.getSignalType()) && r.getD3Alpha() != null)
-                    .map(SignalOutcome::getD3Alpha)
-                    .collect(Collectors.toList());
-            if (alphas.isEmpty()) return;
-            BigDecimal avgAlpha = com.myplatform.backend.controlroom.TrustGateRules.meanOf(alphas);
-            if (avgAlpha == null || avgAlpha.signum() >= 0) return;
+        checkStrongBuyAlphaHealth(LocalDate.now());
+    }
 
-            BigDecimal scaled = avgAlpha.setScale(2, RoundingMode.HALF_UP);
-            log.warn("[SignalOutcome] ⚠ STRONG_BUY 최근 7일 평균 alpha(교정 D+3, {}건) 음수: {}% (산식 검토 권장)",
-                    alphas.size(), scaled);
+    void checkStrongBuyAlphaHealth(LocalDate today) {
+        try {
+            // 현재 산식 표본(경계 이후 · 보드 신호 · 교정 D+3 OK · 종목·날짜당 1건) — 게이트·화면과 같은 정의(2026-10-19).
+            // 예전엔 레거시 alpha3d(평가 배치 시점 가격)를 경계 없이 평균내 교정 값과 부호가 반대일 수 있었다. 경계가 미정이면 표본이 없다.
+            CurrentSample cs = currentSample(ALPHA_HEALTH_WINDOW_DAYS);
+            if (!cs.available()) return;
+            List<SignalOutcome> rows = cs.rows().stream()
+                    .filter(r -> "STRONG_BUY".equals(r.getSignalType()) && r.getD3Alpha() != null)
+                    .collect(Collectors.toList());
+            List<LocalDate> days = rows.stream().map(SignalOutcome::getSignalDate).distinct().sorted().collect(Collectors.toList());
+            if (days.size() < ALPHA_HEALTH_MIN_SIGNAL_DAYS) return;
+            BigDecimal avgAlpha = com.myplatform.backend.controlroom.TrustGateRules.meanOf(
+                    rows.stream().map(SignalOutcome::getD3Alpha).collect(Collectors.toList()));
+            if (avgAlpha.signum() >= 0) {
+                lastAlphaAlertDate = null;   // 회복 — 다시 나빠지면 바로 알린다
+                return;
+            }
+            if (lastAlphaAlertDate != null && today.isBefore(lastAlphaAlertDate.plusDays(ALPHA_HEALTH_REPEAT_DAYS))) return;
+
+            java.time.format.DateTimeFormatter md = java.time.format.DateTimeFormatter.ofPattern("MM/dd");
+            String scaled = avgAlpha.setScale(2, RoundingMode.HALF_UP).toPlainString();
+            String period = days.get(0).format(md) + "~" + days.get(days.size() - 1).format(md);
+            log.warn("[SignalOutcome] ⚠ 강력 매수 {} 기록 {}건({}거래일치) 평균 alpha(교정 D+3) 음수: {}%p",
+                    period, rows.size(), days.size(), scaled);
 
             TelegramNotificationService telegram = telegramProvider.getIfAvailable();
             if (telegram != null) {
                 try {
                     telegram.sendRisk(String.format(
-                            "⚠️ <b>STRONG_BUY 평균 alpha 음수</b>\n\n"
-                                    + "• 최근 7일 평균 alpha: <b>%s%%</b> (현재 산식 표본 %d건 · 기록 시점 → D+3 종가, KOSPI 대비)\n"
-                                    + "• 추천 산식이 시장 대비 underperform 중일 수 있다 — 표본이 작으면 우연일 수 있다\n"
-                                    + "• 관제실 '믿고 사도 되나' 게이트에서 대조군 대비와 함께 확인",
-                            scaled.toPlainString(), alphas.size()));
+                            "⚠️ <b>강력 매수 추천의 최근 성적이 코스피보다 나쁘다</b>\n\n"
+                                    + "• %s 기록 %d건(%d거래일치) · 3거래일 뒤 종가까지 코스피보다 평균 <b>%s%%p</b>\n"
+                                    + "• 두 주치라 우연일 수 있다 — 산식이 틀렸다는 판정이 아니다\n"
+                                    + "• 무작위로 뽑은 종목과 견준 판정은 관제실 '믿고 사도 되나'에 있다",
+                            period, rows.size(), days.size(), scaled));
                 } catch (Exception e) {
                     log.debug("[SignalOutcome] alpha 헬스 텔레그램 발송 실패: {}", e.getMessage());
                     ScheduledJobRun.markFailed("강력 매수 성적 알림", e);

@@ -6,17 +6,20 @@ import com.myplatform.backend.repository.StockCatalystRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -46,7 +49,11 @@ class SignalAlphaHealthTest {
     }
 
     private static SignalOutcome strongBuy(String code, String legacyAlpha, String d3Alpha) {
-        LocalDate d = LocalDate.now().minusDays(2);
+        return strongBuy(code, legacyAlpha, d3Alpha, 2);
+    }
+
+    private static SignalOutcome strongBuy(String code, String legacyAlpha, String d3Alpha, int daysAgo) {
+        LocalDate d = LocalDate.now().minusDays(daysAgo);
         SignalOutcome s = SignalOutcome.builder()
                 .signalType("STRONG_BUY").stockCode(code).stockName(code).signalDate(d)
                 .priceAtSignal(new BigDecimal("10000")).signalScore(80)
@@ -75,7 +82,8 @@ class SignalAlphaHealthTest {
     void alertUsesCorrectedAlpha() {
         when(repo.averageAlphaSince(any(), any())).thenReturn(new BigDecimal("3.00"));   // 레거시 — 좋아 보인다
         when(repo.findD3OkSince(any(), anyString())).thenReturn(List.of(
-                strongBuy("005930", "4.00", "-2.00"), strongBuy("000660", "2.00", "-1.00")));
+                strongBuy("005930", "4.00", "-2.00", 5), strongBuy("000660", "2.00", "-1.00", 6),
+                strongBuy("000660", "2.00", "-1.50", 7)));
 
         svc.checkStrongBuyAlphaHealth();
 
@@ -86,7 +94,8 @@ class SignalAlphaHealthTest {
     @DisplayName("재현: 레거시 alpha 가 −여도 교정 값이 +면 경보하지 않는다")
     void noAlertWhenCorrectedPositive() {
         when(repo.averageAlphaSince(any(), any())).thenReturn(new BigDecimal("-3.00"));
-        when(repo.findD3OkSince(any(), anyString())).thenReturn(List.of(strongBuy("005930", "-4.00", "1.20")));
+        when(repo.findD3OkSince(any(), anyString())).thenReturn(List.of(strongBuy("005930", "-4.00", "1.20", 5),
+                strongBuy("000660", "-4.00", "1.20", 6), strongBuy("035420", "-4.00", "1.20", 7)));
 
         svc.checkStrongBuyAlphaHealth();
 
@@ -102,5 +111,73 @@ class SignalAlphaHealthTest {
         svc.checkStrongBuyAlphaHealth();
 
         verify(telegram, never()).sendRisk(anyString());
+    }
+
+    @Test
+    @DisplayName("재현(12/18): 하루치 1건 -0.21% 로 '산식이 시장보다 못하다'고 보내지 않는다 — 사흘치가 안 되면 판정하지 않는다")
+    void oneSignalIsNotASample() {
+        when(repo.findD3OkSince(any(), anyString())).thenReturn(List.of(strongBuy("028050", "0.10", "-0.21", 7)));
+
+        svc.checkStrongBuyAlphaHealth();
+
+        verify(telegram, never()).sendRisk(anyString());
+    }
+
+    @Test
+    @DisplayName("재현(12/24): 최근 7일은 이틀치뿐이라 나쁜 이틀만 보였다 — 두 주를 보면 +라 보내지 않는다")
+    void twoBadDaysInsideAGoodFortnight() {
+        when(repo.findD3OkSince(any(), anyString())).thenReturn(List.of(
+                strongBuy("092870", "0", "-17.59", 7), strongBuy("003670", "0", "-7.12", 6),
+                strongBuy("456010", "0", "9.84", 9), strongBuy("218410", "0", "12.84", 10),
+                strongBuy("347700", "0", "14.83", 13)));
+
+        svc.checkStrongBuyAlphaHealth();
+
+        verify(telegram, never()).sendRisk(anyString());
+    }
+
+    @Test
+    @DisplayName("보낼 때는 어느 기록 몇 건·며칠치인지 말한다")
+    void messageSaysWhichSignals() {
+        LocalDate now = LocalDate.now();
+        when(repo.findD3OkSince(any(), anyString())).thenReturn(List.of(
+                strongBuy("005930", "0", "-2.00", 5), strongBuy("000660", "0", "-1.00", 5),
+                strongBuy("000660", "0", "-3.00", 6), strongBuy("035420", "0", "-2.00", 8)));
+
+        svc.checkStrongBuyAlphaHealth();
+
+        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+        verify(telegram).sendRisk(sent.capture());
+        assertTrue(sent.getValue().contains("4건(3거래일치)"), sent.getValue());
+        assertTrue(sent.getValue().contains(md(now.minusDays(8)) + "~" + md(now.minusDays(5))), sent.getValue());
+        assertTrue(sent.getValue().contains("-2.00%p"), sent.getValue());
+    }
+
+    @Test
+    @DisplayName("같은 상태가 이어지면 이레에 한 번 — 회복했다가 다시 나빠지면 바로")
+    void repeatsWeeklyWhileNegative() {
+        List<SignalOutcome> bad = List.of(strongBuy("005930", "0", "-2.00", 5), strongBuy("000660", "0", "-1.00", 6),
+                strongBuy("035420", "0", "-3.00", 7));
+        List<SignalOutcome> good = List.of(strongBuy("005930", "0", "2.00", 5), strongBuy("000660", "0", "1.00", 6),
+                strongBuy("035420", "0", "3.00", 7));
+        LocalDate d = LocalDate.of(2026, 12, 28);
+        when(repo.findD3OkSince(any(), anyString())).thenReturn(bad);
+
+        svc.checkStrongBuyAlphaHealth(d);
+        svc.checkStrongBuyAlphaHealth(d.plusDays(1));
+        svc.checkStrongBuyAlphaHealth(d.plusDays(6));
+        verify(telegram, times(1)).sendRisk(anyString());
+        svc.checkStrongBuyAlphaHealth(d.plusDays(7));
+        verify(telegram, times(2)).sendRisk(anyString());
+
+        when(repo.findD3OkSince(any(), anyString())).thenReturn(good);
+        svc.checkStrongBuyAlphaHealth(d.plusDays(8));
+        when(repo.findD3OkSince(any(), anyString())).thenReturn(bad);
+        svc.checkStrongBuyAlphaHealth(d.plusDays(9));
+        verify(telegram, times(3)).sendRisk(anyString());
+    }
+
+    private static String md(LocalDate d) {
+        return d.format(java.time.format.DateTimeFormatter.ofPattern("MM/dd"));
     }
 }
