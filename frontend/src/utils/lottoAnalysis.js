@@ -29,6 +29,12 @@ export const CHI2_CRITICAL_DF44 = 60.4809
 export const TOTAL_COMBINATIONS = 8145060
 
 /**
+ * 아래 규칙({@link CROWD_RULES})을 잰 자료 — 1~1235회 중 당첨자 수·판매액이 있는 1,221회. 회차 자료는 그 뒤로도 늘어나지만
+ * (scripts/update-lotto-draws.py) 규칙은 다시 재지 않았다. 화면이 '늘어난 회차 수로 쟀다'고 말하지 않게 상수로 둔다.
+ */
+export const RULES_MEASURED = { draws: 1221, rounds: 1235, until: '2026-08-01' }
+
+/**
  * 실측 검증된 혼잡도 규칙.
  *
  * effect = 해당 특성을 가진 회차의 1등 당첨자 수가 그렇지 않은 회차 대비 몇 % 많았는지

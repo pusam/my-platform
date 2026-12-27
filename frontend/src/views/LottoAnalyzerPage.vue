@@ -94,7 +94,7 @@
       <p class="explain">
         로또 1등은 상금을 당첨자 수로 나눕니다(pari-mutuel). 확률은 못 바꿔도
         <strong>몇 명과 나누는지는 바꿀 수 있습니다.</strong> 그래서 실제 1등 당첨자 수가 조합의
-        어떤 특성에 따라 달라졌는지를 {{ analyzedDraws.toLocaleString() }}회차로 측정하고,
+        어떤 특성에 따라 달라졌는지를 {{ RULES_MEASURED.draws.toLocaleString() }}회차({{ RULES_MEASURED.until }}까지)로 측정하고,
         순열검정(20,000회)에서 <strong>p &lt; 0.05 를 통과한 규칙만</strong> 사용했습니다.
       </p>
 
@@ -158,7 +158,7 @@
         <code>[40,41,42,43,44,45]</code>(합 255, 6연속)가 최적으로 계산되는데, 이건 규칙을 검증한
         구간을 한참 벗어난 외삽이고 실제로는 누가 봐도 눈에 띄어 오히려 많이 고를 조합입니다.
         모델이 못 보는 영역이라 아예 제외했습니다. 상한 근거는 실제 당첨 조합의 관측 분포입니다
-        (번호합 p99 = 208, 연속 4개는 1,235회 중 6회뿐이라 표본이 있는 3까지만 인정).
+        (번호합 p99 = 208, 연속 4개는 그때까지 {{ RULES_MEASURED.rounds.toLocaleString() }}회 중 6회뿐이라 표본이 있는 3까지만 인정).
       </p>
 
       <p class="caveat">
@@ -222,6 +222,7 @@ import {
   trackRecord,
   RANK_LABELS,
   CROWD_RULES,
+  RULES_MEASURED,
   REJECTED_RULES,
   TOTAL_COMBINATIONS,
   OPTIMAL,
@@ -231,7 +232,6 @@ import {
 const stats = computed(() => chiSquareUniformity(draws))
 const method = computed(() => purchaseMethodStats(draws))
 const sumBands = computed(() => sumBandAnalysis(draws))
-const analyzedDraws = computed(() => sumBands.value.buckets.reduce((a, b) => a + b.samples, 0))
 
 const firstDate = computed(() => draws[0]?.d ?? '-')
 const lastDate = computed(() => draws[draws.length - 1]?.d ?? '-')

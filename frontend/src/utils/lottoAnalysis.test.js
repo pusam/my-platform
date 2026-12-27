@@ -17,10 +17,12 @@ import {
   theoreticalRankProbabilities,
   CHI2_CRITICAL_DF44,
   CROWD_RULES,
+  RULES_MEASURED,
   OPTIMAL,
   OPTIMAL_INDEX
 } from './lottoAnalysis'
 import draws from '../data/lottoDraws.json'
+import page from '../views/LottoAnalyzerPage.vue?raw'
 
 const draw = (n, b, extra = {}) => ({ n, d: '2020-01-01', b, bn: 1, w1: null, p1: null, s: null, ...extra })
 
@@ -225,26 +227,35 @@ describe('nextDrawInfo', () => {
   })
 })
 
+// 회차 자료는 매주 늘어난다 — 1235회(2026-08-01)까지로 잘라 날짜를 고정한다(새 회차를 더할 때마다 시험이 깨지지 않게).
+const untilAug = draws.filter((d) => d.n <= 1235)
+
 describe('weeklyRecommendation', () => {
   it('같은 주에는 항상 같은 번호가 나온다 (고정)', () => {
-    const mon = weeklyRecommendation(draws, new Date(2026, 7, 3))
-    const wed = weeklyRecommendation(draws, new Date(2026, 7, 5))
-    const sat = weeklyRecommendation(draws, new Date(2026, 7, 8))
+    const mon = weeklyRecommendation(untilAug, new Date(2026, 7, 3))
+    const wed = weeklyRecommendation(untilAug, new Date(2026, 7, 5))
+    const sat = weeklyRecommendation(untilAug, new Date(2026, 7, 8))
     expect(wed.numbers).toEqual(mon.numbers)
     expect(sat.numbers).toEqual(mon.numbers)
     expect(wed.round).toBe(mon.round)
   })
 
   it('추첨이 지나면 다른 번호로 갱신된다', () => {
-    const thisWeek = weeklyRecommendation(draws, new Date(2026, 7, 5))
-    const nextWeek = weeklyRecommendation(draws, new Date(2026, 7, 12))
+    const thisWeek = weeklyRecommendation(untilAug, new Date(2026, 7, 5))
+    const nextWeek = weeklyRecommendation(untilAug, new Date(2026, 7, 12))
     expect(nextWeek.round).toBe(thisWeek.round + 1)
     expect(nextWeek.numbers).not.toEqual(thisWeek.numbers)
   })
 
+  it('회차 자료를 늘려도 그 주의 번호는 바뀌지 않는다 (시드는 회차 번호뿐)', () => {
+    const day = new Date(2026, 11, 28)
+    expect(weeklyRecommendation(draws, day).round).toBe(weeklyRecommendation(untilAug, day).round)
+    expect(weeklyRecommendation(draws, day).numbers).toEqual(weeklyRecommendation(untilAug, day).numbers)
+  })
+
   it('주간 추천도 최적 집합 안에 있다', () => {
     for (const day of [3, 5, 12, 19, 26]) {
-      const w = weeklyRecommendation(draws, new Date(2026, 7, day))
+      const w = weeklyRecommendation(untilAug, new Date(2026, 7, day))
       expect(w.optimal).toBe(true)
       expect(w.index).toBe(OPTIMAL_INDEX)
       expect(isOptimal(w.numbers)).toBe(true)
@@ -340,5 +351,38 @@ describe('데이터셋 무결성', () => {
       expect(draws[i].b.every((n) => n >= 1 && n <= 45)).toBe(true)
       expect(draws[i].b.includes(draws[i].bn)).toBe(false)
     }
+  })
+})
+
+describe('lottoDraws.json — 회차 자료(scripts/update-lotto-draws.py 가 더한다)', () => {
+  const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000
+
+  it('2026-12-19(1255회)까지 들어 있다 — 8/1 에서 멈춰 성적표 최근 10회가 다섯 달 전이었다', () => {
+    const row = draws.find((d) => d.n === 1255)
+    expect(row).toMatchObject({ d: '2026-12-19', b: [4, 14, 16, 23, 31, 45], bn: 27, w1: 14, p1: 2038660849 })
+    expect(trackRecord(draws, 10).recent[0].round).toBe(draws.at(-1).n)
+  })
+
+  it('회차가 빠짐없이 7일 간격으로 이어지고 번호가 규칙에 맞는다', () => {
+    draws.forEach((d, i) => {
+      if (i > 0) {
+        expect(d.n, `${d.n}회`).toBe(draws[i - 1].n + 1)
+        expect(days(draws[i - 1].d, d.d), `${d.n}회`).toBe(7)
+      }
+      expect(new Set([...d.b, d.bn]).size, `${d.n}회`).toBe(7)
+      expect(d.b.every((n, k) => n >= 1 && n <= 45 && (k === 0 || n > d.b[k - 1])), `${d.n}회`).toBe(true)
+    })
+  })
+
+  it('자동·수동·반자동을 더하면 1등 인원이다', () => {
+    for (const d of draws.filter((r) => r.n > 1235)) {
+      expect((d.ac ?? 0) + (d.mn ?? 0) + (d.sa ?? 0), `${d.n}회`).toBe(d.w1 ?? 0)
+    }
+  })
+
+  it('규칙을 잰 회차 수는 자료가 늘어도 그대로 말한다 — 새 회차로 다시 잰 것이 아니다', () => {
+    expect(RULES_MEASURED).toEqual({ draws: 1221, rounds: 1235, until: '2026-08-01' })
+    expect(page).toContain('RULES_MEASURED.draws')
+    expect(page).not.toContain('analyzedDraws')
   })
 })
