@@ -50,23 +50,29 @@ public class RecommendationController {
      * PBR/ROE/부채비율/흑자 기반 가치주 점수만 사용.
      */
     @GetMapping("/value-top10")
-    public ResponseEntity<?> getValueTop10(@RequestParam(defaultValue = "0") int minCapEok) {
+    public ResponseEntity<?> getValueTop10(@RequestParam(defaultValue = "0") int minCapEok,
+                                           @RequestParam(defaultValue = "false") boolean tradable) {
         // 시가총액 하한(2026-11-19) — 정해 둔 선택지만 받는다. 모르는 값에 다른 목록을 조용히 주지 않는다.
         if (!RecommendationService.VALUE_MIN_CAP_CHOICES_EOK.contains(minCapEok)) {
             return ResponseEntity.badRequest().body(Map.of(
                     "success", false,
                     "message", "minCapEok 는 " + RecommendationService.VALUE_MIN_CAP_CHOICES_EOK + " 중 하나여야 합니다"));
         }
-        var response = recommendationService.getValueTop10BySize(minCapEok);
-        return ResponseEntity.ok(Map.of(
-                "success", response.isDataAvailable(),
-                "dataAvailable", response.isDataAvailable(),
-                "data", response.getItems(),
-                "dataTime", response.getDataTime(),
-                "realtime", response.isRealtime(),
-                "minCapEok", minCapEok,
-                "minCapChoicesEok", RecommendationService.VALUE_MIN_CAP_CHOICES_EOK
-        ));
+        var response = recommendationService.getValueTop10View(minCapEok, tradable);
+        // LinkedHashMap — 거래대금 하한·잰 날짜는 모르면 null 이다(Map.of 는 null 을 못 담는다)
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("success", response.isDataAvailable());
+        body.put("dataAvailable", response.isDataAvailable());
+        body.put("data", response.getItems());
+        body.put("dataTime", response.getDataTime());
+        body.put("realtime", response.isRealtime());
+        body.put("minCapEok", minCapEok);
+        body.put("minCapChoicesEok", RecommendationService.VALUE_MIN_CAP_CHOICES_EOK);
+        body.put("tradable", tradable);
+        body.put("minAvgTradedValueEok", response.getMinAvgTradedValueEok());
+        body.put("tradedBasisDate", response.getTradedBasisDate());
+        body.put("tradedDepth", response.getTradedDepth());
+        return ResponseEntity.ok(body);
     }
 
     /**

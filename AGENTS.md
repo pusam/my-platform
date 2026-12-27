@@ -318,18 +318,18 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 
 ## 코드 위치 힌트 (탐색 시작점)
 - 점수: `RecommendationService`, 결론+매매계획: `StockConclusionService`, 체크리스트: `BuyChecklistService`
-- 발굴 5트랙(모두 `RecommendationService` + `/api/recommendation/*` + `RecommendationDto`): 저평가 `getValueTop10`(주소 `value-top10`), 성장 `getGrowthTop10`, 낙폭과대 `getOversoldTop10`, 실적 `getEarningsTop10`, 수급 `getSmartMoneyTop10`. 프론트는 `StockTradingDashboardV2.vue` 발굴 리스트 서브탭(`discoverListTabs`/`ensureDiscoverListLoaded`).
+- 발굴 5트랙(`RecommendationService` · `/api/recommendation/*`): 저평가 `getValueTop10`, 성장 `getGrowthTop10`, 낙폭과대 `getOversoldTop10`, 실적 `getEarningsTop10`, 수급 `getSmartMoneyTop10`. 프론트 `StockTradingDashboardV2.vue` 의 `discoverListTabs`.
 - 시그널 평가: 기록·집계 `SignalOutcomeService`(조건부 적중률 `getAccuracyByBand`·레거시 19:30 평가) · 교정 D+3 평가 `SignalD3EvaluationService`(게이트·화면 성적이 읽는 값)
 - 실적(어닝 서프라이즈): `EarningSurpriseService` — 입력 경로 2개(`detectFromQuarterly` 분기원본 / `detectFromDailySnapshots` 레거시 일별), 분류 산식은 `classify` 단일 출처. 분기 순수함수 `QuarterlyFinancials`, 적재 `StockFinancialDataCollector.persistQuarterlyRows`, 테이블 `stock_quarterly_financial`(V55)
 - DART 재무(V64·V69): `dartfinancial/` — 수집 `DartControllingFinancialService`(평일 21:30, 분기 `fillQuarters`), 계산 `ControllingEarnings`·`DartQuarterly`(개별 분기), 표 `dart_controlling_financial`·`dart_company`(결산월), 적용 `StockFinancialDataCollector.controllingTtm`, 읽기 `QuarterlyFinancials.usableFromStored`
 - 유튜브 참고 의견(V61, 표시 전용): `youtubeopinion/` — 등록·자막 `YoutubeOpinionAdminService`, 분석 `YoutubeOpinionAnalysisService`(규칙 `OpinionValidator`·`OpinionAggregator`·`TranscriptParser`·`StockMentionResolver`), 조회 `YoutubeOpinionQueryService`. 프론트 `YoutubeOpinion*.vue`·`utils/youtubeOpinion.js`
 - 유튜브 의견 Claude 작업자(V66): 서버 `OpinionAnalyzerSettings`(분석기 선택)·`YoutubeOpinionWorkerService`/`YoutubeOpinionWorkerController`(임대·보고), 로컬 `tools/youtube-claude-worker/`
 - 현재 산식 표본(화면 성적·게이트 단일 출처): `SignalSampleBoundary`(시작일·잠정/확정) → `SignalOutcomeService.currentSample`/`correctedView`/`currentTrackAggregates`/`currentMfeMae`. 투자자 일별 확정 판정 `InvestorDailyConfirmation`
-- 수급 확정치(V70): `InvestorFinalDataService`(16:15·18:10, 순위 재구성) · 파서·순위 `InvestorFinalRows`(순수) · 표 `investor_stock_daily` · 순위 행 기준 `investor_daily_trade.data_basis`
-- 공매도(거래 비중, 표시 전용): `shortselling/` — 수집·조회 `ShortSellingTradeService`(KIS 상위종목·일별추이), 파서 `ShortSaleRows`(순수), 표 `short_selling_trade`(V67)
+- 수급 확정치(V70): `InvestorFinalDataService`·`InvestorFinalRows`(순수) · 표 `investor_stock_daily`
+- 공매도(표시 전용): `shortselling/` — `ShortSellingTradeService`·`ShortSaleRows`(순수), 표 `short_selling_trade`(V67)
 - 체결강도: `ScalpingAnalysisService` (ccnl 폴백 `getCcnlVolumePower`), 게이지: `VolumePowerGauge.vue`
 - 시장 폭·ADR: `MarketBreadth`(순수) → `MarketTimingService`(수집 16:30·화면·이력), 관제실 규칙 ⑮. 매매 사유 이름 `TradeReasonLabels`, 화면 이름표 `frontend/src/utils/marketDataLabels.js`
-- 봇 성적 게이트(⑧): 판정 `controlroom/BotGateRules`(순수), 입력 `BotTradeOutcomes`(순수), 조립 `BotPerformanceService.trustGateSummary` → 관제실 `ControlRoomSnapshotService.botGate`·주간 텔레그램 `SignalWeeklyReportService.gateSection`
+- 봇 성적 게이트(⑧): `controlroom/BotGateRules` ← `BotTradeOutcomes` ← `BotPerformanceService.trustGateSummary` → `ControlRoomSnapshotService.botGate`·`SignalWeeklyReportService.gateSection`
 - 봇 실주문: `RealTradeService`(체결확인 `confirmFill`/`resolveFill`, KIS주문성공+DB실패→killswitch), 재시작 정합성 `AutoTradingBotService.reconcilePositionsWithKis`/`computeReconciliation`
 - 인증: `JwtAuthenticationFilter`·`JwtTokenProvider`(jwt-redis 모듈), `AuthController`/`AuthService`, 프론트 `utils/auth.js`·`utils/api.js`·`main.js`(라우터 가드)
 - 판정 관제실: `controlroom/`(`ControlRoomSnapshotService`·`CrewOrchestrationService`·`CrewPrompts`), 프론트 `views/ControlRoomView.vue`+`components/controlroom/`
@@ -345,7 +345,7 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 - **발굴 첫 화면은 목록(💎저평가·👑주도주), 🧭종합판단·백테스트는 옆 줄이다(2026-11-19 사용자 결정) — 숨긴 4트랙·🎯종합 등의 코드·딥링크(`?sub=`)는 보존(삭제·은퇴 금지).** 되돌리기·복구는 `resolveInitialDiscoverGroup`·`visibleDiscoverListKeys`·`discoverSubTabs`. 종합판단으로 바로 가는 링크는 `?sub=board` 를 싣는다(관제실 `CONTROL_ROOM_NAV` 의 `sub`), 허브는 떠 있을 때도 따른다(`applyDiscoverSub`). 목록 화면은 갱신 막대 없음·'성과 검증 전'·조회 실패면 '불러오지 못했습니다'. 회귀 프론트 `StockTradingDashboardV2.valueList`·`ControlRoomNav`. (§ia.5)
   - **lazy 로드**: `ensureDiscoverListLoaded(key)` 가 보고 있는 트랙만 호출(특히 낙폭과대 universe 스캔이 무거움), 각 30분 캐시. 5트랙 동시 eager 로드로 되돌리지 말 것.
   - 실적·수급 트랙은 종합추천 산식(`scoreEarnings`/`scoreSupplyDemand`)을 그대로 쓴다(`calculateCategoryTop10`, 단일 출처). 트랙별 점수 항목·공통 골격은 `docs/rules/ia-frontend.md` §ia.5.
-  - **💎저평가 시가총액 크기 보기(전체·3천억·1조 이상)는 대상만 줄인다 — 점수·순서(`VALUE_ORDER`)·필터는 전체와 같게, `getValueTop10()`(종합판단 보드·재료 워밍이 읽는 전체 목록)의 뜻을 바꾸지 말 것.** 하한 목록 `getValueTop10BySize`(캐시 따로), 선택지 `VALUE_MIN_CAP_CHOICES_EOK` = 프론트 `VALUE_SIZE_CHOICES`, 시가총액을 모르면 넣지 않는다. 회귀 `ValueTrackSizeFilterTest`. (§ia.9)
+  - **💎저평가의 보기(시가총액 3천억·1조 이상, 거래되는 종목만)는 대상만 줄인다 — 점수·순서(`VALUE_ORDER`)·필터는 전체와 같게, `getValueTop10()`(종합판단 보드·재료 워밍이 읽는 전체 목록)의 뜻을 바꾸지 말 것.** 보기 `getValueTop10View`, 선택지 `VALUE_MIN_CAP_CHOICES_EOK` = 프론트 `VALUE_SIZE_CHOICES`, 시가총액·거래대금을 모르면 넣지 않는다. 하루 거래대금은 `ValueTradedValueService`(08:52:40 — 표시 전용, 받은 일봉 저장 금지). 회귀 `ValueTrackSizeFilterTest`·`ValueTradableViewTest`·`ValueTradedValueServiceTest`. (§ia.9)
 - **허브 60초 갱신은 보이는 탭의 데이터만(`StockTradingDashboardV2._refreshAll`)** — 오늘 = 시장 한 줄(`loadMarketLine`) · 시장 = 지도·수급 패널 · 발굴 = 종합판단 보드, 다른 탭에서 돌아오면 그 탭 데이터를 바로 한 번 읽는다(watch `activeGnbTab`). 시장 지도는 화면에 쓰는 시세만 부른다. 회귀 `StockTradingDashboardV2.ia.test.js`. (§ia.6)
 - **👑주도주 목록(`leaders/`, V80, `/api/leaders`)은 표시 전용 — 추천·봇·시그널에 넣지 말 것, '사라'는 신호로 쓰지 말 것.** 대상 = 시가총액 1조 이상·마스터 시장 KOSPI/KOSDAQ(우선주·ETF 제외)·거래정지 제외, 순서 = 20거래일 평균 거래대금(`LiquidityFloor` 정의). **받은 일봉을 `stock_price_history` 에 저장하지 말 것**(추천 기술 점수·낙폭과대·정지 감지의 입력). 기준일 = 밤이 지난 마지막 거래일(`lastDayAfterOvernight` — 당일로 당기지 말 것), 그 목록이 있으면 KIS 를 부르지 않는다(08:20:40·10:40:40·부팅 4분·26분 뒤 — 주말·휴장일에 낸 목록은 '저녁 시세 기준'(`closeFinal`)이고 다음 거래일에 한 번 다시 만든다), 못 잰 종목이 10% 를 넘으면 저장 안 함, 모르는 등락·순매수는 null, 순매수는 읽을 때 `investor_stock_daily` 에서(복사 금지). 끄기 `LEADERS_REFRESH_ENABLED`(compose 배선·부팅 WARN). 회귀 `LeaderRulesTest`·`LeaderStockServiceTest`·`LeaderIsolationTest`·프론트 `SectionLeaders`. (§ia.10)
 - 결론 카드(`StockConclusionCard.vue`): 매매계획(손절/목표가+MFE/MAE) · 점수대 적중률 · 재료 배지까지 표시. 데이터 없으면 각 블록 조용히 숨김(배지 생략)이 규약.

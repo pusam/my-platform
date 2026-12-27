@@ -1106,9 +1106,13 @@ export const recommendationAPI = {
   },
   // 저평가 TOP 10 — 종합 추천과 별도 트랙. PBR·ROE 기반 가치주.
   // minCapEok: 시가총액 하한(억 원) — 0 이면 전체(종전 주소 그대로). 선택지는 백엔드가 정한 0·3000·10000 뿐.
-  getValueTop10(minCapEok = 0) {
+  // tradable: 20거래일 평균 거래대금이 하한(5억 원) 이상으로 확인된 종목만(2026-12-28).
+  getValueTop10(minCapEok = 0, tradable = false) {
     const config = { timeout: 30000 };
-    if (Number(minCapEok) > 0) config.params = { minCapEok: Number(minCapEok) };
+    const params = {};
+    if (Number(minCapEok) > 0) params.minCapEok = Number(minCapEok);
+    if (tradable) params.tradable = true;
+    if (Object.keys(params).length) config.params = params;
     return apiClient.get('/recommendation/value-top10', config);
   },
   // 주도주 목록 — 시가총액 1조 원 이상, 20거래일 평균 거래대금 순. 저장된 결과만 읽는다(표시 전용).

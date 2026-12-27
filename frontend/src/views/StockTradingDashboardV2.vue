@@ -195,7 +195,13 @@
                     :class="['value-size-chip', { active: valueMinCapEok === c.minCapEok }]"
                     :aria-pressed="valueMinCapEok === c.minCapEok ? 'true' : 'false'"
                     @click="selectValueSize(c.minCapEok)">{{ c.label }}</button>
+            <!-- 거래되는 종목만(2026-12-28) — 전체 목록 상위는 하루 5억 원도 거래되지 않는 종목이 대부분이다. 점수·순서는 같고 대상만 줄인다 -->
+            <button v-if="showValueTradable" type="button"
+                    :class="['value-size-chip', 'value-tradable-chip', { active: valueTradableOnly }]"
+                    :aria-pressed="valueTradableOnly ? 'true' : 'false'"
+                    @click="toggleValueTradable">{{ valueTradableOnly ? '✓ ' : '' }}거래되는 종목만</button>
           </div>
+          <p v-if="valueTradedNote" class="value-basis">{{ valueTradedNote }}</p>
           <div v-if="valueTopLoading" class="signal-skeleton">
             <div class="skel-row" v-for="i in 3" :key="'val-sk-'+i"><div class="skel-bar"></div></div>
           </div>
@@ -207,6 +213,9 @@
                 <span class="rec-name">{{ rec.stockName }}</span>
                 <!-- 순서를 정한 PER·PBR(2026-11-10) — 상위가 전부 만점이라 순서는 이 값으로 정해진다 -->
                 <span v-if="valueMultiplesLine(rec)" class="rec-multiples">{{ valueMultiplesLine(rec) }}</span>
+                <!-- 하루 평균 거래대금(2026-12-28) — 하한(5억)이 안 되면 경고색. 폰에서도 보인다 -->
+                <span v-if="valueTradedLine(rec, valueTraded)" class="rec-multiples"
+                      :class="{ 'rec-traded-thin': valueTradedLine(rec, valueTraded).thin }">{{ valueTradedLine(rec, valueTraded).text }}</span>
                 <div class="rec-tags">
                   <span v-for="(tag, ti) in cardTags(rec.tags, 4)" :key="'vt-' + i + '-' + ti" class="rec-tag" :class="{ 'rec-tag-warn': isWarnTag(tag) }">{{ tag }}</span>
                 </div>
@@ -238,6 +247,8 @@
           </div>
           <!-- 조회 실패를 '수집 중'으로 보이지 않는다(§4c) -->
           <div v-else-if="valueTopUnavailable" class="empty-signal">저평가 목록을 불러오지 못했습니다<br><small>잠시 뒤 다시 열어 주세요</small></div>
+          <!-- 거래되는 종목만 골랐는데 비면 — 아직 못 쟀는지, 그런 종목이 없는지 가른다 -->
+          <div v-else-if="valueTradableEmpty" class="empty-signal">{{ valueTradableEmpty }}<br><small>'거래되는 종목만'을 다시 누르면 전체를 봅니다</small></div>
           <!-- 크기를 고른 목록이 비면 '수집 중'이 아니다 — 그 크기에 점수를 받은 종목이 없는 것 -->
           <div v-else-if="valueMinCapEok > 0" class="empty-signal">이 크기에서 점수를 받은 종목이 없습니다<br><small>'전체'를 눌러 보세요</small></div>
           <div v-else class="empty-signal">저평가 종목 데이터 수집 중<br><small>PBR·ROE·부채비율 기반 가치주만 산정 (분기 단위 갱신)</small></div>
@@ -662,7 +673,7 @@ import {
 import { botSummarySignal, investorReason, withUnifiedChange, signalCodes } from '../utils/phaseSignals'
 import {
   topNetSum, supplyBasisLabel, supplyTotalNote, consecutiveThroughLabel, VALUE_LIST_BASIS, valueMultiplesLine,
-  VALUE_SIZE_CHOICES, normalizeValueSize
+  VALUE_SIZE_CHOICES, normalizeValueSize, valueTradedLine, isThinTraded
 } from '../utils/marketDataLabels'
 
 /** 발굴 심화 화면 키 — 이 값이 ?sub= 로 오면 심화(종합판단 등)로, 그 밖엔 목록(💎저평가·👑주도주)으로 연다. */
@@ -671,6 +682,8 @@ const DISCOVER_DEEP_SUBS = ['total', 'board', 'ai-strategy', 'backtest', 'screen
 const DISCOVER_LIST_SUBS = ['value', 'leaders']
 /** 💎저평가에서 고른 시가총액 하한을 이 브라우저에 기억하는 자리. */
 const VALUE_SIZE_STORAGE_KEY = 'discover.valueMinCapEok'
+/** 💎저평가에서 '거래되는 종목만'을 켰는지 이 브라우저에 기억하는 자리. */
+const VALUE_TRADABLE_STORAGE_KEY = 'discover.valueTradableOnly'
 import { kstDateOf, closedTodayFromStatus, closedOn, tradingStartOn } from '../utils/marketPhase'
 import { closeBasisLabel, todayKstIso, cardTags, isWarnTag } from '../utils/stockFormat'
 
@@ -771,6 +784,9 @@ export default {
       // 💎저평가 시가총액 하한(억 원) — 0 = 전체. 고른 값은 이 브라우저에 기억한다(2026-11-19).
       VALUE_SIZE_CHOICES,
       valueMinCapEok: this.resolveInitialValueSize(),
+      // 거래되는 종목만(2026-12-28) — 기본 꺼짐. valueTraded = 서버가 말한 하한(억)·기준일·확인한 순위 깊이
+      valueTradableOnly: this.resolveInitialValueTradable(),
+      valueTraded: { floor: null, basisDate: null, depth: null },
       // 발굴 리스트 서브탭 — 하나만 표시 (기본 저평가, ?sub=leaders 면 주도주)
       discoverListTab: this.resolveInitialDiscoverList(),
       discoverListTabs: [
@@ -982,6 +998,31 @@ export default {
         || (this.activeGnbTab === 'discover' && this.discoverGroup !== 'list' && this.discoverSubTab === 'board')
     },
     /** 목록 줄에 보일 트랙 — visibleDiscoverListKeys 순서가 아니라 discoverListTabs 순서. */
+    // 💎저평가 '거래되는 종목만' 단추 — 서버가 하한을 껐으면(재 두었는데 하한이 null) 고를 기준이 없어 감춘다.
+    showValueTradable() {
+      return this.valueTraded.floor != null || !this.valueTraded.basisDate
+    },
+    // 하루 거래대금이 무엇인지와, 이 목록에서 몇 종목이 하한에 못 미치는지(2026-12-28). 아직 재지 않았으면 만들지 않는다.
+    valueTradedNote() {
+      const { floor, basisDate, depth } = this.valueTraded
+      if (!basisDate) return null
+      const day = `${Number(String(basisDate).slice(5, 7))}/${Number(String(basisDate).slice(8, 10))}`
+      const avg = `20거래일 평균 거래대금(KRX, ${day}까지)`
+      if (this.valueTradableOnly && floor != null) {
+        return `${avg}이 ${floor}억 원 이상인 종목만` + (depth ? ` · 순위 ${depth}위까지 확인` : '') + ' · 점수와 순서는 그대로입니다'
+      }
+      const thin = this.valueTop10.filter(r => isThinTraded(r, this.valueTraded)).length
+      const base = `하루 거래 = ${avg}`
+      if (!thin) return base
+      return `${base} · 이 목록 ${this.valueTop10.length}종목 중 ${thin}종목은 ${floor}억 원이 안 돼 화면 가격으로 사고팔기 어려울 수 있습니다`
+        + " — '거래되는 종목만'을 누르면 빼고 봅니다"
+    },
+    // '거래되는 종목만'을 골랐는데 목록이 빈 이유 — 아직 못 쟀는지, 그런 종목이 없는지 가른다(§4c).
+    valueTradableEmpty() {
+      if (!this.valueTradableOnly) return null
+      if (!this.valueTraded.basisDate) return '하루 거래대금을 아직 재지 못했습니다'
+      return `하루 ${this.valueTraded.floor ?? 5}억 원 이상 거래되는 종목이 없습니다`
+    },
     shownDiscoverListTabs() {
       const keys = this.visibleDiscoverListKeys || []
       return (this.discoverListTabs || []).filter(t => keys.includes(t.key))
@@ -1109,6 +1150,7 @@ export default {
   },
   methods: {
     valueMultiplesLine,
+    valueTradedLine,
     cardTags,
     isWarnTag,
     // ---- 차트 신호 universe 로드: watchlist 우선, 비었으면 거래량 상위 fallback ----
@@ -1309,6 +1351,13 @@ export default {
         return 0
       }
     },
+    resolveInitialValueTradable() {
+      try {
+        return localStorage.getItem(VALUE_TRADABLE_STORAGE_KEY) === '1'
+      } catch {
+        return false
+      }
+    },
     resolveInitialMarketSub() {
       const sub = this.$route?.query?.sub
       const valid = ['investor', 'timing', 'news', 'global']
@@ -1329,19 +1378,24 @@ export default {
     // 저평가 TOP 10 — 가치 데이터는 분기 단위라 자주 갱신 불필요. 첫 진입 + 30분 캐시.
     async refreshValueTop10() {
       const minCap = this.valueMinCapEok || 0
-      // 같은 크기를 이미 읽는 중이면 다시 부르지 않는다. 크기를 바꿨으면 새로 부르고, 늦게 온 이전 크기의 응답은 버린다(2026-11-19).
-      if (this.valueTopLoading && this._valueLoadingCap === minCap) return
+      const tradable = !!this.valueTradableOnly
+      const view = `${minCap}:${tradable}`
+      // 같은 보기를 이미 읽는 중이면 다시 부르지 않는다. 보기를 바꿨으면 새로 부르고, 늦게 온 이전 보기의 응답은 버린다(2026-11-19).
+      if (this.valueTopLoading && this._valueLoadingView === view) return
       const seq = (this._valueReqSeq = (this._valueReqSeq || 0) + 1)
-      this._valueLoadingCap = minCap
+      this._valueLoadingView = view
       this.valueTopLoading = true
       try {
-        const res = await recommendationAPI.getValueTop10(minCap)
+        const res = await recommendationAPI.getValueTop10(minCap, tradable)
         if (seq !== this._valueReqSeq) return
         const body = res?.data || res
         // 서버가 '계산 실패'라고 말하면(dataAvailable=false) 빈 목록을 '수집 중'으로 보이지 않는다(§4c)
         this.valueTopUnavailable = body?.dataAvailable === false
         this.valueTop10 = (body?.data) || []
         this.valueTopDataTime = body?.dataTime || ''
+        this.valueTraded = {
+          floor: body?.minAvgTradedValueEok ?? null, basisDate: body?.tradedBasisDate ?? null, depth: body?.tradedDepth ?? null
+        }
       } catch {
         if (seq !== this._valueReqSeq) return
         // 갱신 실패 시 기존 값 유지 — 보여 줄 값이 없을 때만 '불러오지 못했습니다'
@@ -1355,6 +1409,16 @@ export default {
       if (this.valueMinCapEok === next) return
       this.valueMinCapEok = next
       try { localStorage.setItem(VALUE_SIZE_STORAGE_KEY, String(next)) } catch { /* 기억하지 못해도 화면은 그대로 쓴다 */ }
+      this.reloadValueList()
+    },
+    // 💎저평가 '거래되는 종목만'(2026-12-28) — 켜고 끈다. 크기 선택과 함께 쓸 수 있다.
+    toggleValueTradable() {
+      this.valueTradableOnly = !this.valueTradableOnly
+      try { localStorage.setItem(VALUE_TRADABLE_STORAGE_KEY, this.valueTradableOnly ? '1' : '0') } catch { /* 위와 같다 */ }
+      this.reloadValueList()
+    },
+    // 보기를 바꾸면 이전 보기의 목록부터 비운다 — 다른 보기의 종목을 잠깐이라도 보이지 않게
+    reloadValueList() {
       this.valueTop10 = []
       this.valueTopDataTime = ''
       this.valueTopUnavailable = false
@@ -2045,6 +2109,9 @@ export default {
   color: #c5c9ff;
   font-weight: 600;
 }
+/* 크기(하나만 고른다)와 다른 축(켜고 끈다)이라 조금 띄운다 */
+.value-tradable-chip { margin-left: 8px; }
+.rec-traded-thin { color: #fbbf24; }
 .value-size-chip:focus-visible { outline: 2px solid var(--primary-start, #8b93ff); outline-offset: 1px; }
 .embedded-content {
   min-height: 400px;

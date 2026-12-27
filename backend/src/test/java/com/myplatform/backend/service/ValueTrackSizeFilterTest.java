@@ -171,8 +171,8 @@ class ValueTrackSizeFilterTest {
 
         RecommendationService mocked = mock(RecommendationService.class);
         RecommendationController controller = new RecommendationController(mocked, mock(JudgmentBoardService.class));
-        assertThat(controller.getValueTop10(5000).getStatusCode().value()).isEqualTo(400);
-        verify(mocked, never()).getValueTop10BySize(anyInt());
+        assertThat(controller.getValueTop10(5000, false).getStatusCode().value()).isEqualTo(400);
+        verify(mocked, never()).getValueTop10View(anyInt(), org.mockito.ArgumentMatchers.anyBoolean());
     }
 
     @Test
@@ -180,11 +180,11 @@ class ValueTrackSizeFilterTest {
     @SuppressWarnings("unchecked")
     void responseCarriesChoice() {
         RecommendationService mocked = mock(RecommendationService.class);
-        when(mocked.getValueTop10BySize(3000)).thenReturn(
+        when(mocked.getValueTop10View(3000, false)).thenReturn(
                 new RecommendationService.Top5Response(List.of(), "10:00 기준", true, Map.of()));
 
         Map<String, Object> body = (Map<String, Object>) new RecommendationController(mocked, mock(JudgmentBoardService.class))
-                .getValueTop10(3000).getBody();
+                .getValueTop10(3000, false).getBody();
 
         assertThat(body).containsEntry("minCapEok", 3000).containsEntry("dataAvailable", true)
                 .containsEntry("minCapChoicesEok", List.of(0, 3000, 10000));

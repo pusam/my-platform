@@ -123,7 +123,8 @@ describe('💎저평가 시가총액 크기 선택', () => {
   const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8')
   const newCtx = (over = {}) => ({
     valueTopLoading: false, valueTop10: [], valueTopUnavailable: false, valueTopDataTime: '', valueMinCapEok: 0,
-    refreshValueTop10: Comp.methods.refreshValueTop10, ...over
+    valueTradableOnly: false, valueTraded: { floor: null, basisDate: null, depth: null },
+    refreshValueTop10: Comp.methods.refreshValueTop10, reloadValueList: Comp.methods.reloadValueList, ...over
   })
 
   it('선택지는 전체 · 3천억 이상 · 1조 이상 — 기본은 전체', () => {
@@ -143,7 +144,7 @@ describe('💎저평가 시가총액 크기 선택', () => {
     expect(ctx.valueMinCapEok).toBe(10000)
     expect(ctx.valueTop10).toEqual([])               // 작은 회사 목록을 '1조 이상'이라며 보이지 않는다
     expect(ctx.valueTopDataTime).toBe('')
-    expect(recommendationAPI.getValueTop10).toHaveBeenCalledWith(10000)
+    expect(recommendationAPI.getValueTop10).toHaveBeenCalledWith(10000, false)
     await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
     expect(ctx.valueTop10).toEqual([{ stockCode: '005930' }])
     expect(ctx.valueTopLoading).toBe(false)
@@ -158,7 +159,7 @@ describe('💎저평가 시가총액 크기 선택', () => {
     recommendationAPI.getValueTop10.mockResolvedValue({ data: { dataAvailable: true, data: [] } })
     Comp.methods.selectValueSize.call(ctx, 5000)      // 선택지에 없다 → 전체(0)
     expect(ctx.valueMinCapEok).toBe(0)
-    expect(recommendationAPI.getValueTop10).toHaveBeenCalledWith(0)
+    expect(recommendationAPI.getValueTop10).toHaveBeenCalledWith(0, false)
   })
 
   it('재현 방지: 크기를 빠르게 바꾸면 늦게 온 이전 크기의 응답은 버린다', async () => {
@@ -204,6 +205,103 @@ describe('💎저평가 시가총액 크기 선택', () => {
     expect(Comp.methods.valueMultiplesLine({ valuePer: 6, valuePbr: 0.65, valueMarketCapEok: 150000 })).toBe('PER 6.0배 · PBR 0.65배 · 시총 15.0조')
     expect(Comp.methods.valueMultiplesLine({ valuePer: 0.5, valuePbr: 0.2, valueMarketCapEok: 682 })).toBe('PER 0.5배 · PBR 0.20배 · 시총 682억')
     expect(Comp.methods.valueMultiplesLine({ valuePer: 0.5, valuePbr: 0.2, valueMarketCapEok: null })).toBe('PER 0.5배 · PBR 0.20배')
+  })
+})
+
+/**
+ * 💎저평가 — 하루에 얼마나 거래되는지(2026-12-28).
+ * 재현(12/24 운영 순위): 전체 목록 상위 10 이 전부 20거래일 평균 거래대금 5억 원 미만이었다(대산F&B 하루 3,300만원) — 화면 가격으로 사고팔기
+ * 어려운 종목인데 카드는 그 말을 하지 않았고, 거래되는 종목만 볼 길도 없었다(상위 150 중 19종목, 첫 종목이 16위).
+ */
+describe('💎저평가 하루 거래대금 · 거래되는 종목만', () => {
+  const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8')
+  const traded = { floor: 5, basisDate: '2026-12-24', depth: 125 }
+  const newCtx = (over = {}) => ({
+    valueTopLoading: false, valueTop10: [], valueTopUnavailable: false, valueTopDataTime: '', valueMinCapEok: 0,
+    valueTradableOnly: false, valueTraded: { floor: null, basisDate: null, depth: null },
+    refreshValueTop10: Comp.methods.refreshValueTop10, reloadValueList: Comp.methods.reloadValueList, ...over
+  })
+  const settle = async () => { for (let i = 0; i < 4; i++) await Promise.resolve() }
+
+  it('카드에 하루 거래대금을 적고, 하한(5억)이 안 되면 거래 적음이라고 경고한다', () => {
+    expect(src).toContain('valueTradedLine(rec, valueTraded)')
+    const line = (v) => Comp.methods.valueTradedLine({ avgTradedValueEok: v }, traded)
+    expect(line(0.33)).toEqual({ text: '하루 거래 3,300만원 · 거래 적음', thin: true })
+    expect(line(4.96)).toEqual({ text: '하루 거래 4.96억 · 거래 적음', thin: true })
+    expect(line(5)).toEqual({ text: '하루 거래 5억', thin: false })
+    expect(line(908.92)).toEqual({ text: '하루 거래 909억', thin: false })
+  })
+
+  it('모르는 종목은 모른다고, 아직 재지 않았으면 줄을 만들지 않는다 — 0 으로 보이지 않는다', () => {
+    expect(Comp.methods.valueTradedLine({ avgTradedValueEok: null }, traded)).toEqual({ text: '하루 거래 확인 불가', thin: false })
+    expect(Comp.methods.valueTradedLine({ avgTradedValueEok: null }, { floor: 5, basisDate: null, depth: null })).toBeNull()
+  })
+
+  it("'거래되는 종목만'을 누르면 서버에 그 보기로 다시 묻고 이 브라우저에 기억한다", async () => {
+    recommendationAPI.getValueTop10.mockReset()
+    recommendationAPI.getValueTop10.mockResolvedValue({ data: {
+      dataAvailable: true, data: [{ stockCode: '005710', avgTradedValueEok: 5.35 }], dataTime: '12/28 09:10 기준',
+      minAvgTradedValueEok: 5, tradedBasisDate: '2026-12-24', tradedDepth: 125 } })
+    localStorage.removeItem('discover.valueTradableOnly')
+    expect(Comp.methods.resolveInitialValueTradable.call({})).toBe(false)      // 기본은 종전 목록 그대로
+    const ctx = newCtx({ valueTop10: [{ stockCode: '900001' }], valueTopDataTime: '옛 시각', valueMinCapEok: 3000 })
+
+    Comp.methods.toggleValueTradable.call(ctx)
+    expect(ctx.valueTradableOnly).toBe(true)
+    expect(ctx.valueTop10).toEqual([])                                         // 거래 안 되는 종목을 '거래되는 종목'이라며 보이지 않는다
+    expect(recommendationAPI.getValueTop10).toHaveBeenCalledWith(3000, true)
+    await settle()
+    expect(ctx.valueTop10).toHaveLength(1)
+    expect(ctx.valueTraded).toEqual(traded)
+    expect(localStorage.getItem('discover.valueTradableOnly')).toBe('1')
+    expect(Comp.methods.resolveInitialValueTradable.call({})).toBe(true)
+
+    Comp.methods.toggleValueTradable.call(ctx)                                 // 다시 누르면 전체로
+    expect(recommendationAPI.getValueTop10).toHaveBeenLastCalledWith(3000, false)
+    expect(localStorage.getItem('discover.valueTradableOnly')).toBe('0')
+    localStorage.removeItem('discover.valueTradableOnly')
+  })
+
+  it('재현 방지: 단추를 빠르게 두 번 누르면 늦게 온 이전 보기의 응답은 버린다', async () => {
+    recommendationAPI.getValueTop10.mockReset()
+    let resolveTradable
+    recommendationAPI.getValueTop10
+      .mockReturnValueOnce(new Promise((r) => { resolveTradable = r }))
+      .mockResolvedValueOnce({ data: { dataAvailable: true, data: [{ stockCode: 'FULL' }] } })
+    const ctx = newCtx()
+    Comp.methods.toggleValueTradable.call(ctx)
+    Comp.methods.toggleValueTradable.call(ctx)
+    await settle()
+    resolveTradable({ data: { dataAvailable: true, data: [{ stockCode: 'TRADED' }] } })
+    await settle()
+    expect(ctx.valueTop10).toEqual([{ stockCode: 'FULL' }])
+    localStorage.removeItem('discover.valueTradableOnly')
+  })
+
+  it('목록 위에 무엇이 5억이 안 되는지 센다 — 전체 보기에서 고를 이유를 말하고, 고른 뒤엔 어디까지 확인했는지 말한다', () => {
+    const note = (over) => Comp.computed.valueTradedNote.call({ valueTradableOnly: false, valueTraded: traded, valueTop10: [], ...over })
+    const items = [{ avgTradedValueEok: 0.33 }, { avgTradedValueEok: 1.47 }, { avgTradedValueEok: 8.03 }, { avgTradedValueEok: null }]
+    expect(note({ valueTop10: items })).toBe("하루 거래 = 20거래일 평균 거래대금(KRX, 12/24까지) · 이 목록 4종목 중 2종목은 5억 원이 안 돼 화면 가격으로 사고팔기 어려울 수 있습니다 — '거래되는 종목만'을 누르면 빼고 봅니다")
+    expect(note({ valueTop10: [{ avgTradedValueEok: 9 }] })).toBe('하루 거래 = 20거래일 평균 거래대금(KRX, 12/24까지)')
+    expect(note({ valueTradableOnly: true, valueTop10: items })).toBe('20거래일 평균 거래대금(KRX, 12/24까지)이 5억 원 이상인 종목만 · 순위 125위까지 확인 · 점수와 순서는 그대로입니다')
+    expect(note({ valueTraded: { floor: 5, basisDate: null, depth: null } })).toBeNull()
+    expect(src).toContain('v-if="valueTradedNote"')
+  })
+
+  it('서버가 하한을 껐으면(null) 단추를 감춘다 — 고를 기준이 없다', () => {
+    const show = (over) => Comp.computed.showValueTradable.call({ valueTradableOnly: false, valueTraded: traded, ...over })
+    expect(show({})).toBe(true)
+    expect(show({ valueTraded: { floor: null, basisDate: '2026-12-24', depth: 20 } })).toBe(false)
+    expect(show({ valueTraded: { floor: null, basisDate: null, depth: null } })).toBe(true)      // 아직 응답 전 — 단추 자리가 흔들리지 않게 보인다
+  })
+
+  it("빈 목록의 이유를 가른다 — 아직 못 쟀다 / 그런 종목이 없다", () => {
+    const empty = (over) => Comp.computed.valueTradableEmpty.call({ valueTradableOnly: true, valueTraded: traded, ...over })
+    expect(empty({})).toBe('하루 5억 원 이상 거래되는 종목이 없습니다')
+    expect(empty({ valueTraded: { floor: 5, basisDate: null, depth: null } })).toBe('하루 거래대금을 아직 재지 못했습니다')
+    expect(empty({ valueTradableOnly: false })).toBeNull()
+    expect(src.indexOf('v-else-if="valueTradableEmpty"')).toBeGreaterThan(src.indexOf('v-else-if="valueTopUnavailable"'))
+    expect(src.indexOf('v-else-if="valueTradableEmpty"')).toBeLessThan(src.indexOf('v-else-if="valueMinCapEok > 0"'))
   })
 })
 

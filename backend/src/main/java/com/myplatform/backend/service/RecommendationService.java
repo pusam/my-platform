@@ -70,6 +70,8 @@ public class RecommendationService {
     private final MarketCalendarService marketCalendar;
     // 거래대금 하한 재판정(2026-11-11) — DB 에서 되살린 목록에도 하한을 다시 건다.
     private final LiquidityFloorService liquidityFloorService;
+    // 저평가 목록 종목의 하루 평균 거래대금(2026-12-28) — 카드 표시와 '거래되는 종목만' 보기 전용. 점수·종합추천은 읽지 않는다.
+    private final ValueTradedValueService valueTradedValueService;
     // 시그널 적중률 추적 — phase 12 통합. ObjectProvider 로 안전 주입 (순환/누락 방어).
     private final org.springframework.beans.factory.ObjectProvider<SignalOutcomeService> signalOutcomeProvider;
     // 크론 dead-man switch — 08:00 발굴 리셋 성공 심박 기록(best-effort). null-safe(단위테스트 미주입 보존).
@@ -153,10 +155,12 @@ public class RecommendationService {
     private volatile LocalDateTime valueCacheTime = null;
     /** 저평가 목록의 시가총액 하한 선택지(억 원) — 0 = 전체(종전 목록). 화면 보기 전용(2026-11-19). */
     public static final List<Integer> VALUE_MIN_CAP_CHOICES_EOK = List.of(0, 3000, 10000);
-    /** 시가총액 하한을 건 저평가 목록의 캐시 — 하한(억 원)별로 따로. 전체(0)는 위 cachedValueTop10 그대로. */
-    private final Map<Integer, ValueSizedCache> valueSizedCache = new java.util.concurrent.ConcurrentHashMap<>();
+    /** 대상을 줄인 저평가 목록의 캐시 — 보기(하한 · 거래되는 종목만)별로 따로. 전체(0, 거래 무관)는 위 cachedValueTop10 그대로. */
+    private final Map<ValueView, ValueSizedCache> valueSizedCache = new java.util.concurrent.ConcurrentHashMap<>();
 
-    private record ValueSizedCache(List<RecommendationDto> items, LocalDateTime at) {}
+    private record ValueView(int minCapEok, boolean tradableOnly) {}
+    /** @param tradedBasis 거래되는 종목만 고른 목록이면 그때 쓴 거래대금의 기준일 — 새로 재면 캐시를 버린다 */
+    private record ValueSizedCache(List<RecommendationDto> items, LocalDateTime at, java.time.LocalDate tradedBasis) {}
     private volatile List<RecommendationDto> cachedGrowthTop10 = null;
     private volatile LocalDateTime growthCacheTime = null;
     private volatile List<RecommendationDto> cachedOversoldTop10 = null;
@@ -1178,7 +1182,7 @@ public class RecommendationService {
         boolean trading = isTradingHours(now);
         if (cachedValueTop10 != null && valueCacheTime != null
                 && valueCacheTime.isAfter(now.minusMinutes(CACHE_MINUTES))) {
-            return buildValueResponse(cachedValueTop10, valueCacheTime.format(TIME_FMT) + " 기준", trading);
+            return buildValueListResponse(0, cachedValueTop10, valueCacheTime.format(TIME_FMT) + " 기준", trading);
         }
         List<RecommendationDto> result;
         try {
@@ -1191,11 +1195,11 @@ public class RecommendationService {
             log.error("[저평가TOP10] 계산 실패: {}", e.getMessage(), e);
             // 폴백은 캐시 시각으로 라벨 — 옛 데이터에 현재 시각을 붙이지 않는다(§4c)
             if (cachedValueTop10 != null && valueCacheTime != null) {
-                return buildValueResponse(cachedValueTop10, valueCacheTime.format(TIME_FMT) + " 기준", trading);
+                return buildValueListResponse(0, cachedValueTop10, valueCacheTime.format(TIME_FMT) + " 기준", trading);
             }
             return Top5Response.unavailable();
         }
-        return buildValueResponse(result, now.format(TIME_FMT) + " 기준", trading);
+        return buildValueListResponse(0, result, now.format(TIME_FMT) + " 기준", trading);
     }
 
     /**
@@ -1207,27 +1211,54 @@ public class RecommendationService {
      * 하한을 건 목록에 넣지 않는다(얼마인지 모르는 것을 '이상'이라 하지 않는다 §4c). 선택지는 {@link #VALUE_MIN_CAP_CHOICES_EOK} 뿐.
      */
     public Top5Response getValueTop10BySize(int minCapEok) {
-        if (minCapEok <= 0) return getValueTop10();
+        return getValueTop10View(minCapEok, false);
+    }
+
+    /**
+     * 저평가 TOP 10 — 보기를 고른 목록. 시가총액 하한에 더해 <b>거래되는 종목만</b>(2026-12-28)을 고를 수 있다: 하루 평균 거래대금이
+     * 하한(매수 후보와 같은 5억 원) 이상으로 <b>확인된</b> 종목만 남긴다. 점수·순서·필터는 전체 목록과 같고 대상만 줄인다.
+     *
+     * <p>12/24 순위 상위 150종목 중 하루 5억 원 이상 거래되는 종목은 19개, 첫 종목이 16위였다 — 전체 목록 상위 10 은 전부 화면 가격으로 사고팔기
+     * 어려운 종목이다. 재지 않은 종목은 넣지 않는다(모르는 것을 '거래된다'고 하지 않는다 §4c). 거래대금을 아직 재지 못했으면 응답의
+     * {@code tradedBasisDate} 가 null 이다 — '조건에 맞는 종목 없음'과 구분한다.
+     */
+    public Top5Response getValueTop10View(int minCapEok, boolean tradableOnly) {
+        if (minCapEok <= 0 && !tradableOnly) return getValueTop10();
         if (!VALUE_MIN_CAP_CHOICES_EOK.contains(minCapEok)) {
             throw new IllegalArgumentException("minCapEok 는 " + VALUE_MIN_CAP_CHOICES_EOK + " 중 하나여야 한다: " + minCapEok);
         }
         LocalDateTime now = LocalDateTime.now();
         boolean trading = isTradingHours(now);
-        ValueSizedCache cached = valueSizedCache.get(minCapEok);
-        if (cached != null && cached.at().isAfter(now.minusMinutes(CACHE_MINUTES))) {
-            return buildValueResponse(cached.items(), cached.at().format(TIME_FMT) + " 기준", trading);
+        ValueView view = new ValueView(minCapEok, tradableOnly);
+        ValueTradedValueService.Coverage coverage = tradableOnly && valueTradedValueService != null
+                ? valueTradedValueService.coverage(minCapEok) : null;
+        java.time.LocalDate tradedBasis = coverage == null ? null : coverage.basisDate();
+        ValueSizedCache cached = valueSizedCache.get(view);
+        if (cached != null && cached.at().isAfter(now.minusMinutes(CACHE_MINUTES))
+                && java.util.Objects.equals(cached.tradedBasis(), tradedBasis)) {
+            return buildValueListResponse(minCapEok, cached.items(), cached.at().format(TIME_FMT) + " 기준", trading);
         }
         List<RecommendationDto> result;
         try {
-            result = calculateValueTop10For(BigDecimal.valueOf(minCapEok));
-            if (!result.isEmpty()) valueSizedCache.put(minCapEok, new ValueSizedCache(result, now));
+            result = calculateValueTop10For(minCapEok <= 0 ? null : BigDecimal.valueOf(minCapEok), tradableOnly);
+            if (!result.isEmpty()) valueSizedCache.put(view, new ValueSizedCache(result, now, tradedBasis));
         } catch (Exception e) {
-            log.error("[저평가TOP10] 계산 실패(시가총액 {}억 이상): {}", minCapEok, e.getMessage(), e);
+            log.error("[저평가TOP10] 계산 실패(시가총액 {}억 이상{}): {}", minCapEok, tradableOnly ? " · 거래되는 종목만" : "", e.getMessage(), e);
             // 폴백은 캐시 시각으로 라벨 — 옛 데이터에 현재 시각을 붙이지 않는다(§4c)
-            if (cached != null) return buildValueResponse(cached.items(), cached.at().format(TIME_FMT) + " 기준", trading);
+            if (cached != null) return buildValueListResponse(minCapEok, cached.items(), cached.at().format(TIME_FMT) + " 기준", trading);
             return Top5Response.unavailable();
         }
-        return buildValueResponse(result, now.format(TIME_FMT) + " 기준", trading);
+        return buildValueListResponse(minCapEok, result, now.format(TIME_FMT) + " 기준", trading);
+    }
+
+    /** 저평가 목록 응답 — 카드에 하루 평균 거래대금을 붙이고, 하한과 거래대금을 언제·어디까지 쟀는지를 같이 말한다. */
+    private Top5Response buildValueListResponse(int minCapEok, List<RecommendationDto> items, String dataTime, boolean realtime) {
+        Top5Response response = buildValueResponse(items, dataTime, realtime);
+        if (valueTradedValueService == null) return response;
+        for (RecommendationDto d : response.getItems()) d.setAvgTradedValueEok(valueTradedValueService.avgEok(d.getStockCode()));
+        response.applyLiquidity(liquidityFloorService == null ? null : liquidityFloorService.floorOrNull(), null);
+        response.applyTradedCoverage(valueTradedValueService.coverage(minCapEok));
+        return response;
     }
 
     private Top5Response buildValueResponse(List<RecommendationDto> items, String dataTime, boolean realtime) {
@@ -1296,12 +1327,26 @@ public class RecommendationService {
         return calculateValueTop10For(null);
     }
 
-    /** @param minCapEok 시가총액 하한(억 원). null 이면 전체(종전 목록). 하한이 있으면 시가총액을 모르는 종목도 뺀다. */
     private List<RecommendationDto> calculateValueTop10For(BigDecimal minCapEok) {
-        long t0 = System.currentTimeMillis();
-        List<StockFinancialData> all = loadSynthesizedFinancials("저평가TOP10");
-        java.util.Map<String, String> masterNames = masterNameMap();
+        return calculateValueTop10For(minCapEok, false);
+    }
 
+    /** 보기(시가총액 하한)마다의 순위 — 종목코드, 위험 공시 검사 전. 거래대금을 어느 종목부터 잴지 정하는 데 쓴다({@link ValueTradedValueService}). */
+    Map<Integer, List<String>> valueRankings() {
+        List<StockFinancialData> all = loadSynthesizedFinancials("저평가 순위");
+        Map<Integer, List<String>> out = new java.util.LinkedHashMap<>();
+        for (int minCap : VALUE_MIN_CAP_CHOICES_EOK) {
+            out.put(minCap, rankValueStocks(all, minCap <= 0 ? null : BigDecimal.valueOf(minCap), Map.of()).ranked().stream()
+                    .map(v -> v.stockCode).toList());
+        }
+        return out;
+    }
+
+    /** 저평가 순위 — 점수·순서·필터를 적용한 전부(위험 공시 검사 전)와 이익의 질·이익 급증으로 뺀 수. */
+    private record ValueRanking(List<ValueScoredStock> ranked, int distorted, int spiked) {}
+
+    /** 저평가 점수·필터·순서의 단일 출처. @param minCapEok 시가총액 하한(억 원). null 이면 전체. 하한이 있으면 시가총액을 모르는 종목도 뺀다. */
+    private ValueRanking rankValueStocks(List<StockFinancialData> all, BigDecimal minCapEok, java.util.Map<String, String> masterNames) {
         // 점수 산정 + 0점 초과만 필터
         List<ValueScoredStock> scored = new ArrayList<>();
         int distorted = 0;
@@ -1343,9 +1388,24 @@ public class RecommendationService {
             vs.tags = computeValueTags(fin);
             scored.add(vs);
         }
+        scored.sort(VALUE_ORDER);
+        return new ValueRanking(scored, distorted, spiked);
+    }
+
+    /**
+     * @param minCapEok    시가총액 하한(억 원). null 이면 전체(종전 목록)
+     * @param tradableOnly 하루 평균 거래대금이 하한 이상으로 확인된 종목만(2026-12-28) — 순위를 자르기 전에 뺀다
+     */
+    private List<RecommendationDto> calculateValueTop10For(BigDecimal minCapEok, boolean tradableOnly) {
+        long t0 = System.currentTimeMillis();
+        List<StockFinancialData> all = loadSynthesizedFinancials("저평가TOP10");
+        ValueRanking ranking = rankValueStocks(all, minCapEok, masterNameMap());
+        List<ValueScoredStock> scored = ranking.ranked();
+        if (tradableOnly && valueTradedValueService != null) {
+            scored = scored.stream().filter(v -> valueTradedValueService.isTradable(v.stockCode)).toList();
+        }
 
         // 순위 정렬 후 상위 30 만 리스크 검사 (DART 호출 부담 차단)
-        scored.sort(VALUE_ORDER);
         List<ValueScoredStock> shortlist = scored.stream().limit(30).collect(Collectors.toList());
         for (ValueScoredStock vs : shortlist) {
             try {
@@ -1360,8 +1420,8 @@ public class RecommendationService {
         List<ValueScoredStock> top = shortlist.stream().limit(10).collect(Collectors.toList());
 
         log.info("[저평가TOP10] 계산 완료 — {}건 후보(이익의 질 {}건·이익 급증 {}건 제외) → 상위 30 리스크검사 → top10 ({}ms){}",
-                scored.size(), distorted, spiked, System.currentTimeMillis() - t0,
-                minCapEok == null ? "" : " · 시가총액 " + minCapEok.toPlainString() + "억 이상만");
+                scored.size(), ranking.distorted(), ranking.spiked(), System.currentTimeMillis() - t0,
+                (minCapEok == null ? "" : " · 시가총액 " + minCapEok.toPlainString() + "억 이상만") + (tradableOnly ? " · 거래되는 종목만" : ""));
 
         return top.stream().map(vs -> RecommendationDto.builder()
                 .stockCode(vs.stockCode)
@@ -3496,7 +3556,7 @@ public class RecommendationService {
         private BigDecimal changeRate;
         private java.time.LocalDate changeRateBasisDate;
         private BigDecimal currentPrice;
-        // 종합추천 전용 — 20거래일 평균 거래대금(억 원, 소수 둘째 자리). 모르면 null(DB 스냅샷 복원 목록도 null)(2026-11-11).
+        // 20거래일 평균 거래대금(억 원, 소수 둘째 자리) — 종합추천(2026-11-11, DB 스냅샷 복원 목록은 null)과 저평가(2026-12-28). 모르면 null.
         private BigDecimal avgTradedValueEok;
         // 저평가 TOP 10 전용 — 4 항목 점수 분해 (UI 막대 그래프용). 종합 추천은 모두 null.
         private Integer valuePbrScore;             // 0~8
@@ -3550,6 +3610,15 @@ public class RecommendationService {
         private Double minAvgTradedValueEok;
         private Integer belowLiquidityFloorCount;
         private Integer candidateCount;
+
+        // 저평가 목록 전용(2026-12-28) — 거래대금을 언제 기준으로 순위 몇 위까지 쟀는가. 아직 재지 못했으면 둘 다 null.
+        private java.time.LocalDate tradedBasisDate;
+        private Integer tradedDepth;
+
+        void applyTradedCoverage(ValueTradedValueService.Coverage coverage) {
+            this.tradedBasisDate = coverage == null ? null : coverage.basisDate();
+            this.tradedDepth = coverage == null ? null : coverage.depth();
+        }
 
         public void applyLiquidity(Double floorEok, LiquidityStats stats) {
             this.minAvgTradedValueEok = floorEok;

@@ -224,6 +224,35 @@ export function valueMultiplesLine(rec) {
   return `PER ${per} · PBR ${pbr}` + (capPart ? ` · ${capPart}` : '')
 }
 
+/** 하루 평균 거래대금(억 원) → '3,300만원'·'4.96억'·'12.3억'·'909억'(2026-12-28). 작은 값이 '0억'으로 뭉개지지 않게 — 모르면 '-'. */
+export function tradedEokText(eok) {
+  if (eok == null || eok === '') return '-'
+  const n = Number(eok)
+  if (!Number.isFinite(n) || n < 0) return '-'
+  if (n < 1) return Math.round(n * 10000).toLocaleString('ko-KR') + '만원'
+  if (n >= 100) return eokLabel(n)
+  return n.toLocaleString('ko-KR', { maximumFractionDigits: n >= 10 ? 1 : 2 }) + '억'
+}
+
+/**
+ * 💎저평가 카드의 '하루 거래 3,300만원 · 거래 적음'(2026-12-28). 전체 목록 상위 10 이 전부 하루 5억 원도 거래되지 않는데(12/24) 카드엔 그 말이
+ * 없었다. traded = 서버가 말한 하한·기준일. 아직 재지 않았으면 null(줄을 만들지 않는다), 쟀는데 이 종목만 모르면 '확인 불가'.
+ */
+export function valueTradedLine(rec, traded) {
+  if (!traded?.basisDate) return null
+  const v = rec?.avgTradedValueEok
+  const text = tradedEokText(v)
+  if (text === '-') return { text: '하루 거래 확인 불가', thin: false }
+  const thin = isThinTraded(rec, traded)
+  return { text: `하루 거래 ${text}` + (thin ? ' · 거래 적음' : ''), thin }
+}
+
+/** 하루 평균 거래대금이 하한보다 적은 것이 확인됐는가 — 모르면 false(모르는 것을 '적다'고 하지 않는다). */
+export function isThinTraded(rec, traded) {
+  const v = rec?.avgTradedValueEok
+  return traded?.floor != null && v != null && v !== '' && Number(v) < Number(traded.floor)
+}
+
 /**
  * 억 원 → '1.2조'·'5,240억'(2026-11-19). 1조 이상은 조 단위(100조 미만은 소수 한 자리). 모르면(null·0·음수·숫자 아님) '-' —
  * 시가총액·거래대금처럼 0 이 값일 수 없는 칸에 쓴다(부호가 있는 값은 {@link signedEokLabel}).
