@@ -299,9 +299,9 @@ public class BuyChecklistService {
                     .label("종합 결론")
                     .passed(false)
                     .dataMissing(true)
-                    .value("데이터 부족")
+                    .value("판정 없음")
                     .threshold("BUY 이상")
-                    .note("종합 추천 스냅샷에 포함되지 않은 종목 — 판정 불가(다음 스냅샷까지 대기).")
+                    .note("최근 7일 동안 매수 후보에 든 적이 없는 종목 — 이 항목은 판정하지 않습니다.")
                     .dimension("MID")
                     .build();
         }

@@ -195,6 +195,9 @@ class StockConclusionServiceTest {
         // 종합추천 스냅샷은 컷(55점)을 넘은 상위 종목만 저장하고 7일 뒤 지운다 — 관심종목은 후보에 들어가지 않는다
         assertThat(result.getGuidance()).doesNotContain("관심종목");
         assertThat(result.getGuidance()).contains("55점").contains("7일");
+        // 후보에 든 적이 없다는 것뿐이다 — 저평가·주도주 목록에서 연 종목은 대부분 이 카드를 본다(2026-12-28)
+        assertThat(result.getHeadline()).contains("매수 후보에 든 적이 없는").doesNotContain("부족", "스냅샷");
+        assertThat(result.getGuidance()).contains("사지 말라는 뜻도 아닙니다").contains("저평가", "주도주");
     }
 
     // ================================================================

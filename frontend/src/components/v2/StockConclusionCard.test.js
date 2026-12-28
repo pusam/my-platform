@@ -331,15 +331,34 @@ describe('StockConclusionCard — F4 과거 스냅샷 표시(2026-09-17 감사)'
 // 2026-10-07 에코프로: 스냅샷이 아예 없는 종목인데 '⏳ 과거 스냅샷 — 현재 매수 권고가 아닙니다' 배너가 '스냅샷에 포함되지 않은
 // 종목' 안내와 함께 떴다 — 서버는 스냅샷이 없을 때도 currentlyValid=false(+dataAvailable=false)를 준다
 describe('StockConclusionCard — 스냅샷 없음', () => {
+  const none = { stockCode: '086520', stockName: '', level: 'WAIT',
+    headline: '최근 7일 동안 매수 후보에 든 적이 없는 종목입니다.',
+    guidance: '사라는 뜻도, 사지 말라는 뜻도 아닙니다.',
+    factors: [], dataAt: null, dataAvailable: false, currentlyValid: false }
+
   it('재현: 스냅샷이 없으면 과거 스냅샷 배너를 띄우지 않는다', async () => {
-    stubApi({ stockCode: '086520', stockName: '', level: 'WAIT',
-      headline: '종합 추천 스냅샷에 포함되지 않은 종목입니다 — 시그널 정보 부족.',
-      guidance: '종합추천 스냅샷은 55점 이상 상위 종목만 남기고 7일 뒤 지웁니다 — 이 종목은 최근 7일 안에 그 안에 든 적이 없습니다.',
-      factors: [], dataAt: null, dataAvailable: false, currentlyValid: false })
+    stubApi(none)
     const w = await mountCard()
-    expect(w.text()).toContain('스냅샷에 포함되지 않은')
+    expect(w.text()).toContain('매수 후보에 든 적이 없는')
     expect(w.find('.stale-banner').exists()).toBe(false)
     expect(w.text()).not.toContain('과거 스냅샷')
+  })
+
+  // 2026-12-28: 저평가·주도주 목록에서 연 종목은 대부분 매수 후보에 든 적이 없는데, 카드 맨 앞이 '⚪ 관망'이라 사지 말라는 판정처럼 읽혔다
+  it('재현: 판정이 없는 것을 관망이라 하지 않는다 — 스냅샷 기준 설명도 없다', async () => {
+    stubApi(none)
+    const w = await mountCard()
+    expect(w.find('.level-label').text()).toBe('판정 없음')
+    expect(w.text()).not.toContain('관망')
+    expect(w.find('.conclusion-card').classes()).toContain('level-none')
+    expect(w.find('.source-caption').exists()).toBe(false)
+  })
+
+  it('스냅샷이 있는 관망은 그대로 관망이다', async () => {
+    stubApi({ ...conclusionData, level: 'WAIT', dataAvailable: true })
+    const w = await mountCard()
+    expect(w.find('.level-label').text()).toBe('관망')
+    expect(w.find('.source-caption').exists()).toBe(true)
   })
 })
 

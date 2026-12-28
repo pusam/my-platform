@@ -22,7 +22,7 @@
           <span v-if="conclusion.staleReason" class="stale-reason">{{ conclusion.staleReason }}</span>
         </p>
         <p class="headline">{{ conclusion.headline }}</p>
-        <p class="source-caption" title="이 결론은 종합추천 스냅샷(전 종목 비교 랭킹, 5카테고리)을 기준으로 합니다. 상단 헤더의 '단기 트레이딩'·'중장기 펀더멘털' 점수와는 산출 기준·시점이 달라 결론이 다를 수 있습니다.">
+        <p v-if="!noVerdict" class="source-caption" title="이 결론은 종합추천 스냅샷(전 종목 비교 랭킹, 5카테고리)을 기준으로 합니다. 상단 헤더의 '단기 트레이딩'·'중장기 펀더멘털' 점수와는 산출 기준·시점이 달라 결론이 다를 수 있습니다.">
           ⓘ 종합추천 스냅샷 기준 — 상단 단기/중장기 점수와 산출 기준이 다릅니다
         </p>
         <p v-if="catalyst" class="catalyst-line" :class="'cat-' + catalyst.direction.toLowerCase()">
@@ -287,7 +287,11 @@ const accuracyClass = computed(() => {
   return 'acc-low';
 });
 
+/** 판정 없음 — 매수 후보 스냅샷에 든 적이 없는 종목(서버 dataAvailable=false). '관망'(사지 말고 지켜보라)과 다르다(2026-12-28). */
+const noVerdict = computed(() => conclusion.value?.dataAvailable === false);
+
 const levelLabel = computed(() => {
+  if (noVerdict.value) return '판정 없음';
   switch (conclusion.value?.level) {
     case 'STRONG_BUY': return '강력 매수';
     case 'BUY': return '매수';
@@ -300,6 +304,7 @@ const levelLabel = computed(() => {
 // 한국 관례(매수=빨강 계열)로 통일 — 🔴강력매수 > 🟠매수 > 🟡보유 > ⚪관망 열 스케일.
 // 진입 위치의 🔴(과열)/🟢(눌림)는 위험/안전 '상태' 표기라 별개 (라벨로 구분됨).
 const levelIcon = computed(() => {
+  if (noVerdict.value) return '➖';
   switch (conclusion.value?.level) {
     case 'STRONG_BUY': return '🔴';
     case 'BUY': return '🟠';
@@ -309,7 +314,7 @@ const levelIcon = computed(() => {
   }
 });
 
-const levelClass = computed(() => 'level-' + (conclusion.value?.level || 'wait').toLowerCase().replace('_', '-'));
+const levelClass = computed(() => noVerdict.value ? 'level-none' : 'level-' + (conclusion.value?.level || 'wait').toLowerCase().replace('_', '-'));
 
 // 점수 표시 — 음수(-1)는 "데이터 없음(NA)" 의미이므로 "—" 로 표기 (밸류/성장성 등 LONG factor).
 const displayScore = (score) => (score == null || score < 0 ? '—' : score);
@@ -381,6 +386,7 @@ const openChecklist = () => { showChecklist.value = true; };
 .level-strong-buy { border-left-color: var(--signal-strong-buy, #ef4444); background: rgba(239, 68, 68, 0.12); }
 .level-buy        { border-left-color: var(--signal-buy, #f87171); background: rgba(248, 113, 113, 0.10); }
 .level-hold       { border-left-color: #eab308; background: rgba(234, 179, 8, 0.10); }
+.level-none       { border-left-color: rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.04); }
 .level-wait       { border-left-color: var(--text-muted, #9494bd);    background: rgba(120, 120, 120, 0.10); }
 
 .conclusion-main {
