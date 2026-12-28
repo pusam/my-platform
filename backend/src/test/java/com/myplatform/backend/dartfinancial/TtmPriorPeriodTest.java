@@ -143,4 +143,36 @@ class TtmPriorPeriodTest {
         assertThat(DartQuarterly.ttm(reports, TODAY)[1]).isEqualByComparingTo("1380.98");
         assertThat(controlling(reports)).isEqualByComparingTo("1631.05");
     }
+
+    @Test
+    @DisplayName("재현(멕아이씨에스) — 비교 칸의 지배주주 순이익만 부호가 뒤집혀 있으면 작년 보고서 값을 뺀다: 26.51 − 25.88 + 29.36 = 29.99억(네이버 31)")
+    void flippedSignInTheComparativeControllingColumn() {
+        List<DartControllingFinancial> reports = List.of(
+                report(2025, "11014", "CFS", of("80.58", "-30.51", "-30.40", "-29.36"), null),
+                report(2025, "11011", "CFS", of("112.88", "-27.87", "-27.04", "-25.88"), null),
+                report(2026, "11014", "CFS", of("119.68", "12.07", "28.36", "26.51"), of("80.58", "-30.51", "-30.40", "29.36")));
+
+        assertThat(controlling(reports)).as("흑자 회사가 순손실 −28.73억·PER −8.9 로 보였다").isEqualByComparingTo("29.99");
+    }
+
+    @Test
+    @DisplayName("부호가 다르다고 모두 오기는 아니다 — 작년 보고서도 그렇게 적었거나, 크기가 다르거나, 비교 칸이 전체 순이익과 맞으면 비교 칸 그대로")
+    void otherSignDifferencesAreKept() {
+        // 지배주주는 흑자·비지배까지 합치면 적자인 회사 — 작년 보고서와 같다
+        assertThat(controlling(List.of(
+                report(2025, "11014", "CFS", of("100", "5", "-20", "29.36"), null),
+                report(2025, "11011", "CFS", of("140", "6", "-25", "35"), null),
+                report(2026, "11014", "CFS", of("110", "7", "10", "20"), of("100", "5", "-20", "29.36"))))).isEqualByComparingTo("25.64");
+        // 다시 적은 값(크기가 다르다)
+        assertThat(controlling(List.of(
+                report(2025, "11014", "CFS", of("100", "5", "-20", "-12"), null),
+                report(2025, "11011", "CFS", of("140", "6", "-25", "-15"), null),
+                report(2026, "11014", "CFS", of("110", "7", "10", "20"), of("100", "5", "-20", "29.36"))))).isEqualByComparingTo("-24.36");
+        // 아이톡시 — 뒤집힌 쪽이 작년 보고서다(영업적자 50억에 순이익 +61.77억). 비교 칸은 전체 순이익과 부호가 맞는다
+        assertThat(controlling(List.of(
+                report(2025, "11014", "OFS", of("94.34", "-50.34", "61.77", "61.77"), null),
+                report(2025, "11011", "OFS", of("157.04", "-49.26", "-72.84", "-72.84"), null),
+                report(2026, "11014", "OFS", of("11.18", "-13.00", "-10.76", "-10.76"), of("94.34", "-50.34", "-61.77", "-61.77")))))
+                .isEqualByComparingTo("-21.83");
+    }
 }

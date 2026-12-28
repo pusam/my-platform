@@ -378,7 +378,7 @@ public final class ControllingEarnings {
             Report annual = find(reports, latest.key().priorAnnual());
             Report priorYear = find(reports, latest.key().priorYear());
             BigDecimal subtract = switch (priorPeriod(latest, annual, priorYear)) {
-                case COMPARATIVE -> latest.ctrlNetIncomePrev();
+                case COMPARATIVE -> comparativeControlling(latest, priorYear);
                 case PRIOR_YEAR_REPORT -> priorYear.ctrlNetIncome();
                 case UNKNOWN -> null;
             };
@@ -414,6 +414,24 @@ public final class ControllingEarnings {
         }
         return priorYear != null && annual.fsDiv().equals(priorYear.fsDiv()) && latest.comparative().sameAs(priorYear.totals())
                 ? PriorPeriod.PRIOR_YEAR_REPORT : PriorPeriod.UNKNOWN;
+    }
+
+    /**
+     * 비교 칸의 지배주주 순이익 — 회사가 <b>부호를 거꾸로 적은</b> 칸이면 작년 보고서의 값(2026-12-28, §4c.67). 멕아이씨에스는 작년 3분기 누적
+     * −29.36억을 올해 보고서의 비교 칸에 +29.36억으로 적어, 최근 4분기가 흑자 30억인데 적자 29억(PER −8.9)이 됐다. HJ중공업 반기보고서도 같다.
+     * 반대 방향이면 이익이 부풀어 '싼 종목' 맨 위에 선다.
+     *
+     * <p>오기로 보는 조건은 셋 다: 작년 보고서의 값과 크기가 같고 부호만 반대 · 비교 칸의 전체 순이익과 부호가 반대 · 작년 보고서 값은 그 부호와 맞는다.
+     * 뒤집힌 쪽이 작년 보고서인 회사(아이톡시)와 비지배지분 탓에 실제로 부호가 다른 회사는 여기에 걸리지 않는다.
+     */
+    private static BigDecimal comparativeControlling(Report latest, Report priorYear) {
+        BigDecimal written = latest.ctrlNetIncomePrev();
+        BigDecimal reported = priorYear == null ? null : priorYear.ctrlNetIncome();
+        BigDecimal total = latest.comparative().netIncome();
+        if (written == null || reported == null || total == null) return written;
+        boolean flipped = written.signum() * reported.signum() < 0 && Boolean.TRUE.equals(same(written, reported.negate()))
+                && total.signum() == reported.signum();
+        return flipped ? reported : written;
     }
 
     /** 두 금액이 같은가 — 1% 또는 1억원 안(끝자리 정정). 한쪽이라도 모르면 null. */
