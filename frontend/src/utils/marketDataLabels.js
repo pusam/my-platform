@@ -233,7 +233,12 @@ export function valueMultiplesLine(rec, dividend) {
 export function valueDividendNote(dividend) {
   const iso = dividend?.basisDate
   if (typeof iso !== 'string' || !Object.keys(dividend.yieldPct || {}).length) return ''
-  return `배당은 최근 1년 배당 ÷ ${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))} 종가(네이버 증권)`
+  return `배당은 최근 1년 배당 ÷ ${shortDay(iso)} 종가(네이버 증권)`
+}
+
+/** '2027-01-08' → '1/8'. */
+function shortDay(iso) {
+  return `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`
 }
 
 /** 분기 말일 → 그 석 달 '7~9월' — 결산월이 회사마다 달라 '3분기'라 하지 않는다. 못 읽으면 null. */
@@ -252,8 +257,8 @@ export function quarterResultParts(stockCode, quarters) {
   const q = quarters?.byCode?.[stockCode]
   const period = quarterMonths(q?.periodEnd)
   if (!period) return null
-  // 정기보고서보다 먼저 회사가 발표한 값(2026-12-29)
-  const months = q.preliminaryOn ? `${period}(잠정)` : period
+  // 정기보고서보다 먼저 회사가 발표한 값 — 언제 나온 소식인지 발표일을 같이(2026-12-29)
+  const months = q.preliminaryOn ? `${period}(${shortDay(q.preliminaryOn)} 잠정)` : period
   const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
   const operating = num(q.operatingProfitEok)
   const net = num(q.netIncomeEok)
@@ -287,7 +292,7 @@ export function quarterResultParts(stockCode, quarters) {
 
 /**
  * 목록 아래 한 줄 — 분기 이익을 무엇과 견준 값인지. 못 읽었으면 그렇게 말하고, 보이는 값이 없으면 빈 문자열.
- * '(잠정)'이 하나라도 보이면 그 뜻도 적는다(2026-12-29).
+ * '1/8 잠정'이 하나라도 보이면 그 뜻도 적는다(2026-12-29).
  */
 export function quarterResultNote(quarters) {
   if (!quarters) return ''
@@ -295,7 +300,7 @@ export function quarterResultNote(quarters) {
   const shown = Object.values(quarters.byCode || {})
   if (!shown.length) return ''
   return '분기 이익은 최근 분기를 1년 전 같은 분기와 견준 값(공시)'
-    + (shown.some((q) => q?.preliminaryOn) ? ' · (잠정)은 회사가 보고서보다 먼저 발표한 값이라 바뀔 수 있습니다' : '')
+    + (shown.some((q) => q?.preliminaryOn) ? ' · 잠정은 그 날짜에 회사가 보고서보다 먼저 발표한 값이라 바뀔 수 있습니다' : '')
 }
 
 /** 하루 평균 거래대금(억 원) → '3,300만원'·'4.96억'·'12.3억'·'909억'(2026-12-28). 작은 값이 '0억'으로 뭉개지지 않게 — 모르면 '-'. */
