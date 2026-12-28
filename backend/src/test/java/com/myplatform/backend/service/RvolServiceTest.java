@@ -19,6 +19,29 @@ class RvolServiceTest {
 
     private static final LocalDate TODAY = LocalDate.of(2026, 7, 7);
 
+    /** 쌓인 스냅샷(rvol_at_signal)과 이어지려면 분자의 정의가 그대로여야 한다 — 시세의 누적 거래대금은 2026-12-28 부터 실측이다. */
+    @Test
+    void todayValue_keepsPriceTimesVolume_evenWhenQuoteCarriesMeasuredValue() {
+        com.myplatform.backend.dto.StockPriceDto quote = new com.myplatform.backend.dto.StockPriceDto();
+        quote.setStockCode("005930");
+        quote.setCurrentPrice(new BigDecimal("10000"));
+        quote.setVolume(new BigDecimal("3200000"));                         // 현재가 × 거래량 = 320억
+        quote.setAccumulatedTradingValue(new BigDecimal("30400000000"));    // 실측 304억(평균가 9,500원)
+        StockPriceService prices = org.mockito.Mockito.mock(StockPriceService.class);
+        org.mockito.Mockito.when(prices.getStockPricesFromCacheOnly(List.of("005930"))).thenReturn(java.util.Map.of("005930", quote));
+        List<StockPriceHistory> bars = new ArrayList<>();
+        for (int i = 1; i <= 25; i++) {
+            bars.add(StockPriceHistory.builder().stockCode("005930").tradeDate(LocalDate.now().minusDays(i))
+                    .closePrice(new BigDecimal("10000")).volume(new BigDecimal("1000000")).build());   // 하루 100억
+        }
+        com.myplatform.backend.repository.StockPriceHistoryRepository history =
+                org.mockito.Mockito.mock(com.myplatform.backend.repository.StockPriceHistoryRepository.class);
+        org.mockito.Mockito.when(history.findByStockCodeOrderByTradeDateDesc(
+                org.mockito.ArgumentMatchers.eq("005930"), org.mockito.ArgumentMatchers.any())).thenReturn(bars);
+
+        assertThat(new RvolService(history, prices).getRvolQuiet("005930")).isEqualByComparingTo("3.20");
+    }
+
     private static List<BigDecimal> flatValues(int n, long each) {
         List<BigDecimal> v = new ArrayList<>();
         for (int i = 0; i < n; i++) v.add(BigDecimal.valueOf(each));

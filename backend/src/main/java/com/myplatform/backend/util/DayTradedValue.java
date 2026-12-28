@@ -29,7 +29,14 @@ public final class DayTradedValue {
 
     /** 누적 거래대금 — KIS 실측이 쓸 만하면 그것, 아니면 현재가 × 거래량 추정, 둘 다 못 하면 null. */
     public static BigDecimal measuredOrEstimate(BigDecimal tradedValue, BigDecimal volume, BigDecimal price) {
-        if (averagePrice(tradedValue, volume, price) != null) return tradedValue;
+        return averagePrice(tradedValue, volume, price) != null ? tradedValue : estimate(volume, price);
+    }
+
+    /**
+     * 현재가 × 거래량 추정 — 실측이 있어도 <b>종전 정의를 지켜야 하는 곳</b>이 쓴다: 봇 스캘핑의 200억 잣대(봇 규칙은 사용자 결정으로만
+     * 바꾼다)와 RVOL(쌓인 스냅샷 {@code signal_outcome.rvol_at_signal} 과 이어져야 한다). 하나라도 없으면 null.
+     */
+    public static BigDecimal estimate(BigDecimal volume, BigDecimal price) {
         return positive(price) && positive(volume) ? price.multiply(volume) : null;
     }
 

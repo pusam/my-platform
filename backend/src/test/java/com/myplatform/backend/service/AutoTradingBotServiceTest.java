@@ -1346,4 +1346,40 @@ class AutoTradingBotServiceTest {
             verify(virtualTradeService).sell(eq(code), eq(new BigDecimal("71000")), eq(10), eq("REGULAR_SESSION_CLOSE"));
         }
     }
+
+    /** 시세의 누적 거래대금이 '현재가 × 거래량'에서 KIS 실측(하루 평균가 × 거래량)으로 바뀌어도(2026-12-28) 봇의 200억 잣대는 종전 정의 그대로다. */
+    @Nested
+    @DisplayName("스캘핑 진입의 거래대금 잣대")
+    class ScalpingTradingValue {
+
+        private String failReason(String price, String volume, String measured) {
+            StockPriceDto p = new StockPriceDto();
+            p.setStockCode("005930");
+            p.setCurrentPrice(new BigDecimal(price));
+            p.setOpenPrice(new BigDecimal(price).multiply(new BigDecimal("0.95")));
+            p.setHighPrice(new BigDecimal(price).multiply(new BigDecimal("1.01")));
+            p.setLowPrice(new BigDecimal(price).multiply(new BigDecimal("0.94")));
+            p.setChangeRate(new BigDecimal("5"));
+            p.setVolume(new BigDecimal(volume));
+            p.setAccumulatedTradingValue(measured == null ? null : new BigDecimal(measured));
+            when(stockPriceService.getStockPrice("005930")).thenReturn(p);
+            InvestorSurgeDto surge = InvestorSurgeDto.builder().stockCode("005930").stockName("종목")
+                    .netBuyAmount(new BigDecimal("50")).build();
+            Object result = org.springframework.test.util.ReflectionTestUtils.invokeMethod(botService, "checkScalpingEntry", surge);
+            return (String) org.springframework.test.util.ReflectionTestUtils.getField(result, "reason");
+        }
+
+        @Test
+        @DisplayName("재현: 오르는 종목은 평균가가 현재가보다 낮다 — 실측 197.9억이어도 현재가 × 거래량(204억)으로 재던 종전대로 통과한다")
+        void risingStockPassesAsBefore() {
+            assertThat(failReason("10000", "2040000", "19790000000")).isNotEqualTo("거래대금/거래량 부족");
+        }
+
+        @Test
+        @DisplayName("현재가 × 거래량이 200억 이하면 실측이 200억을 넘어도 종전대로 걸러진다")
+        void fallingStockIsRejectedAsBefore() {
+            assertThat(failReason("10000", "1960000", "20200000000")).isEqualTo("거래대금/거래량 부족");
+            assertThat(failReason("10000", "1960000", null)).isEqualTo("거래대금/거래량 부족");
+        }
+    }
 }

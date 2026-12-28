@@ -280,8 +280,9 @@ public class JudgmentBoardService {
             log.warn("[JudgmentBoard] 재료 배지 조회 실패(생략): {}", e.getMessage());
         }
 
+        Map<String, StockPriceDto> priceByCode = Map.of();
         try {   // 거래대금: 시세 cache-only(단일경로)
-            Map<String, StockPriceDto> priceByCode = stockPriceService.getStockPricesFromCacheOnly(codes);
+            priceByCode = stockPriceService.getStockPricesFromCacheOnly(codes);
             applyTradingValue(rows, priceByCode);
         } catch (Exception e) {
             log.warn("[JudgmentBoard] 거래대금 조립 실패(생략): {}", e.getMessage());
@@ -294,12 +295,11 @@ public class JudgmentBoardService {
             log.warn("[JudgmentBoard] 신호 이력 집계 실패(생략): {}", e.getMessage());
         }
 
-        try {   // RVOL(V41 ② 참고): 위에서 조립된 거래대금(같은 시세 스냅샷)을 분자로 재사용 — 이중 조회 없음.
+        try {   // RVOL(V41 ② 참고): 위에서 받은 시세를 분자로 재사용 — 이중 조회 없음. 정의는 스냅샷과 같다(RvolService.todayValue).
             Map<String, BigDecimal> todayValueByCode = new LinkedHashMap<>();
-            for (Row r : rows) {
-                if (r.getStockCode() != null && r.getTradingValue() != null) {
-                    todayValueByCode.put(r.getStockCode(), r.getTradingValue());
-                }
+            for (String code : codes) {
+                BigDecimal today = RvolService.todayValue(priceByCode.get(code));
+                if (today != null) todayValueByCode.put(code, today);
             }
             applyRvol(rows, rvolService.getRvolBulk(todayValueByCode));
         } catch (Exception e) {

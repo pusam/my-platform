@@ -3,6 +3,7 @@ package com.myplatform.backend.service;
 import com.myplatform.backend.dto.StockPriceDto;
 import com.myplatform.backend.entity.StockPriceHistory;
 import com.myplatform.backend.repository.StockPriceHistoryRepository;
+import com.myplatform.backend.util.DayTradedValue;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
@@ -19,7 +20,7 @@ import java.util.Map;
 /**
  * RVOL(Relative Volume) = 당일 거래대금 ÷ 직전 20거래일 평균 거래대금 — <b>표시·스냅샷 전용, 산식 미편입</b>.
  *
- * <p>분자(당일)는 시세 캐시의 누적거래대금(또는 현재가×거래량 폴백 — {@link JudgmentBoardService#resolveTradingValue}),
+ * <p>분자(당일)는 시세 캐시의 현재가×거래량({@link #todayValue} — 시세의 누적 거래대금이 2026-12-28 부터 실측이지만 여기는 종전 정의 그대로),
  * 분모는 {@code stock_price_history} 20거래일의 종가×거래량 근사. 히스토리에 거래대금 컬럼이 없어 근사다.
  *
  * <p>⚠ <b>크게 나온다</b>(2026-12-28 실측): 분자는 KRX+NXT 통합 시세, 분모는 KRX 만의 일봉이다. 142종목에서 통합 거래량은 KRX 의 보통 1.20배,
@@ -50,7 +51,7 @@ public class RvolService {
         if (stockCode == null) return null;
         try {
             Map<String, StockPriceDto> quotes = stockPriceService.getStockPricesFromCacheOnly(List.of(stockCode));
-            BigDecimal todayValue = JudgmentBoardService.resolveTradingValue(quotes.get(stockCode));
+            BigDecimal todayValue = todayValue(quotes.get(stockCode));
             if (todayValue == null) return null;
             List<StockPriceHistory> rows = historyRepository.findByStockCodeOrderByTradeDateDesc(
                     stockCode, PageRequest.of(0, RVOL_WINDOW_DAYS + 5));
@@ -61,9 +62,14 @@ public class RvolService {
         }
     }
 
+    /** 분자 — 현재가 × 거래량. 스냅샷과 보드가 같은 정의를 쓴다. 시세가 없거나 하나라도 모르면 null. */
+    static BigDecimal todayValue(StockPriceDto quote) {
+        return quote == null ? null : DayTradedValue.estimate(quote.getVolume(), quote.getCurrentPrice());
+    }
+
     /**
-     * 여러 종목 벌크 RVOL — 종합판단 보드용. 분자는 보드가 이미 조립한 거래대금
-     * (같은 시세 스냅샷 재사용 — 이중 조회 방지)을 그대로 받는다. 산출 불가 종목은 결과에서 생략.
+     * 여러 종목 벌크 RVOL — 종합판단 보드용. 분자({@link #todayValue})는 보드가 이미 받은 시세로 만들어 넘긴다
+     * (같은 시세 스냅샷 재사용 — 이중 조회 방지). 산출 불가 종목은 결과에서 생략.
      */
     public Map<String, BigDecimal> getRvolBulk(Map<String, BigDecimal> todayValueByCode) {
         Map<String, BigDecimal> out = new LinkedHashMap<>();

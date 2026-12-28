@@ -2036,7 +2036,8 @@ public class AutoTradingBotService {
             BigDecimal openPrice = priceDto.getOpenPrice();
 
             // ===== 거래대금/거래량 기본 필터 (유동성 확인) =====
-            BigDecimal tradingValue = priceDto.getAccumulatedTradingValue();
+            // 종전 정의(현재가 × 거래량) 그대로 — 시세의 누적 거래대금은 2026-12-28 부터 실측이라 그대로 읽으면 봇 규칙이 말없이 바뀐다
+            BigDecimal tradingValue = com.myplatform.backend.util.DayTradedValue.estimate(priceDto.getVolume(), currentPrice);
             boolean tradingValueOk = tradingValue != null
                     && tradingValue.compareTo(new BigDecimal(MIN_TRADING_VALUE)) > 0;
 
