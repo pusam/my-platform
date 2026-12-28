@@ -82,29 +82,82 @@ class StockMessageHonestyTest {
         assertThat(sentMessage()).contains("1,234원</b>\n⚠️ " + NOTE + "\n🎯 AI 점수");
     }
 
-    @Test
-    @DisplayName("재현: 월요일 어닝 서프라이즈는 어느 분기를 직전 분기와 견준 값인지, 위험 공시가 있는지 말한다")
-    void earningSurpriseNamesTheQuarter() {
+    /** 월요일 08:00 실적 알림 — '지난번 뒤'의 시작일을 받는다. */
+    private EarningSurpriseService earningService(EarningSurpriseDto... found) {
         EarningSurpriseService service = mock(EarningSurpriseService.class, CALLS_REAL_METHODS);
         ReflectionTestUtils.setField(service, "telegramService", telegram);
         ReflectionTestUtils.setField(service, "riskManagementService", risk);
         ReflectionTestUtils.setField(service, "tradedValueService", traded);
-        when(traded.tradingNote("032580")).thenReturn(THIN);
         when(risk.recentRiskNote(anyString(), anyString())).thenReturn(null);
-        when(risk.recentRiskNote("032580", "피델릭스")).thenReturn(NOTE);
-        doReturn(List.of(
-                EarningSurpriseDto.builder().stockCode("032580").stockName("피델릭스").surpriseType(EarningSurpriseDto.SurpriseType.POSITIVE)
-                        .summary("영업이익 45.0% 증가 (100억 → 145억)").revenueChangeRate(new BigDecimal("12.0"))
-                        .latestReportDate(LocalDate.of(2026, 9, 30)).previousReportDate(LocalDate.of(2026, 6, 30)).build(),
-                EarningSurpriseDto.builder().stockCode("001720").stockName("신영증권").surpriseType(EarningSurpriseDto.SurpriseType.TURNAROUND)
-                        .summary("영업이익 적자→흑자 전환! (-3억 → 5억)").build()))
-                .when(service).detectEarningSurprises();
+        doReturn(List.of(found)).when(service).detectEarningSurprises();
+        return service;
+    }
 
-        service.sendEarningSurpriseAlert();
+    private static EarningSurpriseDto.EarningSurpriseDtoBuilder earning(String code, String name, String before, String now, String yearAgo) {
+        return EarningSurpriseDto.builder().stockCode(code).stockName(name).surpriseType(EarningSurpriseDto.SurpriseType.POSITIVE)
+                .previousOperatingProfit(new BigDecimal(before)).latestOperatingProfit(new BigDecimal(now))
+                .yearAgoOperatingProfit(yearAgo == null ? null : new BigDecimal(yearAgo)).operatingProfitChangeRate(new BigDecimal("50"))
+                .latestReportDate(LocalDate.of(2026, 9, 30)).previousReportDate(LocalDate.of(2026, 6, 30))
+                .latestCollectedOn(LocalDate.of(2026, 12, 24));
+    }
+
+    @Test
+    @DisplayName("재현: 월요일 실적 알림은 어느 분기인지, 작년 같은 분기는 얼마였는지, 위험 공시가 있는지 말한다")
+    void earningSurpriseNamesTheQuarter() {
+        EarningSurpriseService service = earningService(
+                earning("032580", "피델릭스", "100", "145", "120").latestRevenue(new BigDecimal("1200")).revenueChangeRate(new BigDecimal("12.0")).build(),
+                earning("003610", "F&F방림", "-9.31", "16.4", null).surpriseType(EarningSurpriseDto.SurpriseType.TURNAROUND).build());
+        when(traded.tradingNote("032580")).thenReturn(THIN);
+        when(risk.recentRiskNote("032580", "피델릭스")).thenReturn(NOTE);
+
+        service.sendEarningSurpriseAlert(LocalDate.of(2026, 12, 21));
 
         String m = sentMessage();
-        assertThat(m).contains("(032580)\n⚠️ " + THIN + "\n⚠️ " + NOTE + "\n   영업이익 45.0% 증가 (100억 → 145억)\n   2026.09 분기 · 직전 분기(2026.06) 대비\n   매출 변화: +12.0%");
-        assertThat(m).contains("(001720)\n   영업이익 적자→흑자 전환! (-3억 → 5억)\n\n");   // 분기를 모르면 적지 않는다
+        assertThat(m).startsWith("<b>\uD83C\uDFAF 새 분기 실적 — 이익이 크게 는 종목 2곳</b>\n12/21 뒤에 들어온 실적만 · 이익이 많이 는 순\n");
+        assertThat(m).contains("<b>1. 피델릭스</b> (032580)\n⚠️ " + THIN + "\n⚠️ " + NOTE
+                + "\n   영업이익 145억 — 직전 분기 100억, 작년 같은 분기 120억\n   매출 1,200억 (직전 분기보다 +12.0%)\n   2026.09 분기\n");
+        assertThat(m).contains("<b>2. F&amp;F방림</b> (003610) 흑자 전환\n   영업이익 16억 — 직전 분기 -9.3억\n   2026.09 분기\n");
+    }
+
+    /** 재현(운영): 11/30 부터 12/28 까지 다섯 번의 월요일에 같은 10종목이 같은 순서로 나갔다 — 다음 분기 보고서가 나오는 4월까지 그럴 참이었다. */
+    @Test
+    @DisplayName("재현: 지난 월요일 뒤에 들어온 실적만 — 없으면 보내지 않는다")
+    void earningSurpriseSendsOnlyNewResults() {
+        EarningSurpriseDto old = earning("192650", "드림텍", "1.05", "135.16", "105.55").latestCollectedOn(LocalDate.of(2026, 11, 17)).build();
+        EarningSurpriseDto unknown = earning("006840", "AK홀딩스", "1", "619", "300").latestCollectedOn(null).build();
+        LocalDate since = LocalDate.of(2026, 12, 21);
+
+        earningService(old, unknown).sendEarningSurpriseAlert(since);
+        verify(telegram, org.mockito.Mockito.never()).sendMessage(anyString());
+
+        earningService(old, unknown, earning("018500", "동원금속", "144", "352", "85").latestCollectedOn(since).build()).sendEarningSurpriseAlert(since);
+        assertThat(sentMessage()).contains("동원금속").doesNotContain("드림텍").doesNotContain("AK홀딩스");
+    }
+
+    @Test
+    @DisplayName("재현: 직전 분기 이익이 0 에 가까운 회사(+12,772%)가 맨 위에 서지 않는다 — 늘어난 금액 순, 거래정지 종목은 뺀다")
+    void earningSurpriseOrdersByTheIncrease() {
+        EarningSurpriseService service = earningService(
+                earning("192650", "드림텍", "1.05", "135.16", "105.55").operatingProfitChangeRate(new BigDecimal("12772")).build(),
+                earning("000660", "SK하이닉스", "605426", "833338", "113834").operatingProfitChangeRate(new BigDecimal("37")).build(),
+                earning("011200", "HMM", "3541", "13946", "2968").build());
+        StockStatusService status = mock(StockStatusService.class);
+        when(status.isActive(anyString())).thenReturn(true);
+        when(status.isActive("011200")).thenReturn(false);
+        ReflectionTestUtils.setField(service, "stockStatusService", status);
+
+        service.sendEarningSurpriseAlert(LocalDate.of(2026, 12, 21));
+
+        assertThat(sentMessage()).contains("종목 2곳").contains("1. SK하이닉스").contains("2. 드림텍").doesNotContain("HMM");
+    }
+
+    @Test
+    @DisplayName("지난 월요일이 휴장이라 알림이 없었으면 그 전 월요일부터 잇는다")
+    void earningAlertWindowSkipsClosedMondays() {
+        MarketCalendarService calendar = new MarketCalendarService();
+        assertThat(EarningSurpriseService.previousAlertDay(LocalDate.of(2027, 1, 4), calendar)).isEqualTo(LocalDate.of(2026, 12, 28));
+        assertThat(calendar.isMarketClosed(LocalDate.of(2026, 10, 5))).isTrue();
+        assertThat(EarningSurpriseService.previousAlertDay(LocalDate.of(2026, 10, 12), calendar)).isEqualTo(LocalDate.of(2026, 9, 28));
     }
 
     @Test

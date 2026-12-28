@@ -18,6 +18,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.time.LocalDate;
 
 /**
  * 주식 알림 스케줄러
@@ -218,9 +219,7 @@ public class StockAlertScheduler {
     }
 
     /**
-     * 어닝 서프라이즈 주간 알림 (매주 월요일 08:00)
-     * - 분기 실적 비교 → 영업이익 20%+ 변동 종목 감지
-     * - 적자→흑자 전환 종목 포함
+     * 새 분기 실적 알림 (매주 월요일 08:00) — 지난번 뒤에 들어온 실적 중 이익이 크게 는 종목만. 새 실적이 없는 주는 보내지 않는다.
      */
     @Scheduled(scheduler = "batchScheduler", cron = "0 0 8 * * MON", zone = "Asia/Seoul")
     public void checkEarningSurprises() {
@@ -232,7 +231,8 @@ public class StockAlertScheduler {
         }
         try {
             log.info("=== 어닝 서프라이즈 주간 알림 시작 ===");
-            earningSurpriseService.sendEarningSurpriseAlert();
+            earningSurpriseService.sendEarningSurpriseAlert(
+                    EarningSurpriseService.previousAlertDay(LocalDate.now(), marketCalendar));
             log.info("=== 어닝 서프라이즈 주간 알림 완료 ===");
         } catch (Exception e) {
             log.error("어닝 서프라이즈 알림 실패: {}", e.getMessage(), e);

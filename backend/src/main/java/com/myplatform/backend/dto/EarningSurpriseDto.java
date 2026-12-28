@@ -36,6 +36,10 @@ public class EarningSurpriseDto {
     private LocalDate latestReportDate;
     private LocalDate previousReportDate;
 
+    private BigDecimal yearAgoOperatingProfit;     // 작년 같은 분기 영업이익 (억원, 모르면 null)
+    private BigDecimal yearAgoNetIncome;           // 작년 같은 분기 순이익 (억원, 모르면 null)
+    private LocalDate latestCollectedOn;           // 최근 분기 실적이 우리에게 들어온 날 — 월요일 알림이 새 실적만 고른다
+
     private SurpriseType surpriseType;             // POSITIVE, NEGATIVE, TURNAROUND
     private String summary;                        // 요약 설명
 

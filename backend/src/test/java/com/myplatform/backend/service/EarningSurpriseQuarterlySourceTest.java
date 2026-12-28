@@ -98,6 +98,10 @@ class EarningSurpriseQuarterlySourceTest {
         assertThat(dto.getStockName()).isEqualTo("삼성전자");
         // 신선도 가드가 의미를 갖는다 — 레거시는 reportDate 가 늘 '오늘'이라 항상 통과했다
         assertThat(dto.getLatestReportDate()).isBefore(LocalDate.now());
+        // 월요일 알림이 읽는 것 — 언제 들어온 실적인지, 작년 같은 분기는 얼마였는지(2026-12-28)
+        assertThat(dto.getLatestCollectedOn()).isEqualTo(LocalDate.now());
+        assertThat(dto.getYearAgoOperatingProfit()).isEqualByComparingTo("800");
+        assertThat(dto.getYearAgoNetIncome()).isEqualByComparingTo("600");
     }
 
     @Test

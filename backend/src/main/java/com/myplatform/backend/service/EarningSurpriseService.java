@@ -68,6 +68,10 @@ public class EarningSurpriseService {
     @Autowired(required = false)
     private ValueTradedValueService tradedValueService;
 
+    /** 거래정지·상폐 종목은 알림에 올리지 않는다(§4.9). 없으면(단위 테스트) 거르지 않는다. */
+    @Autowired(required = false)
+    private StockStatusService stockStatusService;
+
     java.time.Clock clock = java.time.Clock.systemDefaultZone();
 
     /**
@@ -170,12 +174,17 @@ public class EarningSurpriseService {
                     toPeriod(code, name, market, pair[1]),
                     prev2Op, prev2Net);
             if (dto == null) continue;
+            QuarterlyFinancials.Figures yearAgo = QuarterlyFinancials.sameQuarterYearAgo(individuals, pair[0]);
+            if (yearAgo != null) {
+                dto.setYearAgoOperatingProfit(yearAgo.operatingProfit());
+                dto.setYearAgoNetIncome(yearAgo.netIncome());
+            }
+            dto.setLatestCollectedOn(collectedOn(e.getValue(), pair[0].periodEnd()));
 
             // 점수를 주는 판정은 전년 동기보다 좋아진 것이 확인될 때만(2026-09-29 · 2026-11-12) — 직전 분기 대비 급증이 계절성 착시일 수 있다.
             // 전년 동기를 모르면 점수를 주지 않는다(판정 없음 = 실적 미채점). 9/29 엔 모르면 통과였는데, 모르는 채로 최고 20점이 나갔다.
             if (awardsPoints(dto)) {
-                Boolean improved = improvedYearOverYear(pair[0],
-                        QuarterlyFinancials.sameQuarterYearAgo(individuals, pair[0]));
+                Boolean improved = improvedYearOverYear(pair[0], yearAgo);
                 if (Boolean.FALSE.equals(improved)) { seasonal++; continue; }
                 if (!confirmedYearOverYear(improved)) { noYearAgo++; continue; }
             }
@@ -186,6 +195,12 @@ public class EarningSurpriseService {
                         + "전년 동기보다 나빠 제외 {}, 전년 동기를 몰라 미채점 {})",
                 byStock.size(), surprises.size(), countScoring(surprises), notEnough, stale, seasonal, noYearAgo);
         return surprises;
+    }
+
+    /** 그 분기 실적이 들어온 날 — 값이 바뀌어 다시 저장된 날(정정)도 새로 들어온 것으로 본다. 모르면 null. */
+    private static LocalDate collectedOn(List<StockQuarterlyFinancial> rows, LocalDate periodEnd) {
+        return rows.stream().filter(r -> periodEnd.equals(r.getPeriodEnd()) && r.getCollectedAt() != null)
+                .map(r -> r.getCollectedAt().toLocalDate()).max(LocalDate::compareTo).orElse(null);
     }
 
     /** 그 분기가 '최신 실적'이라 하기엔 묵었는가 — 200일이 넘었거나, 다음 분기 보고서 기한이 지났는데 그 분기를 모른다(§4c.69). */
@@ -521,45 +536,44 @@ public class EarningSurpriseService {
     }
 
     private static final DateTimeFormatter QUARTER_MONTH = DateTimeFormatter.ofPattern("yyyy.MM");
+    private static final int ALERT_LIMIT = 10;
 
-    /**
-     * 어느 분기를 무엇과 견준 값인가 — 분기 실적은 석 달에 한 번 바뀌어 이 알림은 같은 값을 매주 다시 보낸다. 적지 않으면 지난주에 새로
-     * 나온 실적으로 읽힌다(2026-12-24). 분기를 모르면 null(줄을 만들지 않는다). 순수.
-     */
-    private static String quarterBasis(EarningSurpriseDto s) {
-        if (s.getLatestReportDate() == null || s.getPreviousReportDate() == null) return null;
-        return String.format("%s 분기 · 직전 분기(%s) 대비",
-                QUARTER_MONTH.format(s.getLatestReportDate()), QUARTER_MONTH.format(s.getPreviousReportDate()));
+    /** 지난번 이 알림이 나간 월요일 — 그날이 휴장이라 쉬었으면 그 전 월요일. */
+    public static LocalDate previousAlertDay(LocalDate today, MarketCalendarService calendar) {
+        LocalDate d = today.minusWeeks(1);
+        while (calendar.isMarketClosed(d) && d.isAfter(today.minusWeeks(5))) d = d.minusWeeks(1);
+        return d;
     }
 
     /**
-     * 어닝 서프라이즈 텔레그램 알림
+     * 새 분기 실적 알림(월요일 08:00) — {@code since}(지난번 알림 날)부터 <b>새로 들어온</b> 분기 실적 중 이익이 크게 는 종목만. 없으면 보내지 않는다.
+     *
+     * <p>분기 실적은 석 달에 한 번 바뀌는데 판정 목록을 그대로 보내, 2026-11-30 부터 12-28 까지 다섯 번의 월요일에 같은 10종목이 같은 순서로
+     * 나갔다. 순서도 변화율이라 직전 분기 이익이 0 에 가까운 회사가 늘 맨 위였다(드림텍 1.05억 → 135억 '+12,772%' — 작년 같은 분기는 106억이다).
+     * 목록의 판정(직전 분기 +20% 또는 흑자 전환, 작년 같은 분기보다 증가)은 그대로 쓴다.
      */
-    public void sendEarningSurpriseAlert() {
-        log.info("[어닝서프라이즈] 텔레그램 알림 시작");
+    public void sendEarningSurpriseAlert(LocalDate since) {
+        log.info("[어닝서프라이즈] 텔레그램 알림 시작 — {} 부터 들어온 실적만", since);
 
-        List<EarningSurpriseDto> surprises = detectEarningSurprises();
-
-        // 포지티브 + 턴어라운드만 알림
-        List<EarningSurpriseDto> positiveSurprises = surprises.stream()
-                .filter(s -> s.getSurpriseType() == SurpriseType.POSITIVE
-                        || s.getSurpriseType() == SurpriseType.TURNAROUND)
-                .limit(10)
+        List<EarningSurpriseDto> fresh = newlyReported(detectEarningSurprises(), since).stream()
+                .filter(s -> stockStatusService == null || stockStatusService.isActive(s.getStockCode()))
                 .collect(Collectors.toList());
-
-        if (positiveSurprises.isEmpty()) {
-            log.info("[어닝서프라이즈] 포지티브 서프라이즈 없음 - 알림 생략");
+        if (fresh.isEmpty()) {
+            log.info("[어닝서프라이즈] 새로 들어온 실적 중 이익이 크게 는 종목 없음 - 알림 생략");
             return;
         }
 
+        List<EarningSurpriseDto> shown = fresh.subList(0, Math.min(ALERT_LIMIT, fresh.size()));
         StringBuilder sb = new StringBuilder();
-        sb.append("<b>\uD83C\uDFAF 어닝 서프라이즈 감지</b>\n\n");
+        sb.append(String.format("<b>\uD83C\uDFAF 새 분기 실적 — 이익이 크게 는 종목 %,d곳%s</b>\n", fresh.size(),
+                shown.size() < fresh.size() ? " 중 " + shown.size() + "곳" : ""));
+        sb.append(String.format("%d/%d 뒤에 들어온 실적만 · 이익이 많이 는 순\n\n", since.getMonthValue(), since.getDayOfMonth()));
 
         int idx = 1;
-        for (EarningSurpriseDto s : positiveSurprises) {
-            String typeEmoji = s.getSurpriseType() == SurpriseType.TURNAROUND ? "\uD83D\uDD04" : "\uD83D\uDCC8";
-            sb.append(String.format("%s <b>%d. %s</b> (%s)\n",
-                    typeEmoji, idx++, s.getStockName(), s.getStockCode()));
+        for (EarningSurpriseDto s : shown) {
+            boolean turnaround = s.getSurpriseType() == SurpriseType.TURNAROUND;
+            sb.append(String.format("%s <b>%d. %s</b> (%s)%s\n", turnaround ? "\uD83D\uDD04" : "\uD83D\uDCC8", idx++,
+                    TelegramNotificationService.escapeHtml(s.getStockName()), s.getStockCode(), turnaround ? " 흑자 전환" : ""));
             if (tradedValueService != null) {
                 sb.append(TelegramNotificationService.riskLine(tradedValueService.tradingNote(s.getStockCode())));
             }
@@ -567,22 +581,58 @@ public class EarningSurpriseService {
                 sb.append(TelegramNotificationService.riskLine(
                         riskManagementService.recentRiskNote(s.getStockCode(), s.getStockName())));
             }
-            sb.append(String.format("   %s\n", s.getSummary()));
-            String basis = quarterBasis(s);
-            if (basis != null) sb.append("   ").append(basis).append("\n");
-
-            if (s.getRevenueChangeRate() != null) {
-                sb.append(String.format("   매출 변화: %+.1f%%\n", s.getRevenueChangeRate()));
+            sb.append("   ").append(profitLine(s)).append('\n');
+            if (s.getLatestRevenue() != null && s.getRevenueChangeRate() != null) {
+                sb.append(String.format("   매출 %s (직전 분기보다 %+.1f%%)\n", eok(s.getLatestRevenue()), s.getRevenueChangeRate()));
+            }
+            if (s.getLatestReportDate() != null) {
+                sb.append("   ").append(QUARTER_MONTH.format(s.getLatestReportDate())).append(" 분기\n");
             }
             sb.append("\n");
         }
 
         sb.append(String.format("⏰ %s\n", LocalDateTime.now().format(TIME_FORMATTER)));
         sb.append("━━━━━━━━━━━━━━━━\n");
-        sb.append("\uD83E\uDD16 MyPlatform 어닝 서프라이즈 알림");
+        sb.append("\uD83E\uDD16 MyPlatform 실적 알림");
 
         telegramService.sendMessage(sb.toString());
-        log.info("[어닝서프라이즈] 텔레그램 알림 발송 - {}건", positiveSurprises.size());
+        log.info("[어닝서프라이즈] 텔레그램 알림 발송 - 새 실적 {}건 중 {}건", fresh.size(), shown.size());
+    }
+
+    /** 이익이 크게 는 판정(증가·흑자 전환) 중 {@code since} 부터 들어온 것 — 늘어난 금액 순. 언제 들어왔는지 모르면 새 실적이라 하지 않는다. 순수. */
+    static List<EarningSurpriseDto> newlyReported(List<EarningSurpriseDto> surprises, LocalDate since) {
+        return surprises.stream()
+                .filter(EarningSurpriseService::awardsPoints)
+                .filter(s -> s.getLatestCollectedOn() != null && !s.getLatestCollectedOn().isBefore(since))
+                .sorted(java.util.Comparator.comparing(EarningSurpriseService::increase,
+                        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
+                .collect(Collectors.toList());
+    }
+
+    /** 판정이 본 이익 — 영업이익, 없으면 순이익({@link #classify} 와 같은 갈래). */
+    private static boolean judgedByOperatingProfit(EarningSurpriseDto s) {
+        return s.getOperatingProfitChangeRate() != null;
+    }
+
+    private static BigDecimal increase(EarningSurpriseDto s) {
+        BigDecimal now = judgedByOperatingProfit(s) ? s.getLatestOperatingProfit() : s.getLatestNetIncome();
+        BigDecimal before = judgedByOperatingProfit(s) ? s.getPreviousOperatingProfit() : s.getPreviousNetIncome();
+        return now == null || before == null ? null : now.subtract(before);
+    }
+
+    /** '영업이익 135억 — 직전 분기 1.1억, 작년 같은 분기 106억' — 율은 적지 않는다(직전 분기가 0 에 가까우면 뜻 없이 커진다). */
+    private static String profitLine(EarningSurpriseDto s) {
+        boolean op = judgedByOperatingProfit(s);
+        BigDecimal now = op ? s.getLatestOperatingProfit() : s.getLatestNetIncome();
+        BigDecimal before = op ? s.getPreviousOperatingProfit() : s.getPreviousNetIncome();
+        BigDecimal yearAgo = op ? s.getYearAgoOperatingProfit() : s.getYearAgoNetIncome();
+        if (now == null || before == null) return s.getSummary();
+        return (op ? "영업이익 " : "순이익 ") + eok(now) + " — 직전 분기 " + eok(before)
+                + (yearAgo == null ? "" : ", 작년 같은 분기 " + eok(yearAgo));
+    }
+
+    private static String eok(BigDecimal v) {
+        return String.format(v.abs().compareTo(BigDecimal.TEN) < 0 ? "%,.1f억" : "%,.0f억", v);
     }
 
     /**
