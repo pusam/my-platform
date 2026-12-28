@@ -208,33 +208,6 @@ public class TelegramNotificationService {
         sendSignal(message);
     }
 
-    /** 여러 종목을 한 통에 담을 때의 한 종목 — 가격(모르면 null)·지표나 사유 한 줄·위험 공시 한 줄(없으면 null)·거래 한 줄(적지 않으면 null). */
-    public record StockLine(String stockName, String stockCode, BigDecimal price, String detail, String riskNote, String tradingNote) {}
-
-    /**
-     * 아침 종목 알림(08:30 마법의 공식·턴어라운드) → 시그널 채널. 여러 종목을 한 통으로 보낸다 — 예전엔 종목마다 한 통이라
-     * 일곱 통이 1초 안에 갔다(2026-12-28).
-     *
-     * <p>가격은 직전 거래일 15:38 에 저장한 재무 행의 값이라 '현재가'라 하지 않는다(2026-12-24 — 08:00 부터 넥스트레이드가 열려 있다).
-     */
-    @Async("notificationExecutor")
-    public void sendStockList(String title, List<StockLine> lines) {
-        if (!isEnabled() || lines.isEmpty()) return;
-
-        StringBuilder sb = new StringBuilder("<b>").append(escapeHtml(title)).append("</b>\n가격은 직전 거래일 시세\n\n");
-        int n = 0;
-        for (StockLine l : lines) {
-            sb.append(++n).append(". <b>").append(escapeHtml(l.stockName())).append("</b> (").append(l.stockCode()).append(") ")
-                    .append(l.price() == null ? "-" : formatPrice(l.price()) + "원").append('\n');
-            sb.append("   ").append(escapeHtml(l.detail())).append('\n');
-            for (String warning : new String[]{riskLine(l.tradingNote()), riskLine(l.riskNote())}) {
-                if (!warning.isEmpty()) sb.append("   ").append(warning);
-            }
-        }
-        sb.append("\n━━━━━━━━━━━━━━━━\n🤖 MyPlatform 퀀트 알림");
-        sendSignal(sb.toString());
-    }
-
     /** 가격 줄 아래에 붙는 위험 공시·거래 적음 줄 — 없으면 빈 줄(종전 모양 그대로). 공시 제목은 남의 글이라 태그를 막는다. */
     public static String riskLine(String riskNote) {
         return riskNote == null || riskNote.isBlank() ? "" : "⚠️ " + escapeHtml(riskNote) + "\n";
@@ -352,7 +325,7 @@ public class TelegramNotificationService {
      * 진단 등)를 그대로 넣으면 Telegram 이 400(can't parse entities)을 반환해 알림이 유실된다.
      * 순수 함수(테스트 대상).
      */
-    static String escapeHtml(String s) {
+    public static String escapeHtml(String s) {
         if (s == null) return "";
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }

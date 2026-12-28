@@ -34,19 +34,10 @@ import java.util.stream.Collectors;
 public class QuantScreenerService {
 
     private final StockFinancialDataRepository stockFinancialDataRepository;
-    private final TelegramNotificationService telegramNotificationService;
     private final KoreaInvestmentService koreaInvestmentService;
     private final StockPriceService stockPriceService;
     private final StockStatusService stockStatusService;
     private final EarningSurpriseService earningSurpriseService;
-
-    /** 아침 알림에 붙일 위험 공시 한 줄(표시 전용 — 목록·순위에는 쓰지 않는다)(2026-12-24). 없으면(단위테스트) 붙이지 않는다. */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private RiskManagementService riskManagementService;
-
-    /** 아침 알림에 붙일 '거래 적음' 한 줄(2026-12-28, 표시 전용). 없으면(단위테스트) 붙이지 않는다. */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private ValueTradedValueService tradedValueService;
 
     private static final BigDecimal MAX_DEBT_RATIO = new BigDecimal("200"); // 부채비율 상한 200%
 
@@ -613,66 +604,12 @@ public class QuantScreenerService {
         return summary;
     }
 
-    // ========== 텔레그램 알림 연동 메서드 ==========
-
-    /**
-     * 마법의 공식 상위 종목 알림(08:30) — 한 통에 담는다(2026-12-28). 상위 종목이 없으면 보내지 않는다.
-     *
-     * @param topN 알릴 종목 수 (기본 3)
-     * @return 알림에 실린 종목 수
-     */
-    public int sendMagicFormulaAlerts(Integer topN) {
-        List<TelegramNotificationService.StockLine> lines = getMagicFormulaStocks(topN == null ? 3 : topN, null).stream()
-                .map(s -> new TelegramNotificationService.StockLine(s.getStockName(), s.getStockCode(), s.getCurrentPrice(),
-                        "PER " + oneDecimal(s.getPer(), "배") + " · ROE " + oneDecimal(s.getRoe(), "%")
-                                + " · 영업이익률 " + oneDecimal(s.getOperatingMargin(), "%"),
-                        riskNoteOf(s), tradingNoteOf(s)))
-                .toList();
-        return sendStockList("✨ 마법의 공식 상위", lines);
-    }
-
-    /**
-     * 턴어라운드(적자→흑자 전환·이익 급증) 종목 알림(08:30) — 한 통에 담는다(2026-12-28).
-     *
-     * @param topN 알릴 종목 수 (기본 3)
-     * @return 알림에 실린 종목 수
-     */
-    public int sendTurnaroundAlerts(Integer topN) {
-        List<TelegramNotificationService.StockLine> lines = getTurnaroundStocks(topN == null ? 3 : topN).stream()
-                .map(s -> new TelegramNotificationService.StockLine(s.getStockName(), s.getStockCode(), s.getCurrentPrice(),
-                        turnaroundText(s), riskNoteOf(s), tradingNoteOf(s)))
-                .toList();
-        return sendStockList("🔄 턴어라운드", lines);
-    }
-
-    private int sendStockList(String title, List<TelegramNotificationService.StockLine> lines) {
-        if (!lines.isEmpty()) telegramNotificationService.sendStockList(title + " " + lines.size() + "종목", lines);
-        log.info("[아침알림] {} — {}종목: {}", title, lines.size(), lines.stream()
-                .map(l -> l.stockName() + "(" + l.stockCode() + ")").collect(Collectors.joining(", ")));
-        return lines.size();
-    }
-
     /** '적자 → 흑자 전환 (2026.3Q)' — 어느 분기 실적인지 같이 말한다. 증가율을 모르면 숫자를 만들지 않는다. */
-    private static String turnaroundText(ScreenerResultDto s) {
+    public static String turnaroundText(ScreenerResultDto s) {
         String what = "LOSS_TO_PROFIT".equals(s.getTurnaroundType()) ? "적자 → 흑자 전환"
                 : s.getNetIncomeChangeRate() == null ? "순이익 급증"
                 : String.format("순이익 %.0f%% 급증", s.getNetIncomeChangeRate());
         return s.getCurrentPeriod() == null ? what : what + " (" + s.getCurrentPeriod() + ")";
-    }
-
-    private static String oneDecimal(BigDecimal v, String unit) {
-        return v == null ? "-" : String.format("%.1f%s", v, unit);
-    }
-
-    /** 그 종목의 최근 위험 공시 한 줄 — 조회 실패는 예외가 아니라 '확인하지 못했습니다'로 온다. */
-    private String riskNoteOf(ScreenerResultDto stock) {
-        return riskManagementService == null ? null
-                : riskManagementService.recentRiskNote(stock.getStockCode(), stock.getStockName());
-    }
-
-    /** 하루 거래가 적으면 그 말 한 줄, 적지 않으면 null. */
-    private String tradingNoteOf(ScreenerResultDto stock) {
-        return tradedValueService == null ? null : tradedValueService.tradingNote(stock.getStockCode());
     }
 
     // ========== 데이터 품질 개선 메서드 ==========

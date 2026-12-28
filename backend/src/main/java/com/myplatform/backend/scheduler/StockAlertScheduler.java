@@ -1,12 +1,12 @@
 package com.myplatform.backend.scheduler;
 
 import com.myplatform.backend.aspect.ScheduledJobRun;
+import com.myplatform.backend.newcomer.NewcomerAlertService;
 import com.myplatform.backend.service.CompositeAlertService;
 import com.myplatform.backend.service.EarningSurpriseService;
 import com.myplatform.backend.service.MarketCalendarService;
 import com.myplatform.backend.service.MarketTimingService;
 import com.myplatform.backend.service.MorningBriefingService;
-import com.myplatform.backend.service.QuantScreenerService;
 import com.myplatform.backend.service.SchedulerLockService;
 import com.myplatform.backend.service.ShortSellingService;
 import com.myplatform.backend.service.WatchlistService;
@@ -23,7 +23,7 @@ import java.time.LocalDate;
 /**
  * 주식 알림 스케줄러
  * - 시장 상태 알림
- * - 마법의 공식/턴어라운드 종목 알림
+ * - 저평가·주도주·마법의 공식·턴어라운드 목록에 새로 든 종목 알림
  * - 관심종목 목표가 알림 (장중 5분 간격)
  *
  * [활성화 방법]
@@ -36,7 +36,7 @@ import java.time.LocalDate;
  * - 장중 5분 간격 (09:00~15:30): 관심종목 목표가 알림
  * - 장 마감 후 (16:45): 시장 상태 알림
  * - 모닝 브리핑 (07:30): 전일 시장 요약 텔레그램 발송
- * - 아침 (08:30): 마법의 공식, 턴어라운드 (장 시작 전 체크)
+ * - 아침 (08:30): 목록에 새로 든 종목 — 있는 날만
  */
 @Component
 @RequiredArgsConstructor
@@ -47,7 +47,7 @@ public class StockAlertScheduler {
     private final EarningSurpriseService earningSurpriseService;
     private final MarketTimingService marketTimingService;
     private final MorningBriefingService morningBriefingService;
-    private final QuantScreenerService quantScreenerService;
+    private final NewcomerAlertService newcomerAlertService;
     private final ShortSellingService shortSellingService;
     private final ShortSellingTradeService shortSellingTradeService;
     private final WatchlistService watchlistService;
@@ -136,8 +136,7 @@ public class StockAlertScheduler {
 
     /**
      * 아침 알림 (평일 08:30)
-     * - 마법의 공식 Top 5 종목
-     * - 턴어라운드 종목
+     * - 저평가·주도주·마법의 공식·턴어라운드 목록에 새로 든 종목 — 없으면 보내지 않는다(2026-12-28)
      */
     @Scheduled(scheduler = "batchScheduler", cron = "0 30 8 * * MON-FRI", zone = "Asia/Seoul")
     public void morningAlert() {
@@ -154,11 +153,8 @@ public class StockAlertScheduler {
         log.info("=== 아침 알림 시작 (08:30) ===");
 
         try {
-            // 1. 마법의 공식 Top 5 알림
-            quantScreenerService.sendMagicFormulaAlerts(5);
-
-            // 2. 턴어라운드 Top 2 알림
-            quantScreenerService.sendTurnaroundAlerts(2);
+            // 저평가·주도주·마법의 공식·턴어라운드 목록에 새로 든 종목만(2026-12-28) — 예전엔 거의 바뀌지 않는 두 목록을 날마다 보냈다.
+            newcomerAlertService.sendNewcomers();
 
             log.info("=== 아침 알림 완료 ===");
 

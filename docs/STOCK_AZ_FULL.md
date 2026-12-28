@@ -195,7 +195,7 @@ HTTPS 443  (TLS 1.2+, HSTS, CSP, X-Frame DENY)
 | 06:50 | AI전략 스냅샷 정리(7일 이전) | `AiStrategySnapshotService` |
 | 07:30 | 모닝브리핑(텔레그램)+재료워밍(상한5) | `MorningBriefingService` |
 | 08:00 | 발굴 일일·섹터 리셋·DART 개장 | Recommendation/Sector/Earnings |
-| 08:30 | 마법공식·턴어라운드 알림·재무 프리페치 | QuantScreener/Financial |
+| 08:30 | 목록에 새로 든 종목 알림(있는 날만)·재무 수집 | `NewcomerAlertService`/Financial |
 | 08:50 | 캐시 프리워밍 | `CacheWarmupService` |
 | 09~11 매30초 | 스캘핑 진입(모의) | `AutoTradingBotService` |
 | 08~19 매15초 | KIS 포지션 정합성 | `AutoTradingBotService` |

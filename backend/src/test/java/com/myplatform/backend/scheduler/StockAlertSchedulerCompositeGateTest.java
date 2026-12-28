@@ -1,11 +1,11 @@
 package com.myplatform.backend.scheduler;
 
+import com.myplatform.backend.newcomer.NewcomerAlertService;
 import com.myplatform.backend.service.CompositeAlertService;
 import com.myplatform.backend.service.EarningSurpriseService;
 import com.myplatform.backend.service.MarketCalendarService;
 import com.myplatform.backend.service.MarketTimingService;
 import com.myplatform.backend.service.MorningBriefingService;
-import com.myplatform.backend.service.QuantScreenerService;
 import com.myplatform.backend.service.SchedulerLockService;
 import com.myplatform.backend.service.ShortSellingService;
 import com.myplatform.backend.service.WatchlistService;
@@ -43,7 +43,7 @@ class StockAlertSchedulerCompositeGateTest {
     @Mock private EarningSurpriseService earningSurpriseService;
     @Mock private MarketTimingService marketTimingService;
     @Mock private MorningBriefingService morningBriefingService;
-    @Mock private QuantScreenerService quantScreenerService;
+    @Mock private NewcomerAlertService newcomerAlertService;
     @Mock private ShortSellingService shortSellingService;
     @Mock private WatchlistService watchlistService;
     @Mock private SchedulerLockService schedulerLockService;

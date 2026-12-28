@@ -17,7 +17,6 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 ## 빌드 / 테스트 명령
 
 - **백엔드(Spring Boot)**: `./gradlew test`  ← 자동 검증 루프는 여기서 돈다
-  - 특정만: `./gradlew test --tests "*StockDetailServiceTest"`
   - 빌드: `./gradlew build`
   - 실제로 쓰는 명령: `./gradlew :backend:test -PskipFrontend --offline --tests "*이름"` — `-PskipFrontend` 가 없으면 npm 프론트 빌드까지 돈다. Windows 에서 Gradle 이 뜨지 않으면 `JAVA_TOOL_OPTIONS="-Djdk.net.unixdomain.tmpdir=C:/tmp/jdkuds"` 를 붙인다.
 - **프론트(Vue/Vite)**: vitest(`vitest.config.js` — vite.config 와 분리, jsdom).
@@ -101,7 +100,7 @@ Docker Compose: nginx · backend(8080) · python-backend(8000) · mariadb(3306) 
 - **모닝브리핑(07:30) 후행 재료 워밍은 BUY 컷(55) 이상 상한 5종목**(Gemini 한도 가드 — 근거 없이 늘리지 말 것). 08:00 일괄 워밍(`CatalystWarmingService`) 대상 = 관심 > 보유 > 발굴 5트랙, 전체 40 컷. '오늘 매수후보(getTop5)' 그룹을 다시 넣지 말 것(08:00 엔 전일 20:05 스냅샷이라 실익 0). 오늘 탭·보드·이력은 일캐시 read-only(리스트 화면에서 classify 금지). (§4b.3)
 - **`StockAlertScheduler` 크론 8개는 `alert.scheduler.enabled` 뒤에 있다 — compose `${ALERT_SCHEDULER_ENABLED:-true}` 배선과 꺼졌을 때의 부팅 WARN 을 유지할 것.** 복합 조건 알림은 `alert.composite.enabled`(`ALERT_COMPOSITE_ENABLED`, 기본 false) — 임계를 실측으로 다시 잡기 전엔 켜지 말 것. 새 `…enabled:false` 게이트를 만들면 compose 배선과 부팅 WARN 을 같이 둔다(기본 false + DEBUG 스킵 = 조용히 안 도는 조합). (§4b.3)
 - **KIS 를 부르는 크론은 초 필드 `:00` 을 피한다** — 잔고 모니터(급락 2분·공시 5분)·워머가 `:00` 에 몰려 KIS 계좌당 초당 건수 제한(EGW00215)에 걸린다. 관심종목 5분 크론은 `30 */5`(테스트 고정). 잔고 단일 비행은 잔고끼리만 막는다. (§4b.3)
-- **종목을 소개하는 텔레그램(07:30·08:30·16:00·AI TOP PICK·월요일 실적 — 새로 들어온 것만)은 최근 위험 공시 한 줄(`RiskManagementService.recentRiskNote` — 조회 실패는 '확인하지 못했습니다')을 싣고, 저장된 값을 '현재가'·'오늘'이라 하지 않는다.** 꼬리표는 ⚠ 먼저(`messageTags`). 회귀 `MorningAlertRiskNoteTest`·`StockMessageHonestyTest`·`DailyReportRoundingTest`. (§4b.9)
+- **종목을 소개하는 텔레그램(07:30·16:00·AI TOP PICK, 새로 든 것만 보내는 08:30 목록 넷 `NewcomerAlertService`·월요일 실적)은 최근 위험 공시 한 줄(`RiskManagementService.recentRiskNote` — 조회 실패는 '확인하지 못했습니다')을 싣고, 저장된 값을 '현재가'·'오늘'이라 하지 않는다.** 꼬리표는 ⚠ 먼저(`messageTags`). 회귀 `NewcomerAlertServiceTest`·`StockMessageHonestyTest`·`DailyReportRoundingTest`. (§4b.9)
 - **근거 기사 링크(V53)**: 분류 시 `resolveNewsLink` 결과를 `stock_catalyst.news_link` 에 영속 — 배지(오늘 탭·결론카드)/재료 이력에서 📰 링크로 원문 확인. **표시 전용**, 결측=null=링크 생략(§4c).
 - **최근 공시 목록**: `RecentDisclosureService` → `/api/stock/{code}/disclosures` → `RecentDisclosuresSection.vue`(종목상세) — 위험 키워드 외 일반 공시(수주/계약 등)까지 DART 뷰어 링크로 노출. **조회 실패=dataAvailable=false('공시 없음'과 구분, §4c)**. 표시 전용, 산식 미편입.
 - **주가 등락만 전한 기사는 재료가 아니다 — 유형을 못 붙인 '기타'에서 걸러 NONE 으로 둔다(`StockCatalystService.isPriceMoveOnly`).** 재료 성적의 표본 경계 12/28. 회귀 `StockCatalystServiceTest`. (§4b.10)
