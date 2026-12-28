@@ -2,6 +2,7 @@ package com.myplatform.backend.service;
 
 import com.myplatform.backend.dartfinancial.DartCompany;
 import com.myplatform.backend.dartfinancial.DartCompanyRepository;
+import com.myplatform.backend.dartfinancial.DartQuarterly;
 import com.myplatform.backend.entity.StockQuarterlyFinancial;
 import com.myplatform.backend.preliminaryresult.PreliminaryResult;
 import com.myplatform.backend.preliminaryresult.PreliminaryResultService;
@@ -169,6 +170,9 @@ public class RecentQuarterResultService {
             }
         } else {
             yearAgo = QuarterlyFinancials.comparableYearAgo(own, individuals, newest);
+            if (yearAgo != null && restated(QuarterlyFinancials.sameQuarterYearAgo(individuals, newest), yearAgo)) {
+                yearAgo = new Figures(null, yearAgo.periodEnd(), null, yearAgo.operatingProfit(), yearAgo.netIncome(), false);
+            }
         }
         // 작년 칸은 머리 줄이 견준 바로 그 값 — 회사가 다시 적은 숫자 옆에 옛 숫자를 두면 말과 표가 어긋난다
         if (yearAgo != null) byMonth.put(top.minusYears(1), rowOf(yearAgo));
@@ -180,6 +184,16 @@ public class RecentQuarterResultService {
         }
         while (!out.isEmpty() && out.get(out.size() - 1).blank()) out.remove(out.size() - 1);
         return out;
+    }
+
+    /**
+     * 회사가 작년 영업이익을 다시 적었나 — 그러면 작년 매출도 바뀌었을 텐데 그 값은 우리에게 없어 모른다고 한다. 운영 12/28 의 3분기 보고서: 영업이익을
+     * 3% 넘게 다시 적은 125곳 가운데 92곳이 매출도 다시 적었고(사업을 떼어 냈다), 그대로인 2,271곳(순이익만 고친 21곳 포함)에선 16곳뿐이다.
+     */
+    private static boolean restated(Figures filed, Figures comparable) {
+        return filed != null && filed.operatingProfit() != null && comparable.operatingProfit() != null
+                && filed.operatingProfit().compareTo(comparable.operatingProfit()) != 0
+                && !DartQuarterly.sameFigure(comparable.operatingProfit(), filed.operatingProfit());
     }
 
     private static QuarterRow rowOf(Figures f) {

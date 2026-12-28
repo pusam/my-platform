@@ -354,7 +354,24 @@ class RecentQuarterResultServiceTest {
         assertThat(yearAgo.periodEnd()).isEqualTo(LocalDate.of(2025, 9, 30));
         assertThat(yearAgo.operatingProfitEok()).isEqualByComparingTo("227.13");
         assertThat(yearAgo.netIncomeEok()).isEqualByComparingTo("300");
-        assertThat(yearAgo.revenueEok()).as("다시 적지 않은 칸은 작년에 낸 값").isEqualByComparingTo("1000");
+        assertThat(yearAgo.revenueEok()).as("영업이익을 다시 적었으면 매출도 바뀌었을 텐데 그 값은 모른다 — 옛 매출을 새 이익 옆에 두지 않는다").isNull();
+    }
+
+    @Test
+    @DisplayName("영업이익이 그대로면(순이익만 고쳤거나 반올림 차) 작년 매출은 작년에 낸 값이다")
+    void yearAgoRevenueStaysWhenTheOperatingProfitDid() {
+        StockQuarterlyFinancial latest = row("263750", SEP, "206.65", "108.07");
+        latest.setYearAgoOperatingProfit(new BigDecimal("107.00"));
+        latest.setYearAgoNetIncome(new BigDecimal("150"));
+        stored(row("263750", LocalDate.of(2025, 9, 30), "106.19", "300"), row("263750", LocalDate.of(2026, 6, 30), "500", "400"), latest);
+        assertThat(service().historyOf("263750").rows().get(4)).satisfies(r -> {
+            assertThat(r.revenueEok()).isEqualByComparingTo("1000");
+            assertThat(r.netIncomeEok()).isEqualByComparingTo("150");
+        });
+
+        latest.setYearAgoOperatingProfit(new BigDecimal("0.00"));
+        stored(row("263750", LocalDate.of(2025, 9, 30), "0", "300"), latest);
+        assertThat(service().historyOf("263750").rows().get(4).revenueEok()).as("둘 다 0").isEqualByComparingTo("1000");
     }
 
     @Test
