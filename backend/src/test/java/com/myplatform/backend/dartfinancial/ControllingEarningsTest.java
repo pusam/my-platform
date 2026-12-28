@@ -239,6 +239,97 @@ class ControllingEarningsTest {
         }
     }
 
+    /** 표준 계정을 쓰지 않는 회사의 순이익 줄(2026-12-28) — 줄 이름은 DART 공개 뷰어에서 본 그대로, 금액은 당기 것만 실제 값이다. */
+    @Nested
+    @DisplayName("표준 계정이 없는 회사의 순이익")
+    class NetIncomeWithoutStandardAccount {
+
+        private static final String OWN = "-표준계정코드 미사용-";
+
+        private static String row(String sj, String id, String name, String quarter, String cumulative, String prevQuarter, String prev) {
+            return "{\"rcept_no\":\"20261116000001\",\"sj_div\":\"" + sj + "\",\"account_id\":\"" + id + "\",\"account_nm\":\"" + name + "\","
+                    + "\"thstrm_amount\":\"" + quarter + "\",\"thstrm_add_amount\":\"" + cumulative + "\","
+                    + "\"frmtrm_q_amount\":\"" + prevQuarter + "\",\"frmtrm_add_amount\":\"" + prev + "\"}";
+        }
+
+        @Test
+        @DisplayName("회사가 만든 이름이라도 '분기순이익(손실)' 처럼 정확히 순이익이면 읽는다 — 누적·전년 동기·3개월(DH오토넥스)")
+        void byName() throws Exception {
+            for (String name : List.of("분기순이익(손실)", "당기순이익(손실)", "분기연결순이익(손실)", "연결분기순이익(손실)", "연결당기순이익",
+                    "반기순이익", "Ⅸ.분기순이익(손실)", "Ⅵ. 당기순이익(손실)", "XI. 반기순이익", "당기순이익의 귀속")) {
+                JsonNode list = list("[" + row("CIS", OWN, name, "-903820561", "-5473127185", "2887000000", "3860000000") + "]");
+
+                assertThat(ControllingEarnings.parse(list, ReportCode.Q3, true).totalNetIncome()).as(name).isEqualByComparingTo("-54.73");
+                ControllingEarnings.Statement s = ControllingEarnings.parseStatement(list, ReportCode.Q3);
+                assertThat(s.netIncomePrev()).as(name).isEqualByComparingTo("38.60");
+                assertThat(s.netIncomeQuarter()).as(name).isEqualByComparingTo("-9.04");
+                assertThat(ControllingEarnings.foundByName(list)).as(name).isTrue();
+            }
+        }
+
+        @Test
+        @DisplayName("별도 회사는 그 줄이 곧 지배주주 순이익이다(대성미생물) — 연결 회사의 지배주주 몫은 이름으로 짐작하지 않는다")
+        void separateFilerControllingIsNetIncome() throws Exception {
+            JsonNode list = list("[" + row("CIS", OWN, "Ⅸ.분기순이익(손실)", "100000000", "-900000000", "0", "355000000") + "]");
+
+            assertThat(ControllingEarnings.parse(list, ReportCode.Q3, false).ctrlNetIncome()).isEqualByComparingTo("-9");
+            assertThat(ControllingEarnings.parse(list, ReportCode.Q3, false).ctrlNetIncomePrev()).isEqualByComparingTo("3.55");
+            assertThat(ControllingEarnings.parse(list, ReportCode.Q3, true).ctrlNetIncome()).isNull();
+        }
+
+        @Test
+        @DisplayName("'순손실'만 적은 줄·세부 줄은 쓰지 않는다 — 손실을 양수로 적는 회사가 있고, 계속영업·지배주주 몫은 전체가 아니다")
+        void otherRowsAreNotNetIncome() throws Exception {
+            for (String name : List.of("분기순손실", "반기순손실귀속", "법인세비용차감전순이익(손실)", "계속영업당기순이익(손실)", "중단영업당기순이익",
+                    "지배기업의 소유주에게 귀속되는 당기순이익(손실)", "비지배지분에 귀속되는 당기순이익(손실)", "기본주당순이익", "분기순이익조정")) {
+                JsonNode list = list("[" + row("CIS", OWN, name, "100", "500000000000", "100", "300000000000") + "]");
+
+                assertThat(ControllingEarnings.parse(list, ReportCode.Q3, true).totalNetIncome()).as(name).isNull();
+            }
+        }
+
+        @Test
+        @DisplayName("금액 없는 머리줄은 건너뛰고 금액 있는 줄을 읽는다. 표준 계정이 있으면 표준 계정이 먼저다")
+        void headingWithoutAmountIsSkipped() throws Exception {
+            JsonNode heading = list("[" + row("CIS", OWN, "당기순이익(손실)", "", "", "", "") + ","
+                    + row("CIS", OWN, "당기순이익(손실)의 귀속", "804208493", "1995195140", "1154904000", "1894000000") + "]");
+            JsonNode standard = list("[" + row("CIS", OWN, "당기순이익(손실)", "1", "100000000", "1", "100000000") + ","
+                    + row("CIS", "ifrs-full_ProfitLoss", "당기순이익(손실)", "1", "700000000", "1", "600000000") + "]");
+
+            assertThat(ControllingEarnings.parse(heading, ReportCode.H1, true).totalNetIncome()).isEqualByComparingTo("19.95");
+            assertThat(ControllingEarnings.parse(standard, ReportCode.H1, true).totalNetIncome()).isEqualByComparingTo("7");
+        }
+
+        /** 대한제강 2026년 3분기 — 순이익 합계 줄이 없고 계속영업·중단영업을 따로 적는다. 지배주주 몫도 같다. */
+        @Test
+        @DisplayName("합계 줄이 없는 회사(대한제강)는 계속영업 + 중단영업 — 작년 연간 이익으로 만든 PER 이 붙어 있었다")
+        void continuingPlusDiscontinued() throws Exception {
+            String continuing = row("IS", "ifrs-full_ProfitLossFromContinuingOperations", "계속영업이익(손실)",
+                    "-3814483873", "6631047163", "14000000000", "31600000000");
+            String discontinued = row("IS", "ifrs-full_ProfitLossFromDiscontinuedOperations", "중단영업이익(손실)",
+                    "19364082", "-1392215615", "-50000000", "-153000000");
+            String ctrlContinuing = row("IS", "ifrs-full_IncomeFromContinuingOperationsAttributableToOwnersOfParent", "계속영업이익(손실)",
+                    "-3000000000", "7000000000", "13000000000", "30100000000");
+            String ctrlDiscontinued = row("IS", "ifrs-full_IncomeFromDiscontinuedOperationsAttributableToOwnersOfParent", "중단영업이익(손실)",
+                    "10000000", "-1000000000", "-40000000", "-42000000");
+
+            JsonNode list = list("[" + String.join(",", continuing, discontinued, ctrlContinuing, ctrlDiscontinued) + "]");
+            Figures f = ControllingEarnings.parse(list, ReportCode.Q3, true);
+            ControllingEarnings.Statement s = ControllingEarnings.parseStatement(list, ReportCode.Q3);
+
+            assertThat(f.totalNetIncome()).isEqualByComparingTo("52.39");
+            assertThat(s.netIncomePrev()).isEqualByComparingTo("314.47");
+            assertThat(s.netIncomeQuarter()).isEqualByComparingTo("-37.95");
+            assertThat(f.ctrlNetIncome()).isEqualByComparingTo("60");
+            assertThat(f.ctrlNetIncomePrev()).isEqualByComparingTo("300.58");
+
+            JsonNode onlyContinuing = list("[" + continuing + "," + ctrlContinuing + "]");
+            assertThat(ControllingEarnings.parse(onlyContinuing, ReportCode.Q3, true).totalNetIncome())
+                    .as("중단영업을 모르면 전체도 모른다").isNull();
+            assertThat(ControllingEarnings.parse(onlyContinuing, ReportCode.Q3, true).ctrlNetIncome()).isNull();
+        }
+    }
+
     @Nested
     @DisplayName("TTM")
     class TtmCalc {

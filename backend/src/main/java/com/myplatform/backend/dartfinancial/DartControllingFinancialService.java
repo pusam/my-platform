@@ -118,6 +118,11 @@ public class DartControllingFinancialService {
     /** 호출 사이 간격 — 테스트는 0. */
     long callIntervalMillis = 100;
     long corpCodePollMillis = 2000;
+    /**
+     * 순이익 줄을 찾는 규칙을 넓힌 날({@link ControllingEarnings}) — 이 날 전에 읽었는데 순이익이 빈 보고서는 한 번 다시 읽는다. 규칙을 또 넓히면
+     * 이 날짜를 배포일로 옮긴다. 테스트는 고정한 시계에 맞춘다.
+     */
+    LocalDate netIncomeRuleSince = LocalDate.of(2026, 12, 28);
 
     private final AtomicBoolean running = new AtomicBoolean(false);
 
@@ -281,6 +286,9 @@ public class DartControllingFinancialService {
         }
         log.info("[DART 분기] 최근 {}일 접수된 정기보고서 {}건 — 기한 전에 읽은 것 {} · 정정돼 다시 읽은 것 {}(값이 바뀐 것 {} · 알던 항목이 없어 그대로 둔 것 {})",
                 FILING_LOOKBACK_DAYS, run.filings, run.filedEarly, run.reread, run.amended, run.amendedUnreadable);
+        if (run.netIncomeReread > 0) {
+            log.info("[DART 분기] 순이익 줄을 못 읽고 받아 둔 보고서 {}건을 다시 읽었다 — 찾은 것 {}", run.netIncomeReread, run.netIncomeFound);
+        }
         log.info("[DART 분기] 채운 종목 {} · 분기 행 저장 {} · 지운 행 {} · 받은 보고서 {}건 중 매출 없음 {} · 영업이익 없음 {} · 이름으로 찾음 {} · 단위 의심 {}",
                 run.fillStocks, run.quarterRows, run.quarterRowsRemoved, run.statements, run.noRevenue, run.noOperatingProfit, run.byName, run.badScale);
         log.info("[DART 분기] 나중 보고서 기준 {} — 3개월 칸을 다시 받은 보고서 {}(값 있음 {} · 그사이 누적이 바뀌어 붙이지 않음 {} · 보고서 없음 {}) · "
@@ -305,8 +313,9 @@ public class DartControllingFinancialService {
             // 기한 전에 접수된 보고서가 재무제표 API 에 아직 없는 것은 '그보다 옛 보고서도 없다'는 뜻이 아니다 — 멈추지 않는다
             boolean early = key.dueDate().isAfter(run.today);
             if (ok && row.isIncomeParsed()) {
-                if (newerFiling(row, filed.get(key), run.today)) {
-                    Outcome reread = rereadAmended(run, code, corpCode, key, row);
+                boolean amended = newerFiling(row, filed.get(key), run.today);
+                if (amended || netIncomeUnread(row)) {
+                    Outcome reread = reread(run, code, corpCode, key, row, amended);
                     if (reread == Outcome.ABORT || reread == Outcome.FAILED) break;
                     continue;
                 }
@@ -414,6 +423,10 @@ public class DartControllingFinancialService {
                     && same(row.getOperatingProfit(), q.operatingProfit()) && same(row.getNetIncome(), q.netIncome())) {
                 continue;
             }
+            // 못 읽던 순이익만 채워진 분기는 새 실적이 아니다 — 수집 시각을 그대로 둔다(월요일 실적 알림이 이 시각으로 '새로 들어온 것'을 고른다)
+            boolean onlyNetIncomeFilled = row != null && row.isDart() && row.getNetIncome() == null && row.getCollectedAt() != null
+                    && (row.getRevenue() != null || row.getOperatingProfit() != null)
+                    && same(row.getRevenue(), q.revenue()) && same(row.getOperatingProfit(), q.operatingProfit());
             if (row == null) {
                 row = StockQuarterlyFinancial.builder().stockCode(code).fiscalPeriod(q.fiscalPeriod()).build();
             }
@@ -423,7 +436,7 @@ public class DartControllingFinancialService {
             row.setOperatingProfit(q.operatingProfit());
             row.setNetIncome(q.netIncome());
             row.setSource(StockQuarterlyFinancial.SOURCE_DART);
-            row.setCollectedAt(LocalDateTime.now(clock));
+            if (!onlyNetIncomeFilled) row.setCollectedAt(LocalDateTime.now(clock));
             quarterlyRepository.save(row);
             run.quarterRows++;
         }
@@ -559,11 +572,17 @@ public class DartControllingFinancialService {
         return byStock;
     }
 
+    /** 순이익 줄을 찾는 규칙을 넓히기 전에 읽어 순이익이 빈 보고서인가 — 한 번 다시 읽으면 {@code collectedAt} 이 새로 적혀 그만 묻는다. */
+    private boolean netIncomeUnread(DartControllingFinancial row) {
+        return row.getTotalNetIncome() == null && row.getCollectedAt().toLocalDate().isBefore(netIncomeRuleSince);
+    }
+
     /**
-     * 정정된 보고서를 다시 읽어 값을 바꾼다 — 저장된 구분(연결/별도)으로 한 번 묻는다. 정정분을 쓸 수 없으면(없음·외화·단위 이상·알던 항목이
-     * 빠짐) <b>있던 값을 그대로 두고</b> 물어본 시각만 적는다. 네트워크 실패는 시각도 적지 않는다(다음 회차에 다시).
+     * 받아 둔 보고서를 다시 읽어 값을 바꾼다 — 정정됐거나({@code amended}) 순이익 줄을 못 읽었던 것. 저장된 구분(연결/별도)으로 한 번 묻는다. 새 응답을
+     * 쓸 수 없으면(없음·외화·단위 이상·알던 항목이 빠짐) <b>있던 값을 그대로 두고</b> 물어본 시각만 적는다. 네트워크 실패는 시각도 적지
+     * 않는다(다음 회차에 다시).
      */
-    private Outcome rereadAmended(Run run, String code, String corpCode, ReportKey key, DartControllingFinancial row) {
+    private Outcome reread(Run run, String code, String corpCode, ReportKey key, DartControllingFinancial row, boolean amended) {
         if (run.calls >= MAX_CALLS_PER_RUN) {
             run.abortReason = "CALL_BUDGET";
             return Outcome.ABORT;
@@ -579,7 +598,8 @@ public class DartControllingFinancialService {
             run.abortReason = "DART status " + status + " " + root.path("message").asText();
             return Outcome.ABORT;
         }
-        run.reread++;
+        if (amended) run.reread++;
+        else run.netIncomeReread++;
         JsonNode list = root.path("list");
         boolean usable = "000".equals(status) && ControllingEarnings.foreignCurrency(list) == null;
         List<java.math.BigDecimal> before = figuresOf(row);
@@ -589,7 +609,7 @@ public class DartControllingFinancialService {
             List<java.math.BigDecimal> read = java.util.Arrays.asList(s.revenue(), s.operatingProfit(), f.totalNetIncome(), f.ctrlNetIncome(), f.ctrlEquity());
             // 알던 항목이 정정분에 없으면(표준 계정을 떼고 다시 냈거나 일부만 실려 왔다) 쓰지 않는다 — 덮으면 빈칸이 되고 그 분기 행도 지워진다
             boolean lost = java.util.stream.IntStream.range(0, before.size()).anyMatch(i -> before.get(i) != null && read.get(i) == null);
-            if (lost) {
+            if (lost && amended) {
                 run.amendedUnreadable++;
                 log.info("[DART 분기] {} {}/{} 정정분에 알던 항목이 없다 — 있던 값을 그대로 둔다. [매출, 영업이익, 순이익, 지배주주 순이익, 지배지분 자본] {} → {}",
                         code, key.bsnsYear(), key.code().code, before, read);
@@ -599,7 +619,8 @@ public class DartControllingFinancialService {
         if (usable) {
             applyReport(run, row, code, key, row.getFsDiv(), list);
             List<java.math.BigDecimal> after = figuresOf(row);
-            if (!sameAll(before, after)) {
+            if (!amended && row.getTotalNetIncome() != null) run.netIncomeFound++;
+            if (amended && !sameAll(before, after)) {
                 run.amended++;
                 if (run.rereadSamples++ < MISSING_ACCOUNT_SAMPLES) {
                     log.info("[DART 분기] {} {}/{} 정정 — [매출, 영업이익, 순이익, 지배주주 순이익, 지배지분 자본] {} → {}",
@@ -805,7 +826,7 @@ public class DartControllingFinancialService {
         int fillStocks, quarterRows, quarterRowsRemoved, statements, noRevenue, noOperatingProfit, byName, missingSamples, badScale;
         int threeMonthRefetched, threeMonthFilled, threeMonthAmended, threeMonthMissing, amendedSamples;
         int basisStocks, basisChanged, basisAdded, basisRemoved;
-        int filings, filedEarly, reread, amended, amendedUnreadable, rereadSamples;
+        int filings, filedEarly, reread, amended, amendedUnreadable, rereadSamples, netIncomeReread, netIncomeFound;
         final Map<String, java.math.BigDecimal> marketCaps = new HashMap<>();
         String abortReason;
 

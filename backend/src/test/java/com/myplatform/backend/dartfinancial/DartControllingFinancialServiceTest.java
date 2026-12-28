@@ -76,6 +76,7 @@ class DartControllingFinancialServiceTest {
         // 전 종목 채우기는 운영 기본 켬(2026-11-16)이지만 이 파일의 다른 테스트는 '누구를 채우나'(needsFill)를 재므로 끈 채로 둔다 —
         // 켠 동작은 fillAll* 테스트가 따로 본다
         service.fillAll = false;
+        service.netIncomeRuleSince = LocalDate.of(2026, 9, 2);   // 운영은 배포일 — 이 파일의 시계는 9/30 이다
 
         when(quarterRepo.findAllSince(any())).thenAnswer(inv -> {
             List<StockQuarterlyFinancial> out = new ArrayList<>(quarters);
@@ -225,6 +226,59 @@ class DartControllingFinancialServiceTest {
         assertThat(calls).hasSize(callsBefore);
         assertThat(s.quarterRows()).isZero();
         assertThat(quarter("202606").getCollectedAt()).isEqualTo(firstWrite);
+    }
+
+    @Test
+    @DisplayName("순이익 줄을 못 읽고 받아 둔 보고서는 한 번만 다시 읽는다(2026-12-28) — 순이익만 채워진 분기는 '새로 들어온 실적'이 아니다")
+    void reportsWithoutNetIncomeAreReadOnceMore() {
+        universe("140410");
+        corp("140410", "00123456");
+        noKisQuarters.add("140410");
+        nineReports("00123456");
+        service.collect();
+        java.time.LocalDateTime firstRead = java.time.LocalDateTime.of(2026, 9, 1, 21, 30);
+        // 그때는 순이익 줄의 이름을 몰랐다 — 반기보고서와 그 분기들의 순이익이 비어 있다
+        DartControllingFinancial half = savedRow(2026, "11012");
+        half.setTotalNetIncome(null);
+        half.setCtrlNetIncome(null);
+        saved.forEach(r -> r.setCollectedAt(firstRead));
+        quarters.forEach(q -> q.setCollectedAt(firstRead));
+        quarter("202606").setNetIncome(null);
+        calls.clear();
+
+        service.collect();
+
+        assertThat(calls).containsExactly("00123456/2026/11012/OFS");
+        assertThat(half.getTotalNetIncome()).isEqualByComparingTo("5000");
+        assertThat(quarter("202606").getNetIncome()).isEqualByComparingTo("3000");
+        assertThat(quarter("202606").getCollectedAt()).as("실적이 새로 들어온 날이 아니라 못 읽던 칸을 읽은 날이다").isEqualTo(firstRead);
+
+        // 다시 읽어도 없으면 그날로 끝 — 매일 묻지 않는다
+        half.setTotalNetIncome(null);
+        calls.clear();
+        service.collect();
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    @DisplayName("순이익을 다시 읽다 실패하거나 알던 항목이 빠져 오면 있던 값을 지우지 않는다")
+    void rereadForNetIncomeKeepsWhatWasKnown() {
+        universe("140410");
+        corp("140410", "00123456");
+        noKisQuarters.add("140410");
+        nineReports("00123456");
+        service.collect();
+        DartControllingFinancial half = savedRow(2026, "11012");
+        half.setTotalNetIncome(null);
+        saved.forEach(r -> r.setCollectedAt(java.time.LocalDateTime.of(2026, 9, 1, 21, 30)));
+        responses.put("00123456/2026/11012/OFS", "THROW");
+        int before = quarters.size();
+
+        service.collect();
+
+        assertThat(half.getRevenue()).isEqualByComparingTo("22000");
+        assertThat(quarters).as("보고서를 비워 두고 다시 받으면 그 사이 분기 행이 지워진다").hasSize(before);
+        assertThat(half.getCollectedAt().toLocalDate()).as("실패는 물어본 것으로 치지 않는다").isEqualTo(LocalDate.of(2026, 9, 1));
     }
 
     @Test

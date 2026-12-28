@@ -39,6 +39,12 @@ public final class ControllingEarnings {
 
     static final String ID_CTRL_NET_INCOME = "ifrs-full_ProfitLossAttributableToOwnersOfParent";
     static final String ID_NET_INCOME = "ifrs-full_ProfitLoss";
+    /** 합계 줄 없이 계속영업·중단영업으로 나눠 적는 회사의 두 표준 계정(전체 순이익, 지배주주 몫) — 둘을 더한 것이 정의상 순이익이다. */
+    private static final List<String> NET_INCOME_PARTS = List.of(
+            "ifrs-full_ProfitLossFromContinuingOperations", "ifrs-full_ProfitLossFromDiscontinuedOperations");
+    private static final List<String> CTRL_NET_INCOME_PARTS = List.of(
+            "ifrs-full_IncomeFromContinuingOperationsAttributableToOwnersOfParent",
+            "ifrs-full_IncomeFromDiscontinuedOperationsAttributableToOwnersOfParent");
     static final String ID_CTRL_EQUITY = "ifrs-full_EquityAttributableToOwnersOfParent";
     static final String ID_EQUITY = "ifrs-full_Equity";
     static final String ID_REVENUE = "ifrs-full_Revenue";
@@ -52,6 +58,14 @@ public final class ControllingEarnings {
      */
     private static final java.util.Set<String> REVENUE_NAMES = java.util.Set.of("매출액", "매출", "수익(매출액)", "영업수익");
     private static final java.util.Set<String> OPERATING_PROFIT_NAMES = java.util.Set.of("영업이익", "영업이익(손실)", "영업손익");
+    /**
+     * 순이익 줄의 이름(2026-12-28) — '분기순이익(손실)'·'연결당기순이익'·'당기순이익의 귀속' 처럼 전체 순이익뿐인 말만. 계속영업·지배주주 몫·
+     * 법인세 차감 전은 걸리지 않는다. '분기순손실'도 넣지 않는다 — 영업손실과 같은 이유다.
+     */
+    private static final java.util.regex.Pattern NET_INCOME_NAME = java.util.regex.Pattern.compile(
+            "(연결)?(당기|분기|반기|당분기|당반기)(연결)?순(이익|손익)(\\((순)?손실\\))?(의귀속)?");
+    /** 줄 앞의 번호('Ⅸ.' · 'XI.' · '9.') — 이름이 아니다. */
+    private static final java.util.regex.Pattern LINE_NUMBER = java.util.regex.Pattern.compile("^[\\p{Nl}IVX0-9]+\\.");
 
     /** 정기보고서 코드 — 한 회계연도 안의 순서·회계연도 시작부터의 개월 수와 제출 기한(기간 말 + 45일 / 사업보고서 + 90일). */
     public enum ReportCode {
@@ -196,21 +210,61 @@ public final class ControllingEarnings {
 
     // ==================== 파싱 ====================
 
+    /** 손익 한 줄의 금액(억원) — 당기 누적·전년 동기 누적·3개월. 모르는 칸은 null. */
+    private record Amounts(BigDecimal cumulative, BigDecimal previous, BigDecimal quarter) {
+
+        static final Amounts UNKNOWN = new Amounts(null, null, null);
+
+        static Amounts of(JsonNode row, ReportCode code) {
+            return row == null ? UNKNOWN
+                    : new Amounts(ControllingEarnings.cumulative(row, code), previousCumulative(row, code), threeMonth(row, code));
+        }
+
+        /** 두 줄의 합 — 한쪽이라도 모르는 칸은 모른다. */
+        Amounts plus(Amounts o) {
+            return new Amounts(sum(cumulative, o.cumulative), sum(previous, o.previous), sum(quarter, o.quarter));
+        }
+
+        private static BigDecimal sum(BigDecimal a, BigDecimal b) {
+            return a == null || b == null ? null : a.add(b);
+        }
+    }
+
+    /**
+     * 비지배지분까지의 순이익 — 표준 계정, 없으면 이름이 순이익인 줄, 그것도 없으면 계속영업 + 중단영업(2026-12-28, §4c.70). 12/28 운영에서
+     * 40여 회사가 표준 계정 없이 냈다. 못 읽으면 최근 4분기를 만들지 못해 작년 연간 이익으로 만든 PER 이 남는다(대한제강).
+     */
+    private static Amounts netIncome(JsonNode list, ReportCode code) {
+        JsonNode row = incomeRow(list, ID_NET_INCOME);
+        if (row == null) row = netIncomeRowByName(list);
+        return row != null ? Amounts.of(row, code) : sumOf(list, NET_INCOME_PARTS, code);
+    }
+
+    /** 지배주주 순이익(연결) — 표준 계정만. 합계 줄이 없으면 표준 계정인 계속영업 + 중단영업의 지배주주 몫. 이름으로 짐작하지 않는다. */
+    private static Amounts controllingNetIncome(JsonNode list, ReportCode code) {
+        JsonNode row = incomeRow(list, ID_CTRL_NET_INCOME);
+        return row != null ? Amounts.of(row, code) : sumOf(list, CTRL_NET_INCOME_PARTS, code);
+    }
+
+    private static Amounts sumOf(JsonNode list, List<String> accountIds, ReportCode code) {
+        return accountIds.stream().map(id -> Amounts.of(incomeRow(list, id), code)).reduce(Amounts::plus).orElse(Amounts.UNKNOWN);
+    }
+
     /**
      * {@code fnlttSinglAcntAll} 응답의 {@code list} → 값. 손익 계정은 손익계산서(IS)를 먼저 보고 없으면 포괄손익계산서(CIS) —
      * 다우기술·F&F홀딩스는 지배주주 귀속 순이익이 CIS 에만 있다(삼성전자는 IS). 연결({@code consolidated})이 아니면
-     * 비지배지분이 없으므로 지배주주 = 당기순이익·자본총계다. 표준 계정 ID 가 없으면(비표준 계정) 그 값은 모른다(null).
+     * 비지배지분이 없으므로 지배주주 = 당기순이익·자본총계다. 연결의 지배주주 몫은 표준 계정 ID 가 없으면(비표준 계정) 모른다(null).
      */
     public static Figures parse(JsonNode list, ReportCode code, boolean consolidated) {
         if (list == null || !list.isArray() || list.isEmpty()) {
             return new Figures(null, null, null, null, null, null);
         }
-        JsonNode ctrlNi = incomeRow(list, consolidated ? ID_CTRL_NET_INCOME : ID_NET_INCOME);
-        JsonNode totalNi = incomeRow(list, ID_NET_INCOME);
+        Amounts totalNi = netIncome(list, code);
+        Amounts ctrlNi = consolidated ? controllingNetIncome(list, code) : totalNi;
         JsonNode ctrlEq = balanceRow(list, consolidated ? ID_CTRL_EQUITY : ID_EQUITY);
         JsonNode totalEq = balanceRow(list, ID_EQUITY);
         return new Figures(
-                cumulative(ctrlNi, code), previousCumulative(ctrlNi, code), cumulative(totalNi, code),
+                ctrlNi.cumulative(), ctrlNi.previous(), totalNi.cumulative(),
                 ctrlEq == null ? null : eok(ctrlEq.path("thstrm_amount").asText(null)),
                 totalEq == null ? null : eok(totalEq.path("thstrm_amount").asText(null)),
                 filedOn(list.get(0).path("rcept_no").asText(null)));
@@ -228,22 +282,23 @@ public final class ControllingEarnings {
         if (revenue == null) revenue = incomeRowByName(list, REVENUE_NAMES);
         JsonNode operating = incomeRow(list, ID_OPERATING_PROFIT);
         if (operating == null) operating = incomeRowByName(list, OPERATING_PROFIT_NAMES);
-        JsonNode netIncome = incomeRow(list, ID_NET_INCOME);
+        Amounts netIncome = netIncome(list, code);
         JsonNode assets = balanceRow(list, ID_ASSETS);
         JsonNode liabilities = balanceRow(list, ID_LIABILITIES);
         return new Statement(cumulative(revenue, code), cumulative(operating, code),
                 assets == null ? null : eok(assets.path("thstrm_amount").asText(null)),
                 liabilities == null ? null : eok(liabilities.path("thstrm_amount").asText(null)),
                 previousCumulative(revenue, code), previousCumulative(operating, code),
-                previousCumulative(netIncome, code),
-                threeMonth(revenue, code), threeMonth(operating, code), threeMonth(netIncome, code));
+                netIncome.previous(),
+                threeMonth(revenue, code), threeMonth(operating, code), netIncome.quarter());
     }
 
     /** 표준 계정 대신 이름으로 찾은 값이 있는 보고서인가 — 회차 요약의 '이름으로 찾음'. */
     static boolean foundByName(JsonNode list) {
         if (list == null || !list.isArray()) return false;
         return (incomeRow(list, ID_REVENUE) == null && incomeRowByName(list, REVENUE_NAMES) != null)
-                || (incomeRow(list, ID_OPERATING_PROFIT) == null && incomeRowByName(list, OPERATING_PROFIT_NAMES) != null);
+                || (incomeRow(list, ID_OPERATING_PROFIT) == null && incomeRowByName(list, OPERATING_PROFIT_NAMES) != null)
+                || (incomeRow(list, ID_NET_INCOME) == null && netIncomeRowByName(list) != null);
     }
 
     /** 손익 행의 계정 이름 앞부분 — 표준 계정을 못 찾았을 때 로그로 남긴다. */
@@ -260,10 +315,20 @@ public final class ControllingEarnings {
     }
 
     private static JsonNode incomeRowByName(JsonNode list, java.util.Set<String> names) {
+        return incomeRowByName(list, row -> names.contains(row.path("account_nm").asText("").replace(" ", "")));
+    }
+
+    /** 이름이 순이익이고 금액이 적힌 줄 — 금액 없는 머리줄('당기순이익(손실)' 아래에 귀속을 나눠 적는 회사)은 건너뛴다. */
+    private static JsonNode netIncomeRowByName(JsonNode list) {
+        return incomeRowByName(list, row -> NET_INCOME_NAME.matcher(LINE_NUMBER.matcher(
+                        row.path("account_nm").asText("").replaceAll("\\s+", "")).replaceFirst("")).matches()
+                && (eok(row.path("thstrm_amount").asText(null)) != null || eok(row.path("thstrm_add_amount").asText(null)) != null));
+    }
+
+    private static JsonNode incomeRowByName(JsonNode list, java.util.function.Predicate<JsonNode> wanted) {
         JsonNode cis = null;
         for (JsonNode row : list) {
-            String name = row.path("account_nm").asText("").replace(" ", "");
-            if (!names.contains(name)) continue;
+            if (!wanted.test(row)) continue;
             String sj = row.path("sj_div").asText();
             if ("IS".equals(sj)) return row;
             if ("CIS".equals(sj) && cis == null) cis = row;
