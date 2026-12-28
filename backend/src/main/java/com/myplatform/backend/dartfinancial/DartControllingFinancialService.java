@@ -423,10 +423,6 @@ public class DartControllingFinancialService {
                     && same(row.getOperatingProfit(), q.operatingProfit()) && same(row.getNetIncome(), q.netIncome())) {
                 continue;
             }
-            // 못 읽던 순이익만 채워진 분기는 새 실적이 아니다 — 수집 시각을 그대로 둔다(월요일 실적 알림이 이 시각으로 '새로 들어온 것'을 고른다)
-            boolean onlyNetIncomeFilled = row != null && row.isDart() && row.getNetIncome() == null && row.getCollectedAt() != null
-                    && (row.getRevenue() != null || row.getOperatingProfit() != null)
-                    && same(row.getRevenue(), q.revenue()) && same(row.getOperatingProfit(), q.operatingProfit());
             if (row == null) {
                 row = StockQuarterlyFinancial.builder().stockCode(code).fiscalPeriod(q.fiscalPeriod()).build();
             }
@@ -436,7 +432,7 @@ public class DartControllingFinancialService {
             row.setOperatingProfit(q.operatingProfit());
             row.setNetIncome(q.netIncome());
             row.setSource(StockQuarterlyFinancial.SOURCE_DART);
-            if (!onlyNetIncomeFilled) row.setCollectedAt(LocalDateTime.now(clock));
+            row.setCollectedAt(LocalDateTime.now(clock));
             quarterlyRepository.save(row);
             run.quarterRows++;
         }

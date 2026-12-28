@@ -229,7 +229,7 @@ class DartControllingFinancialServiceTest {
     }
 
     @Test
-    @DisplayName("순이익 줄을 못 읽고 받아 둔 보고서는 한 번만 다시 읽는다(2026-12-28) — 순이익만 채워진 분기는 '새로 들어온 실적'이 아니다")
+    @DisplayName("순이익 줄을 못 읽고 받아 둔 보고서는 한 번만 다시 읽는다(2026-12-28)")
     void reportsWithoutNetIncomeAreReadOnceMore() {
         universe("140410");
         corp("140410", "00123456");
@@ -251,7 +251,6 @@ class DartControllingFinancialServiceTest {
         assertThat(calls).containsExactly("00123456/2026/11012/OFS");
         assertThat(half.getTotalNetIncome()).isEqualByComparingTo("5000");
         assertThat(quarter("202606").getNetIncome()).isEqualByComparingTo("3000");
-        assertThat(quarter("202606").getCollectedAt()).as("실적이 새로 들어온 날이 아니라 못 읽던 칸을 읽은 날이다").isEqualTo(firstRead);
 
         // 다시 읽어도 없으면 그날로 끝 — 매일 묻지 않는다
         half.setTotalNetIncome(null);

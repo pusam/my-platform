@@ -2,6 +2,8 @@ package com.myplatform.backend.service;
 
 import com.myplatform.backend.dartfinancial.DartCompany;
 import com.myplatform.backend.dartfinancial.DartCompanyRepository;
+import com.myplatform.backend.dartfinancial.DartControllingFinancial;
+import com.myplatform.backend.dartfinancial.DartControllingFinancialRepository;
 import com.myplatform.backend.dto.EarningSurpriseDto;
 import com.myplatform.backend.dto.EarningSurpriseDto.SurpriseType;
 import com.myplatform.backend.entity.StockFinancialData;
@@ -59,6 +61,10 @@ public class EarningSurpriseService {
     /** 결산월 — 최신 분기의 다음 보고서가 언제까지 나와야 하는지 안다({@link QuarterlyFinancials#isSuperseded}). 없으면 모르는 것으로 본다. */
     @Autowired(required = false)
     DartCompanyRepository dartCompanyRepository;
+
+    /** 분기 보고서의 접수일 — 월요일 알림이 새로 나온 실적과 우리가 다시 읽었을 뿐인 실적을 가른다. 없으면 모르는 것으로 본다. */
+    @Autowired(required = false)
+    private DartControllingFinancialRepository dartReportRepository;
 
     /** 이름을 올린 종목의 최근 위험 공시 한 줄(§4b.9, 2026-12-24) — 표시 전용. 없으면(단위 테스트) 붙이지 않는다. */
     @Autowired(required = false)
@@ -537,6 +543,7 @@ public class EarningSurpriseService {
 
     private static final DateTimeFormatter QUARTER_MONTH = DateTimeFormatter.ofPattern("yyyy.MM");
     private static final int ALERT_LIMIT = 10;
+    private static final int FILED_WITHIN_DAYS = 30;
 
     /** 지난번 이 알림이 나간 월요일 — 그날이 휴장이라 쉬었으면 그 전 월요일. */
     public static LocalDate previousAlertDay(LocalDate today, MarketCalendarService calendar) {
@@ -555,9 +562,13 @@ public class EarningSurpriseService {
     public void sendEarningSurpriseAlert(LocalDate since) {
         log.info("[어닝서프라이즈] 텔레그램 알림 시작 — {} 부터 들어온 실적만", since);
 
-        List<EarningSurpriseDto> fresh = newlyReported(detectEarningSurprises(), since).stream()
+        List<EarningSurpriseDto> arrived = newlyReported(detectEarningSurprises(), since).stream()
                 .filter(s -> stockStatusService == null || stockStatusService.isActive(s.getStockCode()))
                 .collect(Collectors.toList());
+        List<EarningSurpriseDto> fresh = arrived.stream().filter(s -> !filedLongAgo(s, since)).collect(Collectors.toList());
+        if (fresh.size() < arrived.size()) {
+            log.info("[어닝서프라이즈] 접수된 지 오래인 실적 {}건은 뺀다 — 보고서를 다시 읽었거나 처음 받았을 뿐이다", arrived.size() - fresh.size());
+        }
         if (fresh.isEmpty()) {
             log.info("[어닝서프라이즈] 새로 들어온 실적 중 이익이 크게 는 종목 없음 - 알림 생략");
             return;
@@ -607,6 +618,25 @@ public class EarningSurpriseService {
                 .sorted(java.util.Comparator.comparing(EarningSurpriseService::increase,
                         java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * 그 분기 보고서가 접수된 지 오래인가 — {@code since} 보다 {@value #FILED_WITHIN_DAYS}일 넘게 앞이면 새로 나온 실적이 아니다. 저장 시각만으로는
+     * 가릴 수 없다: 못 읽던 칸을 다시 읽거나(2026-12-28 약 190건) 새 상장사를 처음 받아도 새로 찍힌다. 접수 뒤 며칠 늦게 읽는 일이 있어 여유를 둔다.
+     * 정정해 다시 낸 보고서는 그 접수일이다. 접수일이나 결산월을 모르면 false.
+     */
+    private boolean filedLongAgo(EarningSurpriseDto s, LocalDate since) {
+        if (dartReportRepository == null || dartCompanyRepository == null || s.getLatestReportDate() == null) return false;
+        try {
+            String fiscalMonth = dartCompanyRepository.findById(s.getStockCode()).map(DartCompany::getFiscalMonth).orElse(null);
+            if (fiscalMonth == null) return false;
+            LocalDate filedOn = DartControllingFinancial.filedOn(
+                    dartReportRepository.findByStockCode(s.getStockCode()), Integer.parseInt(fiscalMonth), s.getLatestReportDate());
+            return filedOn != null && filedOn.isBefore(since.minusDays(FILED_WITHIN_DAYS));
+        } catch (Exception e) {
+            log.warn("[어닝서프라이즈] {} 보고서 접수일 조회 실패 — 새 실적으로 본다: {}", s.getStockCode(), e.getMessage());
+            return false;
+        }
     }
 
     /** 판정이 본 이익 — 영업이익, 없으면 순이익({@link #classify} 와 같은 갈래). */

@@ -9,6 +9,8 @@ import lombok.NoArgsConstructor;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.util.Collection;
 
 /**
  * DART 정기보고서 한 건의 지배주주 순이익·지배지분 자본(V64, 2026-09-30) — 원본 보존용, 계산은 {@link ControllingEarnings}.
@@ -141,6 +143,13 @@ public class DartControllingFinancial {
     /** 이 보고서의 키 — {@code fiscalMonth} 는 {@link DartCompany#annualCycleMonth}, 그것을 모르는 회사는 12(DART 표기 그대로). */
     ControllingEarnings.ReportKey key(int fiscalMonth) {
         return ControllingEarnings.ReportKey.ofDart(bsnsYear, ControllingEarnings.ReportCode.of(reprtCode), fiscalMonth);
+    }
+
+    /** {@code periodEnd} 로 끝나는 보고서가 접수된 날(정정했으면 마지막 접수일) — 그런 보고서가 없으면 null. */
+    public static LocalDate filedOn(Collection<DartControllingFinancial> reports, int fiscalMonth, LocalDate periodEnd) {
+        return reports.stream()
+                .filter(r -> r.getFiledOn() != null && r.key(fiscalMonth).periodEnd().equals(YearMonth.from(periodEnd)))
+                .map(DartControllingFinancial::getFiledOn).max(LocalDate::compareTo).orElse(null);
     }
 
     /** TTM 계산 입력으로. */

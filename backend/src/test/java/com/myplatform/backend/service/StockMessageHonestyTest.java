@@ -1,5 +1,9 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.dartfinancial.DartCompany;
+import com.myplatform.backend.dartfinancial.DartCompanyRepository;
+import com.myplatform.backend.dartfinancial.DartControllingFinancial;
+import com.myplatform.backend.dartfinancial.DartControllingFinancialRepository;
 import com.myplatform.backend.dto.AiStockRecommendationDto;
 import com.myplatform.backend.dto.EarningSurpriseDto;
 import com.myplatform.backend.dto.ScreenerResultDto;
@@ -12,6 +16,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -132,6 +137,41 @@ class StockMessageHonestyTest {
 
         earningService(old, unknown, earning("018500", "동원금속", "144", "352", "85").latestCollectedOn(since).build()).sendEarningSurpriseAlert(since);
         assertThat(sentMessage()).contains("동원금속").doesNotContain("드림텍").doesNotContain("AK홀딩스");
+    }
+
+    /**
+     * 우리가 다시 읽기만 해도 그 분기 행의 저장 시각은 새로 찍힌다 — 12/28 밤 순이익 줄을 못 읽었던 보고서 190건을 다시 읽고, 글자가 든 종목코드의
+     * 새 상장사도 그날 처음 받는다. 실적은 11월에 나온 것이다.
+     */
+    @Test
+    @DisplayName("재현: 다시 읽었거나 처음 받은 옛 실적은 '새 실적'이 아니다 — 그 분기 보고서가 언제 접수됐는지로 가른다")
+    void earningSurpriseIgnoresResultsFiledLongAgo() {
+        LocalDate since = LocalDate.of(2026, 12, 28);
+        EarningSurpriseService service = earningService(
+                earning("084010", "대한제강", "10", "90", "50").latestCollectedOn(since).build(),       // 11/14 에 낸 3분기보고서
+                earning("027580", "상보", "10", "80", "50").latestCollectedOn(since).build(),           // 12/22 에 정정해 다시 냈다
+                earning("950110", "SBI핀테크", "10", "70", "50").latestCollectedOn(since).build(),      // 접수일을 모른다
+                earning("003610", "방림", "10", "60", "50").latestCollectedOn(since).build());          // 9월 결산 — 12/18 에 낸 사업보고서
+        var reports = mock(DartControllingFinancialRepository.class);
+        when(reports.findByStockCode("084010")).thenReturn(List.of(
+                filing(2026, "11014", LocalDate.of(2026, 11, 14)), filing(2026, "11012", LocalDate.of(2026, 8, 14))));
+        when(reports.findByStockCode("027580")).thenReturn(List.of(
+                filing(2026, "11014", LocalDate.of(2026, 12, 22)), filing(2026, "11012", LocalDate.of(2026, 8, 14))));
+        when(reports.findByStockCode("003610")).thenReturn(List.of(
+                filing(2026, "11011", LocalDate.of(2026, 12, 18)), filing(2026, "11014", LocalDate.of(2026, 8, 14))));
+        var companies = mock(DartCompanyRepository.class);
+        when(companies.findById(anyString())).thenReturn(Optional.of(DartCompany.builder().fiscalMonth("12").build()));
+        when(companies.findById("003610")).thenReturn(Optional.of(DartCompany.builder().fiscalMonth("09").build()));
+        ReflectionTestUtils.setField(service, "dartReportRepository", reports);
+        ReflectionTestUtils.setField(service, "dartCompanyRepository", companies);
+
+        service.sendEarningSurpriseAlert(since);
+
+        assertThat(sentMessage()).contains("종목 3곳").contains("상보").contains("SBI핀테크").contains("방림").doesNotContain("대한제강");
+    }
+
+    private static DartControllingFinancial filing(int bsnsYear, String reprtCode, LocalDate filedOn) {
+        return DartControllingFinancial.builder().bsnsYear(bsnsYear).reprtCode(reprtCode).filedOn(filedOn).build();
     }
 
     @Test
