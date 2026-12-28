@@ -867,6 +867,26 @@ describe('TodayBriefingTab — 거래대금 하한(2026-11-11)', () => {
     expect(w.find('.ts-foot').text()).toContain('외국인+기관은 20거래일 순매수 합(장 마감 확정치, 12/24까지)')
   })
 
+  // 2026-12-29 — '실적 좋음' 점수만 있고 얼마나 늘었는지, 다음 실적이 언제인지는 카드에 없었다. 발굴 카드와 같은 줄을 쓴다.
+  it('후보 카드에 최근 분기 이익과 예고된 다음 실적 날짜를 보인다 — 모르는 종목은 줄이 없고, 뜻은 목록 아래', async () => {
+    stubAll()
+    const quarter = { available: true, byCode: {
+      '036710': { periodEnd: '2026-09-30', operatingProfitEok: 124, yearAgoOperatingProfitEok: 100, netIncomeEok: 90, yearAgoNetIncomeEok: 80, nextResultOn: '2027-01-22' },
+      '010640': { periodEnd: '2026-09-30', operatingProfitEok: -28, yearAgoOperatingProfitEok: 10, netIncomeEok: -30, yearAgoNetIncomeEok: 9 } } }
+    recommendationAPI.getTop5.mockResolvedValue({ data: { ...liquidResponse.data, quarter } })
+    const w = await mountTab()
+    const line = w.findAll('.candidate-card').map(c => c.find('.cc-quarter'))
+    expect(line[0].text().replace(/\s+/g, ' ')).toBe('7~9월 영업이익 1년 전보다 +24% · 다음 실적 1/22 발표 예정')
+    expect(line[1].text().replace(/\s+/g, ' ')).toBe('7~9월 영업손실 28억 · 1년 전엔 이익')
+    expect(line[2].exists()).toBe(false)
+    expect(w.find('.ts-foot').text()).toContain('분기 이익은 최근 분기를 1년 전 같은 분기와 견준 값(공시) · 발표 예정일은 회사가 예고한 날짜라 바뀔 수 있습니다')
+
+    recommendationAPI.getTop5.mockResolvedValue(liquidResponse)   // 옛 응답(칸 없음)
+    const old = await mountTab()
+    expect(old.find('.cc-quarter').exists()).toBe(false)
+    expect(old.find('.ts-foot').text()).not.toContain('분기 이익')
+  })
+
   it('순매수를 조회하지 못했으면 줄을 만들지 않고 목록 아래에 그렇게 적는다 — 옛 응답(칸 없음)이면 아무 말도 안 한다', async () => {
     stubAll()
     recommendationAPI.getTop5.mockResolvedValue({ data: { ...liquidResponse.data, netBuy: { available: false, windowDays: 20, byCode: {} } } })

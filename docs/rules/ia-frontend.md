@@ -56,6 +56,7 @@
       - 화면(`QuarterResultLine.vue`·`marketDataLabels.quarterResultParts`)은 사실만 말한다: 1년 전이 손실이거나 모르면 % 를 만들지 않고 금액으로, 영업이익이 나도 순손실이면 순손실을 덧붙인다. 결산월이 회사마다 달라 '3분기' 대신 '7~9월', 해가 바뀌어도 맞게 '작년' 대신 '1년 전'. 모르면 줄이 없고, 조회 실패는 목록 아래 한 줄이 말한다.
       - 배포 전 대조(12/28): 세 목록과 주도주의 49종목, 영업이익·순이익 194개를 네이버 증권 분기 실적과 견줘 193개가 같았다(나머지 하나는 1년 전 값을 회사가 고쳐 적은 2% 차이). 그날 저녁 344종목으로 넓히자 그런 회사가 34곳이었다 — 위 비교 칸으로 고쳤다.
       - 회귀 `RecentQuarterResultServiceTest`·`ValueDividendServiceTest`(응답에 실리는지)·프론트 `QuarterResultLine`·`StockTradingDashboardV2.valueList`·`SectionLeaders`.
+      - **'오늘' 탭 매수후보 카드에도 같은 줄을 쓴다(2026-12-29, `GET /api/recommendation/top5` 의 `quarter`)** — 며칠 갖고 있을 종목이면 그 사이에 실적이 나오는지(아래 '다음 실적')가 더 중요하다. 후보의 '실적급증' 꼬리표는 **직전 분기** 대비라, 나란히 놓여도 헷갈리지 않게 '실적급증(직전 분기 +264%)'처럼 기준을 적는다(점수는 그대로). 회귀 `RecommendationEarningsTagTest`·프론트 `TodayBriefingTab`.
       - **눌러 들어간 종목 상세엔 최근 다섯 분기 표(2026-12-29, `/api/stock/{code}/quarters` → `RecentQuarterResultService.historyOf` → `components/v2/QuarterHistoryTable.vue`)** — 카드의 '1년 전보다 -99%'만으로는 한 번 미끄러진 건지 내내 줄어 온 건지 모른다(금호석유화학 12/28: 844 → 16 → 594 → 3,390 → -208억). 값은 카드와 같은 입구라 머리 줄의 말도 같고, 표시 전용이다.
         - 단위는 억 원 하나로(조와 섞지 않는다 — 위아래로 견주는 표다). 새 분기부터 다섯이라 맨 위와 맨 아래가 같은 석 달이고, **맨 아래 칸은 머리 줄이 견준 바로 그 값**(회사가 다시 적은 작년 숫자 — §4c.63, 잠정실적이면 그 공시가 적은 작년 값)이다. 예전에 낸 숫자를 두면 말과 표가 어긋난다.
         - 가운데 모르는 분기는 빈 줄('-')로 남긴다 — 건너뛰면 이어진 분기로 읽힌다. 분기 실적이 없는 종목(ETF)은 표가 없고, 조회 실패는 '불러오지 못했습니다'. 회귀 `RecentQuarterResultServiceTest`·`StockDetailControllerTest`·프론트 `QuarterHistoryTable`.

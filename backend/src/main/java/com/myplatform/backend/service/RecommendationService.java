@@ -2469,10 +2469,11 @@ public class RecommendationService {
                     score.earnings = 20;
                     score.tags.add("흑자전환");
                 } else {
+                    // 직전 분기 대비 — 카드의 '1년 전보다 N%'(RecentQuarterResultService)와 섞이지 않게 기준을 적는다(2026-12-29)
                     double cr = safeDouble(s.getOperatingProfitChangeRate());
-                    if (cr >= 100) { score.earnings = 20; score.tags.add("실적급증+" + (int)cr + "%"); }
-                    else if (cr >= 50) { score.earnings = 16; score.tags.add("실적개선+" + (int)cr + "%"); }
-                    else if (cr >= 30) { score.earnings = 12; score.tags.add("실적개선+" + (int)cr + "%"); }
+                    if (cr >= 100) { score.earnings = 20; score.tags.add("실적급증(직전 분기 +" + (int)cr + "%)"); }
+                    else if (cr >= 50) { score.earnings = 16; score.tags.add("실적개선(직전 분기 +" + (int)cr + "%)"); }
+                    else if (cr >= 30) { score.earnings = 12; score.tags.add("실적개선(직전 분기 +" + (int)cr + "%)"); }
                     else { score.earnings = 8; score.tags.add("실적소폭↑"); }
                 }
             }

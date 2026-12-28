@@ -101,6 +101,8 @@
                 <!-- 외국인+기관 20거래일 순매수(2026-12-28) — 표시 전용. 후보 대부분은 수급 순위 밖이라 카드가 수급을 아무 말도 안 했다 -->
                 <span v-if="valueNetLine(c, netBuy)" class="cc-net">{{ valueNetLine(c, netBuy).label }}
                   <b :class="valueNetLine(c, netBuy).sign">{{ valueNetLine(c, netBuy).amount }}</b></span>
+                <!-- 최근 분기 이익과 예고된 다음 실적 날짜(2026-12-29) — 발굴 카드와 같은 줄. 며칠 갖고 있을 종목이면 그 사이에 실적이 나오는지가 중요하다 -->
+                <QuarterResultLine class="cc-quarter" :stock-code="c.stockCode" :quarters="quarter" />
               </div>
             </div>
             <div class="cc-price">
@@ -142,6 +144,7 @@
         <p v-if="liquidityNote" class="ts-liquidity-note">{{ liquidityNote }}</p>
         <p v-if="hasTradedValue">하루 거래는 최근 20거래일 평균 거래대금입니다.</p>
         <p v-if="valueNetNote(netBuy)">{{ valueNetNote(netBuy) }}</p>
+        <p v-if="quarterResultNote(quarter)">{{ quarterResultNote(quarter) }}</p>
       </div>
       <!-- 유튜브 참고 범위 — 목록 전체에 한 줄(후보마다 '없음'을 반복하지 않는다). 조회 실패·분석 영상 없음·
            언급 없음을 구분해서 말한다(§4c). 기능이 꺼져 있으면 아무것도 안 그린다. -->
@@ -235,9 +238,10 @@
 import { ref, computed, onMounted } from 'vue';
 import apiClient, { recommendationAPI, paperTradingAPI, youtubeOpinionAPI } from '../../utils/api';
 import YoutubeOpinionList from './YoutubeOpinionList.vue';
+import QuarterResultLine from './QuarterResultLine.vue';
 import { summaryText, formatKst, coverageText } from '../../utils/youtubeOpinion';
 import { closeBasisLabel, todayKstIso, cardTags, isWarnTag } from '../../utils/stockFormat';
-import { overnightTiltLabel, signedPercentOrDash, valueNetLine, valueNetNote } from '../../utils/marketDataLabels';
+import { overnightTiltLabel, quarterResultNote, signedPercentOrDash, valueNetLine, valueNetNote } from '../../utils/marketDataLabels';
 
 const props = defineProps({
   marketData: { type: Object, default: null }
@@ -268,6 +272,7 @@ const liquidityFloor = ref(null);    // 하한(억 원) — 꺼져 있으면 nul
 const belowFloorCount = ref(null);   // 하한 미달로 뺀 컷 통과 종목 수
 const listedCount = ref(0);          // 응답 목록 중 컷 이상 후보 수(최대 10건) — 화면은 이 중 5건만 보인다
 const netBuy = ref(null);            // 후보들의 외국인+기관 20거래일 순매수(표시 전용 — 점수·순서와 무관). 응답에 없으면 null
+const quarter = ref(null);           // 후보들의 최근 분기 이익·다음 실적 예고일(표시 전용). 응답에 없으면 null
 // 후보는 점수 상위 10건(응답 목록 = 스냅샷·시그널로 기록되는 것)이다. 컷 통과 수(candidateCount)를 '매수 후보 N건'이라 쓰면
 // 후보가 100건 넘게 있는 것처럼 읽힌다(2026-11-11 저녁 139) — 둘을 따로 말한다(2026-11-12). 컷(55)은 그대로다.
 const candidateTotalNote = computed(() => {
@@ -383,6 +388,7 @@ const loadCandidates = async () => {
     liquidityFloor.value = Number.isFinite(data?.minAvgTradedValueEok) ? data.minAvgTradedValueEok : null;
     belowFloorCount.value = Number.isFinite(data?.belowLiquidityFloorCount) ? data.belowLiquidityFloorCount : null;
     netBuy.value = data?.netBuy ?? null;
+    quarter.value = data?.quarter ?? null;
     const aboveCut = items.filter(r => Number(r.totalScore) >= BUY_CUT);
     listedCount.value = aboveCut.length;
     buyCandidates.value = aboveCut.slice(0, MAX_CANDIDATES);
@@ -400,6 +406,7 @@ const loadCandidates = async () => {
     liquidityFloor.value = null;
     belowFloorCount.value = null;
     netBuy.value = null;
+    quarter.value = null;
     candidatesFailed.value = true;
   } finally {
     candidatesLoading.value = false;
@@ -783,7 +790,7 @@ onMounted(() => {
   opacity: 0.8;
 }
 /* 외국인+기관 순매수 — 꼬리표가 아니라 값이라 바탕 없이, 부호 색은 저평가 카드와 같게 */
-.cc-net { font-size: 11px; line-height: 20px; color: rgba(255, 255, 255, 0.65); font-variant-numeric: tabular-nums; }
+.cc-net, .cc-quarter { font-size: 11px; line-height: 20px; color: rgba(255, 255, 255, 0.65); font-variant-numeric: tabular-nums; }
 .cc-net b { font-weight: 600; white-space: nowrap; }
 .cc-net b.positive { color: var(--stock-up, #f87171); }
 .cc-net b.negative { color: var(--stock-down, #60a5fa); }

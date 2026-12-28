@@ -169,6 +169,20 @@ class RecentQuarterResultServiceTest {
         assertThat(((RecentQuarterResultService.Quarters) body.get("quarter")).byCode()).containsOnlyKeys("011780");
     }
 
+    @Test
+    @DisplayName("오늘 매수후보 응답에도 싣는다 — 며칠 갖고 있을 종목이면 다음 실적이 언제인지가 더 중요하다")
+    void buyCandidatesResponseCarriesTheQuarter() {
+        stored(row("005930", LocalDate.of(2025, 9, 30), "90", "80"), row("005930", SEP, "130", "100"));
+        RecommendationService recommendations = mock(RecommendationService.class);
+        when(recommendations.getTop5()).thenReturn(new RecommendationService.Top5Response(
+                List.of(RecommendationService.RecommendationDto.builder().stockCode("005930").build()), "11:30 기준", true, Map.of()));
+
+        Map<?, ?> body = (Map<?, ?>) new RecommendationController(recommendations, mock(JudgmentBoardService.class),
+                mock(ValueListPerformanceService.class), mock(RecentNetBuyService.class), mock(ValueDividendService.class), service()).getTop5().getBody();
+
+        assertThat(((RecentQuarterResultService.Quarters) body.get("quarter")).byCode()).containsOnlyKeys("005930");
+    }
+
     private void announced(LocalDate end, String operating, String yearAgo) {
         when(preliminary.latestOf(anyCollection(), any())).thenReturn(Map.of("005930", PreliminaryResult.builder().stockCode("005930")
                 .periodEnd(end).announcedOn(LocalDate.of(2027, 1, 8)).operatingProfit(new BigDecimal(operating))

@@ -39,6 +39,7 @@ public class RecommendationController {
         body.put("belowLiquidityFloorCount", response.getBelowLiquidityFloorCount());
         body.put("candidateCount", response.getCandidateCount());
         body.put("netBuy", netBuyOf(response));
+        body.put("quarter", recentQuarterResultService.of(codesOf(response)));   // 최근 분기 이익·다음 실적 예고일(2026-12-29) — 표시 전용
         return ResponseEntity.ok(body);
     }
 
