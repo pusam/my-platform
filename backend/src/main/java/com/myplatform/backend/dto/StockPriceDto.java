@@ -21,7 +21,7 @@ public class StockPriceDto {
     private BigDecimal bps;  // BPS (주당순자산)
     private String baseDate;
     private LocalDateTime fetchedAt;
-    private BigDecimal previousDayVolume;  // 전일 거래량
+    private BigDecimal previousDayVolume;  // 전일 거래량 — KIS 현재가 응답에 없어 늘 0 이다(2026-12-28)
     private String dataSource; // 데이터 출처 (KIS: 한국투자증권, NAVER: 네이버)
 
     // Getters and Setters

@@ -577,7 +577,7 @@ public class StockPriceService {
             dto.setChangePrice(getBigDecimalFromNode(output, "prdy_vrss")); // 전일대비 (결측=null)
             dto.setChangeRate(getBigDecimalFromNode(output, "prdy_ctrt"));  // 전일대비율 (결측=null)
             dto.setVolume(getBigDecimalValue(output, "acml_vol")); // 누적거래량
-            dto.setPreviousDayVolume(getBigDecimalValue(output, "prdy_vol")); // 전일 거래량
+            dto.setPreviousDayVolume(getBigDecimalValue(output, "prdy_vol")); // 늘 0 — 이 응답엔 없는 칸이다(2026-12-28). 새로 쓰지 말 것
             // 누적 거래대금 — KIS 실측(acml_tr_pbmn, 공식 샘플 inquire_price). 예전엔 '직접 제공 안 함'이라며 현재가 × 거래량으로
             // 만들어, 두 시점의 차(섹터 5분·30분 거래대금)가 거래가 아니라 가격 변화로 채워졌다(2026-12-28). 없거나 단위가 다르면 종전 추정.
             dto.setAccumulatedTradingValue(DayTradedValue.measuredOrEstimate(

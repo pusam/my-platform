@@ -26,7 +26,7 @@ import java.util.stream.Collectors;
 /**
  * 관심종목 실시간 리스크 알리미
  * - 장중 10분 주기로 관심종목 감시
- * - 4대 리스크 조건 감지 → 텔레그램 즉시 알림
+ * - 위험 공시·외국인 순매도 전환·주가 급락 감지 → 텔레그램 즉시 알림
  * - 새 위험만 알린다 — 공시는 직전 거래일 이후 접수분을 접수번호당 한 번, 가격·수급은 종류별 하루 한 번(2026-10-07)
  */
 @Service
@@ -115,10 +115,7 @@ public class WatchlistRiskMonitorService {
             // ② 외국인 순매도 급전환
             checkForeignSelloff(stockCode, risks);
 
-            // ③ 거래량 급감
-            checkVolumeDrop(stockCode, price, risks);
-
-            // ④ 주가 급락
+            // ③ 주가 급락 ('거래량 급감'은 뺐다 — checkPriceDrop 위 설명)
             checkPriceDrop(stockCode, price, risks);
 
             if (!risks.isEmpty()) {
@@ -165,7 +162,6 @@ public class WatchlistRiskMonitorService {
             StockPriceDto price = priceMap.get(code);
             List<RiskDetail> risks = new ArrayList<>();
 
-            checkVolumeDrop(code, price, risks);
             checkPriceDrop(code, price, risks);
 
             if (!risks.isEmpty()) {
@@ -181,7 +177,7 @@ public class WatchlistRiskMonitorService {
         return result;
     }
 
-    // ==================== 4대 리스크 체크 ====================
+    // ==================== 리스크 체크 ====================
 
     private void checkDartRisk(String stockCode, String stockName, List<RiskDetail> risks) {
         if (!dartService.isAvailable()) return;
@@ -248,25 +244,8 @@ public class WatchlistRiskMonitorService {
                 .build();
     }
 
-    private void checkVolumeDrop(String stockCode, StockPriceDto price, List<RiskDetail> risks) {
-        if (price == null || price.getVolume() == null || price.getPreviousDayVolume() == null) return;
-        if (price.getPreviousDayVolume().compareTo(BigDecimal.ZERO) <= 0) return;
-
-        BigDecimal volumeRatio = price.getVolume()
-                .divide(price.getPreviousDayVolume(), 4, java.math.RoundingMode.HALF_UP);
-
-        // 전일 대비 30% 이하 (70% 급감)
-        if (volumeRatio.compareTo(new BigDecimal("0.3")) <= 0) {
-            int dropPercent = (int) ((1 - volumeRatio.doubleValue()) * 100);
-            risks.add(RiskDetail.builder()
-                    .type("VOLUME_DROP")
-                    .level(RiskLevel.WARNING)
-                    .message(String.format("거래량 급감 -%d%%", dropPercent))
-                    .detail("전일 대비 거래량 " + (int)(volumeRatio.doubleValue() * 100) + "%")
-                    .build());
-        }
-    }
-
+    // '거래량 급감'(전일의 30% 이하) 검사는 없다(2026-12-28). KIS 현재가 응답엔 전일 거래량이 없어 한 번도 걸린 적이 없고, 값을 채우면 아침마다
+    // 모든 종목이 걸린다(장중 누적은 어제 하루치보다 늘 적다). 다시 만들려면 장이 끝난 뒤 확정 봉끼리 견줄 것.
     private void checkPriceDrop(String stockCode, StockPriceDto price, List<RiskDetail> risks) {
         if (price == null || price.getChangeRate() == null) return;
 
@@ -373,7 +352,7 @@ public class WatchlistRiskMonitorService {
 
     @Getter @Setter @Builder @NoArgsConstructor @AllArgsConstructor
     public static class RiskDetail {
-        private String type;      // DART_DANGER, FOREIGN_SELLOFF, VOLUME_DROP, PRICE_DROP, PRICE_CRASH
+        private String type;      // DART_DANGER, FOREIGN_SELLOFF, PRICE_DROP, PRICE_CRASH
         private RiskLevel level;
         private String message;
         private String detail;
