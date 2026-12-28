@@ -229,11 +229,27 @@ export function valueMultiplesLine(rec, dividend) {
   return parts.length ? parts.join(' · ') : null
 }
 
+/**
+ * 다음 현금배당 한 줄(2026-12-29, 표시 전용) — '배당 1주 1,200원 — 2/24까지 산 사람이 받습니다(기준일 2/26)'. 모르면 null.
+ * upcoming = 서버가 준 { recordDate, buyBy, cashPerShare }. 금액이 정해졌고 아직 살 수 있는 것만 온다.
+ */
+export function dividendDeadlineLine(upcoming) {
+  const cash = Number(upcoming?.cashPerShare)
+  if (!(cash > 0) || typeof upcoming.buyBy !== 'string' || typeof upcoming.recordDate !== 'string') return null
+  return `배당 1주 ${cash.toLocaleString('ko-KR')}원 — ${shortDay(upcoming.buyBy)}까지 산 사람이 받습니다(기준일 ${shortDay(upcoming.recordDate)})`
+}
+
+/** 배당만 보고 사지 않게 — 받을 수 있는 마지막 날이 지나면 주가가 그만큼 낮게 시작한다. */
+export const EX_DIVIDEND_NOTE = '배당을 받는 마지막 날의 다음 거래일엔 주가가 배당만큼 낮게 시작합니다(배당락)'
+
 /** 목록 아래 한 줄 — 배당수익률이 무엇을 무엇으로 나눈 값인지. 보이는 배당이 하나도 없으면 빈 문자열. */
 export function valueDividendNote(dividend) {
   const iso = dividend?.basisDate
-  if (typeof iso !== 'string' || !Object.keys(dividend.yieldPct || {}).length) return ''
-  return `배당은 최근 1년 배당 ÷ ${shortDay(iso)} 종가(네이버 증권)`
+  if (typeof iso !== 'string') return ''
+  return [
+    Object.keys(dividend.yieldPct || {}).length ? `배당은 최근 1년 배당 ÷ ${shortDay(iso)} 종가(네이버 증권)` : null,
+    Object.values(dividend.upcoming || {}).some(dividendDeadlineLine) ? EX_DIVIDEND_NOTE : null
+  ].filter(Boolean).join(' · ')
 }
 
 /** '2027-01-08' → '1/8'. */

@@ -226,6 +226,14 @@ public class MarketCalendarService {
         return minusTradingDays(LocalDate.of(year + 1, 1, 1), 2);
     }
 
+    /**
+     * 그 기준일의 주주가 되려면 늦어도 이날 사야 한다(2026-12-29) — 결제가 이틀 뒤라(T+2) 기준일(휴장이면 그 앞 거래일)의 이틀 전 거래일이다.
+     * 12/31 기준이면 12/28 = {@link #yearEndExDividendDay} 의 전날. 결제 주기가 바뀌면 같이 바꿀 것. 표시에만 쓴다.
+     */
+    public LocalDate lastDayToBuyFor(LocalDate recordDate) {
+        return minusTradingDays(recordDate.plusDays(1), 3);
+    }
+
     /** {@code date} 가 연말 배당락일인가. */
     public boolean isYearEndExDividendDay(LocalDate date) {
         return date != null && date.equals(yearEndExDividendDay(date.getYear()));

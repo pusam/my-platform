@@ -217,6 +217,8 @@
                 <span class="rec-name">{{ rec.stockName }}</span>
                 <!-- 순서를 정한 PER·PBR(2026-11-10) — 상위가 전부 만점이라 순서는 이 값으로 정해진다 -->
                 <span v-if="valueMultiplesLine(rec, valueDividend)" class="rec-multiples">{{ valueMultiplesLine(rec, valueDividend) }}</span>
+                <!-- 다음 배당(2026-12-29) — 금액이 정해졌고 아직 살 수 있을 때만. 얼마를 언제까지 사야 받는지 -->
+                <span v-if="dividendDeadlineLine(valueDividend?.upcoming?.[rec.stockCode])" class="rec-multiples rec-dividend">{{ dividendDeadlineLine(valueDividend.upcoming[rec.stockCode]) }}</span>
                 <!-- 최근 분기 이익(2026-12-28) — PER 은 지난 네 분기 이익이라 방금 적자로 돌아선 회사도 싸 보인다 -->
                 <QuarterResultLine class="rec-multiples" :stock-code="rec.stockCode" :quarters="valueQuarter" />
                 <!-- 하루 평균 거래대금(2026-12-28) — 하한(5억)이 안 되면 경고색. 폰에서도 보인다 -->
@@ -686,7 +688,7 @@ import {
 import { botSummarySignal, investorReason, withUnifiedChange, signalCodes } from '../utils/phaseSignals'
 import {
   topNetSum, supplyBasisLabel, supplyTotalNote, consecutiveThroughLabel, VALUE_LIST_BASIS, VALUE_LIST_RULES, valueMultiplesLine,
-  VALUE_SIZE_CHOICES, normalizeValueSize, valueTradedLine, valueNetLine, valueNetNote, valueDividendNote, quarterResultNote,
+  VALUE_SIZE_CHOICES, normalizeValueSize, valueTradedLine, valueNetLine, valueNetNote, valueDividendNote, dividendDeadlineLine, quarterResultNote,
   isThinTraded, signClass, signedPercentOrDash
 } from '../utils/marketDataLabels'
 
@@ -1211,6 +1213,7 @@ export default {
     signClass,
     signedPercentOrDash,
     valueMultiplesLine,
+    dividendDeadlineLine,
     valueTradedLine,
     valueNetLine,
     cardTags,
@@ -2186,6 +2189,7 @@ export default {
 .rec-net { font-weight: 600; }
 .rec-net.positive { color: var(--stock-up, #f87171); }
 .rec-net.negative { color: var(--stock-down, #60a5fa); }
+.rec-multiples.rec-dividend { color: #6ee7b7; }
 .rec-multiples.rec-traded-thin { color: #fbbf24; }   /* .rec-multiples 가 뒤에 있어 한 클래스로는 회색으로 덮인다 */
 .value-size-chip:focus-visible { outline: 2px solid var(--primary-start, #8b93ff); outline-offset: 1px; }
 .embedded-content {

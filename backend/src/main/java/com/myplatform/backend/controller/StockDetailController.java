@@ -8,6 +8,7 @@ import com.myplatform.backend.dto.StockConclusionDto;
 import com.myplatform.backend.dto.StockDetailDto;
 import com.myplatform.backend.service.BuyChecklistService;
 import com.myplatform.backend.service.CatalystHistoryService;
+import com.myplatform.backend.service.DividendScheduleService;
 import com.myplatform.backend.service.IntradayChartService;
 import com.myplatform.backend.service.RecentDisclosureService;
 import com.myplatform.backend.service.RecentQuarterResultService;
@@ -53,6 +54,7 @@ public class StockDetailController {
     private final SignalHistoryService signalHistoryService;
     private final RecentDisclosureService recentDisclosureService;
     private final RecentQuarterResultService recentQuarterResultService;
+    private final DividendScheduleService dividendScheduleService;
 
     @GetMapping("/{stockCode}/summary")
     @Operation(
@@ -257,6 +259,21 @@ public class StockDetailController {
             response.put("message", "재료 이력 조회에 실패했습니다.");
             return ResponseEntity.internalServerError().body(response);
         }
+    }
+
+    @GetMapping("/{stockCode}/dividend")
+    @Operation(
+        summary = "다음 현금배당 — 언제까지 사야 받나",
+        description = "기준일(recordDate)·늦어도 사야 하는 날(buyBy)·1주당 금액(cashPerShare, 원)·지급일(payDate). KIS 예탁원 배당일정. " +
+                     "금액이 정해진 앞으로의 배당이 없거나 조회하지 못했으면 data 가 null 이다('배당 없음'이라는 뜻이 아니다). 표시 전용, 산식 미편입."
+    )
+    public ResponseEntity<Map<String, Object>> getNextDividend(
+            @Parameter(description = "종목코드 (6자리)", example = "005930")
+            @PathVariable String stockCode) {
+        Map<String, Object> response = new HashMap<>();
+        response.put("success", true);
+        response.put("data", dividendScheduleService.nextOf(stockCode));
+        return ResponseEntity.ok(response);
     }
 
     @GetMapping("/{stockCode}/quarters")

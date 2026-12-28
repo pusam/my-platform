@@ -11,6 +11,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -27,6 +28,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p><b>화면 요청은 바깥 사이트를 기다리지 않는다</b>: 평일 아침(08:57:20 — 재무 수집과 거래대금 측정 뒤) 목록에 보일 종목만 한 번 받아 두고
  * ({@link ValueTradedValueService#supplyDisplayCodes()} — 보기마다 위에서 스무 종목, 모두 합쳐 백 종목 안팎) 재시작을 넘기려고 Redis 에 사본을
  * 남긴다. 배당이 없는 종목과 출처가 모르는 종목은 가를 수 없어 둘 다 값을 만들지 않는다(0% 아님, §4c).
+ *
+ * <p>같은 회차에 앞으로의 배당 일정도 받는다(2026-12-29, {@link DividendScheduleService}) — '2/24까지 산 사람이 1주 1,200원'. 배당액을 먼저 정하고
+ * 기준일을 봄으로 옮긴 회사는 미리 알 수 있다. 두 출처는 따로 실패한다: 한쪽을 못 받아도 다른 쪽은 보인다.
  */
 @Service
 @RequiredArgsConstructor
@@ -44,6 +48,7 @@ public class ValueDividendService {
 
     private final NaverConsensusService naverConsensusService;
     private final ValueTradedValueService valueTradedValueService;
+    private final DividendScheduleService dividendScheduleService;
     private final RedisCacheService redisCacheService;
     private final MarketCalendarService marketCalendar;
     private final Clock clock;
@@ -60,21 +65,32 @@ public class ValueDividendService {
      *
      * @param basisDate 수익률을 나눈 종가의 날(직전 거래일)
      * @param yieldPct  종목별 배당수익률(%) — 배당이 없거나 모르는 종목은 없다
+     * @param schedule  종목별 앞으로의 배당 일정 — null 은 이 칸이 생기기 전(2026-12-29)에 적은 사본이라 아직 받지 않았다는 뜻
      */
-    public record Snapshot(LocalDate basisDate, Map<String, BigDecimal> yieldPct) {}
+    public record Snapshot(LocalDate basisDate, Map<String, BigDecimal> yieldPct, Map<String, List<DividendSchedule.Event>> schedule) {}
+
+    /**
+     * 카드가 받는 것.
+     *
+     * @param upcoming 오늘 사도 받을 수 있는 배당 — 모르거나 없는 종목은 없다
+     */
+    public record Cards(LocalDate basisDate, Map<String, BigDecimal> yieldPct, Map<String, DividendSchedule.Upcoming> upcoming) {}
 
     enum Outcome { MEASURED, ALREADY_DONE, SKIPPED, FAILED }
 
-    /** 이 종목들의 배당수익률 — 아직 받지 못했으면 null(배당이 없다는 뜻이 아니다). */
-    public Snapshot of(Collection<String> codes) {
+    /** 이 종목들의 배당수익률과 다음 배당 — 아직 받지 못했으면 null(배당이 없다는 뜻이 아니다). */
+    public Cards of(Collection<String> codes) {
         Snapshot s = current();
         if (s == null || codes == null) return null;
         Map<String, BigDecimal> own = new HashMap<>();
+        Map<String, DividendSchedule.Upcoming> upcoming = new HashMap<>();
         for (String code : codes) {
             BigDecimal v = s.yieldPct().get(code);
             if (v != null) own.put(code, v);
+            DividendSchedule.Upcoming next = s.schedule() == null ? null : dividendScheduleService.next(s.schedule().get(code));
+            if (next != null) upcoming.put(code, next);
         }
-        return new Snapshot(s.basisDate(), own);
+        return new Cards(s.basisDate(), own, upcoming);
     }
 
     private Snapshot current() {
@@ -108,7 +124,7 @@ public class ValueDividendService {
         try {
             LocalDate basis = SignalD3EvaluationService.lastFinalTradingDay(LocalDateTime.now(clock), marketCalendar);
             Snapshot before = current();
-            if (before != null && !before.basisDate().isBefore(basis)) return Outcome.ALREADY_DONE;
+            if (before != null && !before.basisDate().isBefore(basis) && before.schedule() != null) return Outcome.ALREADY_DONE;
             return collect(basis, before, trigger);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -130,6 +146,17 @@ public class ValueDividendService {
             log.warn("[저평가 배당] 목록이 비어 받지 않았다({}) — 직전 값을 그대로 둔다", trigger);
             return Outcome.SKIPPED;
         }
+        boolean yieldsDone = before != null && !before.basisDate().isBefore(basis);   // 일정만 없는 사본 — 바깥 사이트를 다시 부르지 않는다
+        Map<String, BigDecimal> yields = yieldsDone ? before.yieldPct() : collectYields(codes, basis, before, trigger);
+        if (yields == null) return Outcome.FAILED;
+        Snapshot now = new Snapshot(basis, yields, collectSchedule(codes, before, trigger));
+        snapshot = now;
+        redisCacheService.put(CACHE, CACHE_KEY, now, Duration.ofDays(KEEP_DAYS));
+        return Outcome.MEASURED;
+    }
+
+    /** 배당수익률 — 연속으로 막히면 null(직전 값을 그대로 둔다). */
+    private Map<String, BigDecimal> collectYields(List<String> codes, LocalDate basis, Snapshot before, String trigger) throws InterruptedException {
         Map<String, BigDecimal> yields = new HashMap<>();
         int asked = 0, failed = 0, consecutive = 0;
         for (String code : codes) {
@@ -144,17 +171,52 @@ public class ValueDividendService {
                     log.warn("[저평가 배당] 연속 {}건을 받지 못해 멈췄다({}) — 직전 값{}을 그대로 둔다", consecutive, trigger,
                             before == null ? "(없음)" : "(" + before.basisDate() + " 기준)");
                     ScheduledJobRun.markFailed("저평가 배당수익률 — 연속 " + consecutive + "건을 받지 못했다");
-                    return Outcome.FAILED;
+                    return null;
                 }
                 continue;
             }
             consecutive = 0;
             if (got.dividendYield() != null) yields.put(code, got.dividendYield());
         }
-        Snapshot now = new Snapshot(basis, yields);
-        snapshot = now;
-        redisCacheService.put(CACHE, CACHE_KEY, now, Duration.ofDays(KEEP_DAYS));
         log.info("[저평가 배당] {} 종가 기준 {}종목 중 {}종목의 배당수익률({}) · 못 받음 {}", basis, codes.size(), yields.size(), trigger, failed);
-        return Outcome.MEASURED;
+        return yields;
+    }
+
+    /** 앞으로의 배당 일정 — 못 받은 종목은 직전 일정을 잇고, 연속으로 막히면 그만 부른다(배당수익률은 그대로 보인다). */
+    private Map<String, List<DividendSchedule.Event>> collectSchedule(List<String> codes, Snapshot before, String trigger) throws InterruptedException {
+        LocalDate today = LocalDate.now(clock);
+        Map<String, List<DividendSchedule.Event>> known = before == null || before.schedule() == null ? Map.of() : before.schedule();
+        Map<String, List<DividendSchedule.Event>> ahead = new HashMap<>();
+        List<String> samples = new ArrayList<>();
+        int asked = 0, paid = 0, failed = 0, consecutive = 0;
+        for (String code : codes) {
+            List<DividendSchedule.Event> events = null;
+            if (consecutive < ABORT_AFTER_CONSECUTIVE_FAILURES) {
+                if (asked++ > 0 && pauseMillis > 0) Thread.sleep(pauseMillis);
+                events = dividendScheduleService.fetch(code);
+                if (events == null) {
+                    failed++;
+                    consecutive++;
+                } else {
+                    consecutive = 0;
+                    if (!events.isEmpty()) {
+                        paid++;
+                        DividendSchedule.Event last = events.get(events.size() - 1);
+                        if (samples.size() < 3) samples.add(code + " " + last.recordDate() + " " + last.cashPerShare().toPlainString() + "원");
+                    }
+                }
+            }
+            if (events == null) events = known.getOrDefault(code, List.of());
+            List<DividendSchedule.Event> future = events.stream().filter(e -> !e.recordDate().isBefore(today)).toList();
+            if (!future.isEmpty()) ahead.put(code, future);
+        }
+        if (consecutive >= ABORT_AFTER_CONSECUTIVE_FAILURES) {
+            log.warn("[저평가 배당] 배당 일정을 연속 {}건 받지 못해 멈췄다({}) — 직전 일정을 그대로 둔다", consecutive, trigger);
+            ScheduledJobRun.markFailed("배당 일정 — 연속 " + consecutive + "건을 받지 못했다");
+        }
+        // 지난 배당이 읽힌 종목 수는 위 줄의 배당수익률 종목 수와 비슷해야 한다 — 0 이면 응답 칸의 뜻이 바뀐 것이다
+        log.info("[저평가 배당] 배당 일정 {}종목({}) — 배당이 읽힌 종목 {}{} · 앞으로의 기준일이 정해진 종목 {} · 못 받음 {}",
+                asked, trigger, paid, samples.isEmpty() ? "" : "(예: " + String.join(", ", samples) + ")", ahead.size(), failed);
+        return ahead;
     }
 }

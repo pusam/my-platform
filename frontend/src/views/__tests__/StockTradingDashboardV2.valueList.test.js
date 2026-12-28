@@ -347,6 +347,22 @@ describe('💎저평가 카드의 배당수익률(2026-12-28)', () => {
     expect(foot(null)).not.toContain('배당은')
   })
 
+  it('다음 배당은 언제까지 사야 받는지까지 — 금액이 정해지고 아직 살 수 있는 것만(2026-12-29)', () => {
+    const next = { recordDate: '2027-02-26', buyBy: '2027-02-24', cashPerShare: 1200, payDate: null }
+    expect(Comp.methods.dividendDeadlineLine(next)).toBe('배당 1주 1,200원 — 2/24까지 산 사람이 받습니다(기준일 2/26)')
+    for (const unknown of [null, undefined, {}, { ...next, cashPerShare: 0 }, { ...next, cashPerShare: null }, { ...next, buyBy: null }]) {
+      expect(Comp.methods.dividendDeadlineLine(unknown)).toBeNull()
+    }
+    const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8')
+    expect(src).toContain('v-if="dividendDeadlineLine(valueDividend?.upcoming?.[rec.stockCode])"')
+    // 배당만 보고 사지 않게 — 카드에 그 줄이 있을 때만 목록 아래에 한마디
+    const foot = (valueDividend) => Comp.computed.valueListFoot.call(
+      { valueTraded: { floor: 5, basisDate: '2026-12-24', depth: null }, valueTradableOnly: false, valueNetBuy: null, valueDividend })
+    expect(foot({ ...DIVIDEND, upcoming: { '003800': next } })).toContain('다음 거래일엔 주가가 배당만큼 낮게 시작합니다(배당락)')
+    expect(foot({ ...DIVIDEND, upcoming: {} })).not.toContain('배당락')
+    expect(foot(DIVIDEND)).not.toContain('배당락')
+  })
+
   it('응답의 배당을 담고, 보기를 바꾸면 새 응답이 올 때까지 비운다', async () => {
     recommendationAPI.getValueTop10.mockResolvedValueOnce({ data: { dataAvailable: true, data: [{ stockCode: '003800' }], dividend: DIVIDEND } })
     const ctx = { valueTopLoading: false, valueTop10: [], valueDividend: null }

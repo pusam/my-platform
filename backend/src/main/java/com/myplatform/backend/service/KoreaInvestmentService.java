@@ -965,24 +965,52 @@ public class KoreaInvestmentService {
 
     /** 무상증자 일정 한 구간 — 배치용(NORMAL). 실패(토큰·HTTP·예외)면 null, rt_cd≠0 은 본문을 그대로 돌려준다(호출부가 사유를 남긴다). */
     public KisPage getBonusIssuePage(java.time.LocalDate from, java.time.LocalDate to) {
+        return ksdPage("무상증자", TR_KSD_BONUS_ISSUE, buildBonusIssueUrl(baseUrl, from, to));
+    }
+
+    /** 예탁원정보(배당일정)[국내주식-145] — 종목 하나씩. 다음 쪽 조회가 없는 API 다(공식 문서). */
+    static final String TR_KSD_DIVIDEND = "HHKDB669102C0";
+
+    /**
+     * 배당 일정 URL — {@code examples_llm/domestic_stock/ksdinfo_dividend/ksdinfo_dividend.py} 의 6개. {@code GB1=0} 은 결산·중간 전체,
+     * {@code CTS}·{@code HIGH_GB} 는 빈칸이라도 보낸다(샘플 그대로).
+     */
+    static String buildDividendScheduleUrl(String baseUrl, String stockCode, java.time.LocalDate from, java.time.LocalDate to) {
+        java.time.format.DateTimeFormatter ymd = java.time.format.DateTimeFormatter.BASIC_ISO_DATE;
+        return baseUrl + "/uapi/domestic-stock/v1/ksdinfo/dividend"
+                + "?CTS="
+                + "&GB1=0"
+                + "&F_DT=" + from.format(ymd)
+                + "&T_DT=" + to.format(ymd)
+                + "&SHT_CD=" + stockCode
+                + "&HIGH_GB=";
+    }
+
+    /** 한 종목의 배당 일정 — 실패(토큰·HTTP·예외)면 null, rt_cd≠0 은 본문을 그대로 돌려준다. */
+    public KisPage getDividendSchedulePage(String stockCode, java.time.LocalDate from, java.time.LocalDate to) {
+        return ksdPage("배당 일정", TR_KSD_DIVIDEND, buildDividendScheduleUrl(baseUrl, stockCode, from, to));
+    }
+
+    /** 예탁원정보 조회 공통. */
+    private KisPage ksdPage(String label, String trId, String url) {
         return rateLimiter.execute(KisApiRateLimiter.Priority.NORMAL, () -> {
             String token = getAccessToken();
             if (token == null) {
-                log.error("[무상증자] 토큰 발급 실패");
+                log.error("[{}] 토큰 발급 실패", label);
                 return null;
             }
             try {
-                HttpHeaders headers = createHeaders(token, TR_KSD_BONUS_ISSUE);
+                HttpHeaders headers = createHeaders(token, trId);
                 ResponseEntity<String> response = restTemplate.exchange(
-                        buildBonusIssueUrl(baseUrl, from, to), HttpMethod.GET, new HttpEntity<>(headers), String.class);
+                        url, HttpMethod.GET, new HttpEntity<>(headers), String.class);
                 if (response.getStatusCode() == HttpStatus.OK && response.getBody() != null) {
                     return new KisPage(objectMapper.readTree(response.getBody()),
                             response.getHeaders().getFirst("tr_cont"));
                 }
-                log.warn("[무상증자] 응답 실패: status={}", response.getStatusCode());
+                log.warn("[{}] 응답 실패: status={}", label, response.getStatusCode());
             } catch (Exception e) {
                 handleKisApiException(e, token);
-                log.warn("[무상증자] 조회 실패: {}", e.getMessage());
+                log.warn("[{}] 조회 실패: {}", label, e.getMessage());
             }
             return null;
         });

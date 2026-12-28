@@ -46,6 +46,9 @@ class StockDetailControllerTest {
     @Mock
     private RecentQuarterResultService recentQuarterResultService;
 
+    @Mock
+    private com.myplatform.backend.service.DividendScheduleService dividendScheduleService;
+
     @InjectMocks
     private StockDetailController stockDetailController;
 
@@ -83,6 +86,23 @@ class StockDetailControllerTest {
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.available").value(true))
                 .andExpect(jsonPath("$.data.rows[0].operatingProfitEok").value(121000));
+    }
+
+    // ========== /dividend ==========
+
+    @Test
+    @DisplayName("GET /api/stock/{code}/dividend — 다음 배당(언제까지 사야 받나), 모르면 null")
+    void nextDividend() throws Exception {
+        when(dividendScheduleService.nextOf(STOCK_CODE)).thenReturn(new com.myplatform.backend.service.DividendSchedule.Upcoming(
+                LocalDate.of(2027, 2, 26), LocalDate.of(2027, 2, 24), new BigDecimal("1200"), null));
+
+        mockMvc.perform(get("/api/stock/{code}/dividend", STOCK_CODE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.cashPerShare").value(1200));
+        mockMvc.perform(get("/api/stock/{code}/dividend", "000660"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
     }
 
     // ========== /summary ==========
