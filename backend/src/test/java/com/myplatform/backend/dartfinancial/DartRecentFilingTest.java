@@ -194,6 +194,26 @@ class DartRecentFilingTest {
         assertThat(calls).as("접수 뒤 여러 날이 지나 물었는데도 없으면 매일 헛호출하지 않는다").isEmpty();
     }
 
+    /** 재현(리뷰): 회사가 표준 계정을 떼고 다시 냈거나 응답에 일부만 실려 오면, 알던 매출·이익이 빈칸으로 덮이고 분기 행까지 지워졌다. */
+    @Test
+    @DisplayName("정정분에 알던 항목이 빠져 있으면 있던 값을 통째로 그대로 둔다 — 빈칸으로 덮지 않고, 매일 다시 묻지도 않는다")
+    void amendmentWithoutKnownAccountsKeepsTheOldFigures() {
+        everythingUpToThirdQuarter();
+        filings = filing("[기재정정]분기보고서 (2026.09)", "20261221");
+        responses.put("2026/11014/CFS", report("20261221000001", "42").replace("dart_OperatingIncomeLoss", "-표준계정코드 미사용-"));
+
+        on(LocalDate.of(2026, 12, 28)).collect();
+
+        DartControllingFinancial q3 = row(2026, ReportCode.Q3);
+        assertThat(q3.getOperatingProfit()).isEqualByComparingTo("10");
+        assertThat(q3.getTotalNetIncome()).as("한 보고서의 숫자는 함께만 바꾼다").isEqualByComparingTo("5");
+        assertThat(q3.getRevenue()).isEqualByComparingTo("100");
+
+        calls.clear();
+        on(LocalDate.of(2026, 12, 29)).collect();
+        assertThat(calls).isEmpty();
+    }
+
     @Test
     @DisplayName("접수는 됐는데 재무제표 API 에 아직 없으면 다음 날 다시 묻는다(일주일을 기다리지 않는다) — 그날도 옛 보고서의 정정은 읽는다")
     void filedButNotYetServedIsAskedAgainTheNextDay() {

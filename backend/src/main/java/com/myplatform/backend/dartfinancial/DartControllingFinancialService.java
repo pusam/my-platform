@@ -279,8 +279,8 @@ public class DartControllingFinancialService {
                     run.abortReason == null ? "완료" : "예산 소진(다음 회차가 잇는다)",
                     s.stocks(), s.calls(), s.ok(), s.noData(), s.failed(), s.skippedNoCorp());
         }
-        log.info("[DART 분기] 최근 {}일 접수된 정기보고서 {}건 — 기한 전에 읽은 것 {} · 정정돼 다시 읽은 것 {}(값이 바뀐 것 {})",
-                FILING_LOOKBACK_DAYS, run.filings, run.filedEarly, run.reread, run.amended);
+        log.info("[DART 분기] 최근 {}일 접수된 정기보고서 {}건 — 기한 전에 읽은 것 {} · 정정돼 다시 읽은 것 {}(값이 바뀐 것 {} · 알던 항목이 없어 그대로 둔 것 {})",
+                FILING_LOOKBACK_DAYS, run.filings, run.filedEarly, run.reread, run.amended, run.amendedUnreadable);
         log.info("[DART 분기] 채운 종목 {} · 분기 행 저장 {} · 지운 행 {} · 받은 보고서 {}건 중 매출 없음 {} · 영업이익 없음 {} · 이름으로 찾음 {} · 단위 의심 {}",
                 run.fillStocks, run.quarterRows, run.quarterRowsRemoved, run.statements, run.noRevenue, run.noOperatingProfit, run.byName, run.badScale);
         log.info("[DART 분기] 나중 보고서 기준 {} — 3개월 칸을 다시 받은 보고서 {}(값 있음 {} · 그사이 누적이 바뀌어 붙이지 않음 {} · 보고서 없음 {}) · "
@@ -560,8 +560,8 @@ public class DartControllingFinancialService {
     }
 
     /**
-     * 정정된 보고서를 다시 읽어 값을 바꾼다 — 저장된 구분(연결/별도)으로 한 번 묻는다. 정정분을 쓸 수 없으면(없음·외화·단위 이상) <b>있던 값을
-     * 그대로 두고</b> 물어본 시각만 적는다. 네트워크 실패는 시각도 적지 않는다(다음 회차에 다시).
+     * 정정된 보고서를 다시 읽어 값을 바꾼다 — 저장된 구분(연결/별도)으로 한 번 묻는다. 정정분을 쓸 수 없으면(없음·외화·단위 이상·알던 항목이
+     * 빠짐) <b>있던 값을 그대로 두고</b> 물어본 시각만 적는다. 네트워크 실패는 시각도 적지 않는다(다음 회차에 다시).
      */
     private Outcome rereadAmended(Run run, String code, String corpCode, ReportKey key, DartControllingFinancial row) {
         if (run.calls >= MAX_CALLS_PER_RUN) {
@@ -581,11 +581,22 @@ public class DartControllingFinancialService {
         }
         run.reread++;
         JsonNode list = root.path("list");
-        boolean usable = "000".equals(status) && ControllingEarnings.foreignCurrency(list) == null
-                && !DartQuarterly.scaleSuspect(ControllingEarnings.parse(list, key.code(), "CFS".equals(row.getFsDiv())).totalEquity(),
-                        run.marketCaps.get(code));
+        boolean usable = "000".equals(status) && ControllingEarnings.foreignCurrency(list) == null;
+        List<java.math.BigDecimal> before = figuresOf(row);
         if (usable) {
-            List<java.math.BigDecimal> before = figuresOf(row);
+            Figures f = ControllingEarnings.parse(list, key.code(), "CFS".equals(row.getFsDiv()));
+            ControllingEarnings.Statement s = ControllingEarnings.parseStatement(list, key.code());
+            List<java.math.BigDecimal> read = java.util.Arrays.asList(s.revenue(), s.operatingProfit(), f.totalNetIncome(), f.ctrlNetIncome(), f.ctrlEquity());
+            // 알던 항목이 정정분에 없으면(표준 계정을 떼고 다시 냈거나 일부만 실려 왔다) 쓰지 않는다 — 덮으면 빈칸이 되고 그 분기 행도 지워진다
+            boolean lost = java.util.stream.IntStream.range(0, before.size()).anyMatch(i -> before.get(i) != null && read.get(i) == null);
+            if (lost) {
+                run.amendedUnreadable++;
+                log.info("[DART 분기] {} {}/{} 정정분에 알던 항목이 없다 — 있던 값을 그대로 둔다. [매출, 영업이익, 순이익, 지배주주 순이익, 지배지분 자본] {} → {}",
+                        code, key.bsnsYear(), key.code().code, before, read);
+            }
+            usable = !lost && !DartQuarterly.scaleSuspect(f.totalEquity(), run.marketCaps.get(code));
+        }
+        if (usable) {
             applyReport(run, row, code, key, row.getFsDiv(), list);
             List<java.math.BigDecimal> after = figuresOf(row);
             if (!sameAll(before, after)) {
@@ -794,7 +805,7 @@ public class DartControllingFinancialService {
         int fillStocks, quarterRows, quarterRowsRemoved, statements, noRevenue, noOperatingProfit, byName, missingSamples, badScale;
         int threeMonthRefetched, threeMonthFilled, threeMonthAmended, threeMonthMissing, amendedSamples;
         int basisStocks, basisChanged, basisAdded, basisRemoved;
-        int filings, filedEarly, reread, amended, rereadSamples;
+        int filings, filedEarly, reread, amended, amendedUnreadable, rereadSamples;
         final Map<String, java.math.BigDecimal> marketCaps = new HashMap<>();
         String abortReason;
 

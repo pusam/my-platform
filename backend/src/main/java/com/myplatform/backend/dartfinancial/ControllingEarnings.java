@@ -437,13 +437,15 @@ public final class ControllingEarnings {
      */
     private static BigDecimal comparativeControlling(Report latest, Report priorYear, List<Report> reports) {
         BigDecimal written = latest.ctrlNetIncomePrev();
+        BigDecimal total = latest.comparative().netIncome();
         // 비교 칸은 전년 동기의 누적이다 — 그때 보고서와 연결/별도가 같을 때만 그 기간의 비지배지분 유무를 이 칸에 옮긴다(§4c.70)
-        if (latest.comparative().netIncome() != null && priorYear != null && latest.fsDiv().equals(priorYear.fsDiv())
-                && noMinorityThrough(priorYear, reports)) {
-            return latest.comparative().netIncome();
+        if (total != null && priorYear != null && latest.fsDiv().equals(priorYear.fsDiv()) && noMinorityThrough(priorYear, reports)) {
+            // 그 당기순이익 칸만 부호가 거꾸로면(지배주주 칸은 작년 보고서와 같다) 지배주주 칸 — 둘은 같은 값이어야 한다
+            boolean totalFlipped = written != null && total.signum() != 0 && Boolean.TRUE.equals(same(written, total.negate()))
+                    && Boolean.TRUE.equals(same(written, priorYear.totals().netIncome()));
+            return totalFlipped ? written : total;
         }
         BigDecimal reported = priorYear == null ? null : priorYear.ctrlNetIncome();
-        BigDecimal total = latest.comparative().netIncome();
         if (written == null || reported == null || total == null) return written;
         boolean flipped = written.signum() * reported.signum() < 0 && Boolean.TRUE.equals(same(written, reported.negate()))
                 && total.signum() == reported.signum();
