@@ -23,12 +23,18 @@ function setup({ controlled = true, routes } = {}) {
     document: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
     setTimeout: (fn) => { fn() }
   })
-  const router = createRouter({ history: createMemoryHistory(), routes: routes || [
+  const history = createMemoryHistory()
+  const router = createRouter({ history, routes: routes || [
     { path: '/a', component: Page }, { path: '/b', component: Page } ] })
   installAppUpdate(router, { win, now: () => time })
-  return { sw, win, router, update, tick: (ms) => { time += ms } }
+  const show = (visible) => {
+    win.document.visibilityState = visible ? 'visible' : 'hidden'
+    win.document.dispatchEvent(new Event('visibilitychange'))
+  }
+  return { sw, win, router, history, update, show, tick: (ms) => { time += ms } }
 }
 const takeOver = (sw) => sw.dispatchEvent(new Event('controllerchange'))
+const settle = () => new Promise(r => setTimeout(r, 0))
 
 describe('새 버전 따라가기', () => {
   let t
@@ -52,9 +58,52 @@ describe('새 버전 따라가기', () => {
     t.win.dispatchEvent(new Event('input'))
     takeOver(t.sw)
     expect(t.win.location.reload).not.toHaveBeenCalled()
-    await t.router.push('/b?tab=x')
+    t.router.push('/b?tab=x')
+    await settle()
     expect(t.win.location.assign).toHaveBeenCalledWith('/b?tab=x')
     expect(t.router.currentRoute.value.path).toBe('/a')   // 옛 화면 안에서 옮기지 않는다
+  })
+
+  it.each(['pointerdown', 'wheel', 'keydown'])('재현: 이미 만지고 있는 화면은(%s) 갑자기 다시 읽지 않는다 — 열어 둔 설명·펼친 줄이 닫힌다', async (event) => {
+    t.win.dispatchEvent(new Event(event))
+    takeOver(t.sw)
+    expect(t.win.location.reload).not.toHaveBeenCalled()
+    t.router.push('/b')
+    await settle()
+    expect(t.win.location.assign).toHaveBeenCalledWith('/b')
+  })
+
+  it('만지던 화면은 화면을 끄거나 다른 앱으로 갔을 때 새로 읽는다 — 다음에 열면 새 버전이다. 쓰던 글이 있으면 읽지 않는다', () => {
+    t.win.dispatchEvent(new Event('pointerdown'))
+    takeOver(t.sw)
+    t.show(false)
+    expect(t.win.location.reload).toHaveBeenCalledTimes(1)
+    const typing = setup()
+    typing.win.dispatchEvent(new Event('input'))
+    takeOver(typing.sw)
+    typing.show(false)
+    expect(typing.win.location.reload).not.toHaveBeenCalled()
+    const nothing = setup()
+    nothing.show(false)                                     // 새 버전이 없으면 아무 일도 없다
+    expect(nothing.win.location.reload).not.toHaveBeenCalled()
+  })
+
+  it('재현: 뒤로 가기로 옮길 때도 새 버전으로 연다 — 예전엔 이동을 취소하며 앞으로 되돌려 뒤로 가기가 한 번 먹통이었다', async () => {
+    await t.router.push('/b')
+    t.win.dispatchEvent(new Event('input'))
+    takeOver(t.sw)
+    const go = vi.spyOn(t.history, 'go')
+    t.router.back()
+    await settle()
+    expect(t.win.location.assign).toHaveBeenCalledWith('/a')
+    expect(go).toHaveBeenCalledTimes(1)                     // 뒤로 한 번뿐 — 앞으로 되돌리면 새로 여는 것이 취소된다
+  })
+
+  it('같은 화면에서 주소만 바뀐 것(탭)은 화면 이동이 아니다 — 쓰던 글을 잊지 않는다', async () => {
+    t.win.dispatchEvent(new Event('input'))
+    await t.router.push('/a?tab=x')
+    takeOver(t.sw)
+    expect(t.win.location.reload).not.toHaveBeenCalled()
   })
 
   it('화면을 옮기면 입력 기록은 지운다 — 앞 화면에서 쓴 글자가 다음 화면의 갱신을 막지 않는다', async () => {

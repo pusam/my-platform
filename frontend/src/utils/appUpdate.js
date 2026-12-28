@@ -5,7 +5,8 @@
  * 화면을 넘겨받지만(skipWaiting·clientsClaim), 화면은 다시 읽을 때까지 옛 코드 그대로였다 — 휴대폰에 앱처럼 깔아 두면 며칠씩.
  * 그 사이 다른 화면을 누르면 배포로 사라진 파일을 찾다 아무 일도 일어나지 않을 수 있다.
  *
- * - 새 서비스워커가 넘겨받으면 한 번 다시 읽는다. 그 화면에서 무언가 입력했으면 지우지 않고 다음 화면 이동 때 새로 연다.
+ * - 새 서비스워커가 넘겨받으면 한 번 다시 읽는다. 이미 만지고 있는 화면은 그대로 두고, 다음 화면 이동 때나 화면을 껐을 때 새로 읽는다
+ *   (쓰던 글이 있으면 화면을 꺼도 읽지 않는다). 보던 탭은 주소에 남아 다시 읽어도 그 자리다.
  * - 화면으로 돌아왔을 때 새 버전이 있는지 묻는다(주소 이동이 없는 앱은 브라우저가 스스로 묻지 않는다).
  * - 누른 화면의 파일이 없으면 그 화면 주소를 새로 연다.
  */
@@ -21,6 +22,7 @@ export function isChunkLoadError(err) {
 export function installAppUpdate(router, { win = window, now = Date.now } = {}) {
   const sw = win.navigator?.serviceWorker
   let pending = false   // 새 버전이 준비됐는데 아직 다시 읽지 않았다
+  let touched = false   // 이 화면을 만졌다 — 펼친 줄·열린 설명이 있을 수 있다
   let typed = false     // 이 화면에서 입력했다
 
   /** href 가 있으면 그 주소로, 없으면 지금 화면을. 다시 읽기를 시작했으면 true. */
@@ -36,11 +38,13 @@ export function installAppUpdate(router, { win = window, now = Date.now } = {}) 
     return true
   }
 
-  win.addEventListener('input', () => { typed = true }, true)
+  for (const e of ['pointerdown', 'wheel', 'keydown']) win.addEventListener(e, () => { touched = true }, { capture: true, passive: true })
+  win.addEventListener('input', () => { typed = touched = true }, true)
   router.beforeEach((to, from) => {
-    if (pending && to.path !== from.path && reload(router.resolve(to.fullPath).href)) return false
+    // 이동을 취소(false)하지 않고 멈춰 둔다 — 취소하면 라우터가 뒤로 가기를 앞으로 되돌리면서 새로 여는 것까지 취소됐다
+    if (pending && to.path !== from.path && reload(router.resolve(to.fullPath).href)) return new Promise(() => {})
   })
-  router.afterEach((to, from, failure) => { if (!failure) typed = false })
+  router.afterEach((to, from, failure) => { if (!failure && to.path !== from.path) typed = touched = false })
   router.onError((err, to) => {
     if (to && isChunkLoadError(err)) reload(router.resolve(to.fullPath).href)
   })
@@ -52,11 +56,15 @@ export function installAppUpdate(router, { win = window, now = Date.now } = {}) 
   sw.addEventListener('controllerchange', () => {
     if (!controlled) { controlled = true; return }
     pending = true
-    if (!typed) reload()
+    if (!touched) reload()
   })
   let checkedAt = now()              // 화면을 읽을 때는 브라우저가 묻는다
   win.document.addEventListener('visibilitychange', () => {
-    if (win.document.visibilityState !== 'visible' || now() - checkedAt < CHECK_GAP_MS) return
+    if (win.document.visibilityState !== 'visible') {
+      if (pending && !typed) reload()   // 보지 않는 사이에
+      return
+    }
+    if (now() - checkedAt < CHECK_GAP_MS) return
     checkedAt = now()
     sw.getRegistration().then(r => r?.update()).catch(() => { /* 다음에 돌아올 때 다시 묻는다 */ })
   })
