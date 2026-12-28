@@ -1,5 +1,6 @@
 package com.myplatform.backend.preliminaryresult;
 
+import com.myplatform.backend.newcomer.ListResultAlertService;
 import com.myplatform.backend.scheduler.EarningsDisclosureScheduler;
 import com.myplatform.backend.service.AutoTradingBotService;
 import com.myplatform.backend.service.DartDisclosureMonitorService;
@@ -19,7 +20,6 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -41,15 +41,15 @@ class PreliminaryResultIsolationTest {
     private static final byte[] NEEDLE = "com/myplatform/backend/preliminaryresult".getBytes(StandardCharsets.UTF_8);
 
     @Test
-    @DisplayName("카드의 분기 이익 줄·보유와 관심 종목 실적 알림·스케줄러만 잠정실적을 읽는다 — 추천·실적 판정·봇·시그널은 닿지 않는다")
+    @DisplayName("카드의 분기 이익 줄·실적 알림 둘(보유와 관심 종목, 목록 회사)·스케줄러만 잠정실적을 읽는다 — 추천·실적 판정·봇·시그널은 닿지 않는다")
     void onlyDisplayAndTheSchedulerReadIt() throws Exception {
         Set<String> scanned = new TreeSet<>();
-        List<String> readers = new ArrayList<>();
+        Set<String> readers = new TreeSet<>();
         for (URL root : roots()) {
             scan(root, (name, bytes) -> {
                 if (!name.startsWith("com/myplatform/backend/") || name.startsWith(PACKAGE)) return;
                 scanned.add(name);
-                if (contains(bytes, NEEDLE)) readers.add(name);
+                if (contains(bytes, NEEDLE)) readers.add(name.replaceAll("\\$.*(?=\\.class$)", ""));   // 안쪽 클래스는 바깥 이름으로
             });
         }
         assertThat(scanned).contains(internal(RecommendationService.class), internal(AutoTradingBotService.class),
@@ -57,7 +57,7 @@ class PreliminaryResultIsolationTest {
                 internal(EarningSurpriseService.class));
         assertThat(readers).as("잠정실적을 읽는 바깥 클래스")
                 .containsExactlyInAnyOrder(internal(RecentQuarterResultService.class), internal(DartDisclosureMonitorService.class),
-                        internal(EarningsDisclosureScheduler.class));
+                        internal(ListResultAlertService.class), internal(EarningsDisclosureScheduler.class));
     }
 
     @Test

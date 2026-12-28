@@ -8,15 +8,14 @@ import com.myplatform.backend.entity.EarningsDisclosure;
 import com.myplatform.backend.entity.StockWatchlist;
 import com.myplatform.backend.preliminaryresult.PreliminaryResult;
 import com.myplatform.backend.preliminaryresult.PreliminaryResultService;
+import com.myplatform.backend.preliminaryresult.PreliminaryResultText;
 import com.myplatform.backend.repository.BotTradingPositionRepository;
 import com.myplatform.backend.repository.StockWatchlistRepository;
-import com.myplatform.backend.util.EokText;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -46,9 +45,9 @@ import java.util.Set;
 @Slf4j
 public class DartDisclosureMonitorService {
 
-    static final String CACHE_SEEN = "dartSeen";   // 관심종목 리스크 감시도 같은 기억을 쓴다(2026-10-19)
+    public static final String CACHE_SEEN = "dartSeen";   // 관심종목 리스크 감시도 같은 기억을 쓴다(2026-10-19)
     // 보낸 공시 기억 — 알림 창(RECENT_WINDOW_DAYS)보다 길어야 한 공시가 한 번만 나간다(2026-10-19, 예전 3일)
-    static final Duration SEEN_TTL = Duration.ofDays(10);
+    public static final Duration SEEN_TTL = Duration.ofDays(10);
     /** 알림 창 — 최근 이만큼 안에 접수된 공시만 알린다. 꺼져 있던 동안의 공시도 이 안이면 켜진 뒤 한 번 나간다. */
     static final int RECENT_WINDOW_DAYS = 7;
     private static final java.time.ZoneId KST = java.time.ZoneId.of("Asia/Seoul");
@@ -390,7 +389,10 @@ public class DartDisclosureMonitorService {
         StringBuilder sb = new StringBuilder();
         sb.append("📋 <b>실적 공시 (보유·관심 종목)</b>\n\n");
         sb.append(String.format("<b>%s</b>\n", stockName));
-        if (result != null) sb.append(resultLines(result, d.getReportNm().contains("손익구조")));
+        if (result != null) {
+            sb.append("📊 <b>").append(PreliminaryResultText.period(result, d.getReportNm().contains("손익구조"))).append("</b>\n")
+                    .append(PreliminaryResultText.figures(result));
+        }
         sb.append(String.format("📄 %s\n", d.getReportNm().trim().replaceAll("\\s+", " ")));   // DART 제목은 뒤에 빈칸이 붙어 온다
         sb.append(String.format("🏷️ %s\n", EarningsDisclosureService.typeLabel(d.getReportNm())));
         if (d.getRceptDt() != null) {
@@ -399,30 +401,6 @@ public class DartDisclosureMonitorService {
         sb.append(String.format("🔗 https://dart.fss.or.kr/dsaf001/main.do?rcpNo=%s\n", d.getRceptNo()));
         sb.append(result == null ? "\nℹ️ 숫자는 공시 원문에서 확인하세요." : "\nℹ️ 회사가 먼저 낸 값이라 보고서에서 바뀔 수 있습니다.");
         return sb.toString();
-    }
-
-    private static String resultLines(PreliminaryResult r, boolean fromAnnual) {
-        int last = r.getPeriodEnd().getMonthValue();
-        int first = r.getPeriodEnd().minusMonths(2).getMonthValue();
-        int start = r.getPeriodEnd().minusMonths(11).getMonthValue();   // 회계연도의 첫 달
-        int before = r.getPeriodEnd().minusMonths(3).getMonthValue();
-        return String.format("📊 <b>%d~%d월 실적(%s)</b>\n", first, last,
-                fromAnnual ? "한 해 실적에서 " + start + "~" + before + "월을 뺀 값" : "잠정")
-                + (r.getRevenue() == null ? "" : "매출 " + EokText.of(r.getRevenue())
-                        + (r.getRevenueYearAgo() == null ? "" : " · 1년 전 " + EokText.of(r.getRevenueYearAgo())) + "\n")
-                + profitLine("영업", r.getOperatingProfit(), r.getOperatingProfitYearAgo())
-                + profitLine("순", r.getNetIncome(), r.getNetIncomeYearAgo());
-    }
-
-    /** '영업이익 107조 · 1년 전 12.2조' — 부호가 바뀌었으면 '1년 전엔 손실 3억'처럼 말로 적는다. */
-    private static String profitLine(String kind, BigDecimal now, BigDecimal yearAgo) {
-        if (now == null) return "";
-        String text = kind + (now.signum() < 0 ? "손실 " : "이익 ") + EokText.of(now.abs());
-        if (yearAgo != null) {
-            boolean flipped = now.signum() < 0 != yearAgo.signum() < 0;
-            text += " · 1년 전" + (flipped ? yearAgo.signum() < 0 ? "엔 손실 " : "엔 이익 " : " ") + EokText.of(yearAgo.abs());
-        }
-        return text + "\n";
     }
 
     private String buildMessage(String stockName, DartDisclosure d) {
