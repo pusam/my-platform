@@ -97,4 +97,6 @@
   - **경고 색은 공용 규칙에 진다**: `workstation.css` 의 `.v2-dashboard .rec-tag, .cc-tag { color: … !important }` 가 ⚠ 꼬리표의 빨간색을 9/10 부터 회색으로 덮고 있었고, '거래 적음'의 노란색은 뒤에 온 같은 무게의 규칙이 덮고 있었다 — 클래스가 붙어 있다고 색이 나오는 것이 아니다. 새 경고 색을 만들면 브라우저에서 계산된 색을 볼 것.
   - **등락 0% 에는 색도 화살표도 붙이지 않는다**(`signClass`·`signedPercentOrDash`) — `>= 0 ? 'positive'` 로 쓰면 움직이지 않은 종목이 오른 것처럼 빨갛다.
   - 공용 `.section-card` 는 배경·테두리만 준다 — 안쪽 여백은 쓰는 쪽이 준다(시간대 카드·관심종목·수급 패널이 여백 없이 테두리에 붙어 있었다). `<button class="more-link">` 는 브라우저 기본 회색 단추로 보여 배경·테두리를 지웠다.
-  - 회귀 프론트 `StockTradingDashboardV2.valueList`·`TodayBriefingTab`·`SectionLeaders`·`ListPerformanceLine`·`phaseSignals`.
+  - **폰 규칙(`@media (max-width: …)`)은 같은 선택자의 기본 규칙보다 뒤에 둔다** — 무게가 같으면 뒤에 온 것이 이긴다. 앞에 둔 규칙은 조용히 죽는다: 종목 상세의 큰 탭은 12px 로 줄여 두고도 내내 16px 이라 세 탭이 다 두 줄로 꺾였고(높이 101 → 45px), 바로 위의 '칸 사이 12px' 도 실제로는 20px 였다. `phoneRules.test.js` 가 화면 파일 전체를 훑어 잡는다.
+  - **종목 상세의 폰 배치**: 구역 제목(`.section-header > h2`)은 어느 폭에서나 한 줄 — 자리가 모자라면 단추·꼬리표가 아래 줄로 간다. 차트의 'Charts by TradingView' 는 라이선스 표기라 지우지 않되 그림 밖 한 줄로 둔다(안에 겹쳐 두면 마지막 날짜를 가렸다). 숫자에 `font-family: monospace` 를 쓰지 않는다 — 한글 윈도우 크롬에선 도트 글꼴로 나온다(자릿수 맞춤은 `font-variant-numeric: tabular-nums`). 5일 수급의 설명은 서버 `supplyRows` 와 같은 말, AI 의견 이름은 `utils/aiOpinion` 하나, 리스크 칸은 '안전·주의·위험'.
+  - 회귀 프론트 `StockTradingDashboardV2.valueList`·`TodayBriefingTab`·`SectionLeaders`·`ListPerformanceLine`·`phaseSignals`·`phoneRules`·`QuickSummaryBar`·`relativeVolume`·`AIStrategyCard`.

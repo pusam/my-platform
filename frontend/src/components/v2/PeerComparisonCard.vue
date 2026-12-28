@@ -132,7 +132,7 @@ const getPeerBarClass = (pbr) => {
 .peer-bar-fill.peer-mid { background: linear-gradient(90deg, #eab308, #f59e0b); }
 .peer-bar-fill.peer-high { background: linear-gradient(90deg, #f87171, #ef4444); }
 
-.peer-pbr { color: #aaa; font-family: 'Monaco', monospace; font-size: 0.75rem; }
+.peer-pbr { color: #aaa; font-variant-numeric: tabular-nums; font-size: 0.75rem; }
 .peer-div { color: var(--text-muted, #9494bd); font-size: 0.7rem; }
 
 .peer-bar-row.current .peer-pbr { color: #a78bfa; font-weight: 600; }

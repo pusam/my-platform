@@ -822,12 +822,12 @@ export default {
   color: rgba(255,193,7,0.85);
 }
 .code-chip-name { font-size: 12.5px; font-weight: 600; }
-.code-chip-code { font-family: monospace; font-size: 11px; opacity: 0.55; margin-top: 1px; }
+.code-chip-code { font-variant-numeric: tabular-nums; font-size: 11px; opacity: 0.55; margin-top: 1px; }
 
 /* 매트릭스 헤더 — 이름 + 코드 2줄 */
 .hm-head-name, .hm-side-name { font-size: 11px; font-weight: 600; }
 .hm-head-code, .hm-side-code {
-  font-size: 11px; font-family: monospace;
+  font-size: 11px; font-variant-numeric: tabular-nums;
   color: rgba(255,255,255,0.6); margin-top: 1px;
 }
 

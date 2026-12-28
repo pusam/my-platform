@@ -2654,8 +2654,6 @@ export default {
 
   /* 분석 sub-tabs — 화면 가득 채우지 말고 가로 스크롤 */
   .sub-tab-btn { padding: 7px 12px; font-size: 12px; }
-  /* 칸 사이를 좁혀 첫 화면에서 종목이 보이게(2026-12-28) */
-  .tab-panel { gap: 12px; }
   .discover-nav .sub-tabs { min-width: 0; gap: 2px; }
   .discover-nav .sub-tab-btn { padding: 7px 8px; }
   .value-tradable-chip { margin-left: 0; }   /* 줄이 바뀌면 띄운 만큼 들여 쓴 것처럼 보인다 */
@@ -2773,6 +2771,10 @@ button.more-link { padding: 4px 8px; background: none; border: 0; cursor: pointe
 @media (max-width: 768px) {
   .v2-content { padding: 12px 16px 40px; }
   .tab-panel { gap: 14px; }
+}
+/* 칸 사이를 좁혀 첫 화면에서 종목이 보이게(2026-12-28) */
+@media (max-width: 600px) {
+  .tab-panel { gap: 12px; }
 }
 </style>
 

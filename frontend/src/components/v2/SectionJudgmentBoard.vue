@@ -99,7 +99,7 @@
                 {{ catBadge(r.catalystDirection, r.catalystLabel)
                 }}<small v-if="catAgeLabel(r.catalystAgeDays)" class="cat-age">{{ catAgeLabel(r.catalystAgeDays) }}</small></span>
               <span v-if="r.rvol != null" class="rvol-badge"
-                    title="RVOL = 당일 거래대금 ÷ 직전 20일 평균 — 미검증 참고(② 계층, 점수 미편입). 캐시 스냅샷이라 장중엔 낮게 잡힘.">RVOL {{ fmtRvol(r.rvol) }}</span>
+                    title="RVOL = 오늘 거래대금(KRX+NXT) ÷ 직전 20일 평균(KRX) — 미검증 참고(② 계층, 점수 미편입). NXT 몫이 더해져 평소에도 보통 1.2배로 나오고, 장중엔 아직 하루치가 아니다.">RVOL {{ fmtRvol(r.rvol) }}</span>
               <span v-for="s in (r.sources || [])" :key="s" class="src-tag">{{ sourceLabel(s) }}</span>
               <!-- 점수는 55를 넘어도 20일 평균 거래대금이 하한 미달이라 매수 후보가 아니다(2026-11-11) — 정렬은 그대로 -->
               <span v-if="r.belowLiquidityFloor === true" class="liq-badge"

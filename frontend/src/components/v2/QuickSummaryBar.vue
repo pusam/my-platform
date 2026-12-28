@@ -20,11 +20,7 @@
       <span v-if="basisLabel" class="qs-basis">{{ basisLabel }}</span>
     </div>
     <div class="qs-item">
-      <!--
-        기간을 라벨에 박는다(2026-08-28). 이 값은 "최근 10일 창에서 이 종목이 순매수 상위20에
-        진입한 날 최대 5일의 합"인데 라벨이 그냥 "외국인"이라, 같은 페이지 본문의 '당일' 수급 바와
-        11배 차이가 나면서도 이름이 같았다(실측 018260 — 여기 +211억 / 본문 +20억).
-      -->
+      <!-- 기간을 라벨에 박는다(2026-08-28) — 본문의 '당일' 수급 바와 이름이 같으면 다른 값이 틀려 보인다 -->
       <span class="qs-label" :title="SUPPLY_SCOPE_HINT">외국인 5일</span>
       <span class="qs-value" :class="getQsForeignClass()">
         {{ getQsForeignLabel() }}
@@ -48,40 +44,41 @@
       </span>
     </div>
     <div class="qs-item">
-      <span class="qs-label">AI 점수</span>
-      <span class="qs-value">{{ aiAnalysis?.overallScore != null ? aiAnalysis.overallScore : '-' }}</span>
+      <!-- 점수는 없다 — 서버는 AI 총점을 보내지 않아 늘 '-' 였다(2026-12-28) -->
+      <span class="qs-label">AI 의견</span>
       <span class="qs-badge" :class="'qs-rec-' + (aiAnalysis?.recommendation || 'hold').toLowerCase()">
-        {{ getRecommendationLabel(aiAnalysis?.recommendation) }}
+        {{ aiOpinionLabel(aiAnalysis?.recommendation) }}
       </span>
     </div>
   </div>
   <div v-else-if="loading" class="quick-summary-bar skeleton">
     <div class="qs-item qs-skeleton" v-for="i in 6" :key="i"><div class="qs-skeleton-bar"></div></div>
   </div>
-  <!-- RVOL(V41 ② 참고) — 거래량 상대강도. null=미산출(20일 미만·캐시 미스, §4c) 미표시. 참고 톤(검증 전). -->
-  <div v-if="hasData && !loading && getRvolDisplay()" class="qs-rvol-line">
-    📊 RVOL <b>{{ getRvolDisplay() }}</b>
-    <span class="qs-rvol-note">거래량 20일평균 대비 · 참고(검증 전)</span>
+  <!-- 거래량 배수 — 차트가 받은 KRX 일봉끼리(utils/relativeVolume). 모르면 줄이 없다. -->
+  <div v-if="hasData && !loading && volumeLabel" class="qs-volume-line">
+    📊 {{ volumeLabel.when }} 거래량 <b>20일 평균의 {{ volumeLabel.times }}</b>
+    <span class="qs-volume-note">KRX 기준 · 참고</span>
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue';
+import { aiOpinionLabel } from '../../utils/aiOpinion';
+import { relativeVolumeLabel } from '../../utils/relativeVolume';
 import { closeBasisLabel, closeBasisTitle, todayKstIso } from '../../utils/stockFormat';
 /**
- * 수급 값의 표본 제약 — 툴팁으로만 노출한다(라벨에 다 쓰면 칸이 넘친다).
- *
- * 원천이 KIS "순매수 상위 20위" API 라, 이 종목이 그날 상위권에 못 들면 그날은 표본에서 빠진다.
- * 즉 "5일"은 거래일 5일이 아니라 **진입일 최대 5일**이다.
+ * 5일 수급의 뜻 — 툴팁으로만(라벨에 다 쓰면 칸이 넘친다). 서버 StockAnalysisService.supplyRows 와 같은 말이어야 한다:
+ * 확정치 표(investor_stock_daily)에 있는 종목은 최근 5거래일 전부, 없는 종목만 순위에 든 날(2026-11-06 부터. 설명은 12-28 에 고침).
  */
 const SUPPLY_SCOPE_HINT =
-  '최근 10일 창에서 순매수 상위20에 진입한 날 최대 5일의 합 — 거래일 5일이 아니다';
+  '최근 5거래일 순매수의 합 — 장 마감 뒤 종목별 확정치. 확정치를 받지 않는 종목은 순매수·순매도 순위에 든 날만 더합니다';
 
 const props = defineProps({
   hasData: { type: Boolean, default: false },
   loading: { type: Boolean, default: false },
   diagnosisData: { type: Object, default: null },
   aiAnalysis: { type: Object, default: null },
+  volumeRatio: { type: Object, default: null },   // utils/relativeVolume 결과 — { ratio, date }
   riskInfo: { type: Object, default: null }   // 리스크 점검(heavy) — 리스크 칸의 단일 출처
 });
 
@@ -90,10 +87,7 @@ const basisLabel = computed(() => closeBasisLabel(props.diagnosisData?.technical
 const basisTitle = computed(() =>
   closeBasisTitle(props.diagnosisData?.technicalAnalysis?.basisDate, todayKstIso()));
 
-// getRecommendationLabel: 부모에도 다른 용도로 존재 — 순수 매핑이라 소형 복제(로직 동일).
-const getRecommendationLabel = (rec) => ({
-  BUY: 'BUY', TRADING_BUY: 'Trading Buy', WAIT_AND_BUY: 'Wait & Buy', HOLD: 'HOLD', SELL: 'SELL'
-}[rec] || rec || '-');
+const volumeLabel = computed(() => relativeVolumeLabel(props.volumeRatio, todayKstIso()));
 
 // ===== 핵심 요약 카드 헬퍼 (StockDetailDashboard 에서 이동, 로직 동일) =====
 const getQsRsiClass = () => {
@@ -154,20 +148,11 @@ const getQsInstAmount = () => {
 const streakLabel = (v) => (v != null && Number(v) >= 2 ? `${Number(v)}일 연속` : '');
 const getQsForeignStreak = () => streakLabel(props.diagnosisData?.supplyDemand?.foreignBuyStreak);
 const getQsInstStreak = () => streakLabel(props.diagnosisData?.supplyDemand?.institutionBuyStreak);
-// RVOL(V41 ② 참고, unverified) — 당일 거래대금 ÷ 20일 평균. null=미산출(§4c) → 미표시. "2.3x" 형태.
-const getRvolDisplay = () => {
-  const v = props.diagnosisData?.rvol;
-  return v == null ? null : Number(v).toFixed(1) + 'x';
-};
 // 리스크 칸은 리스크 점검 결과(riskInfo.riskStatus) 그대로(2026-10-19). 예전엔 펀더멘털 진단 종합점수(≥70 SAFE)로 만들어,
 // 아래 리스크 카드가 '위험 — 매수 주의'인데 요약 줄은 SAFE 일 수 있었다. 아직 못 받았거나 UNKNOWN 이면 '-'(짐작하지 않는다).
-const RISK_STATUS = { SAFE: 'qs-safe', WARNING: 'qs-warning', DANGER: 'qs-danger' };
-const riskStatus = () => {
-  const s = props.riskInfo?.riskStatus;
-  return RISK_STATUS[s] ? s : null;
-};
-const getQsRiskClass = () => (riskStatus() ? RISK_STATUS[riskStatus()] : 'qs-neutral');
-const getQsRiskLabel = () => riskStatus() || '-';
+const RISK_STATUS = { SAFE: ['qs-safe', '안전'], WARNING: ['qs-warning', '주의'], DANGER: ['qs-danger', '위험'] };
+const getQsRiskClass = () => RISK_STATUS[props.riskInfo?.riskStatus]?.[0] ?? 'qs-neutral';
+const getQsRiskLabel = () => RISK_STATUS[props.riskInfo?.riskStatus]?.[1] ?? '-';
 </script>
 
 <style scoped>
@@ -199,13 +184,13 @@ const getQsRiskLabel = () => riskStatus() || '-';
   padding: 0 5px; border-radius: 4px;
   background: rgba(239,68,68,0.14); color: #f87171;
 }
-.qs-rvol-line {
+.qs-volume-line {
   margin-top: 8px; padding: 6px 12px; border-radius: 8px;
   font-size: 11.5px; color: #cbd5e1;
   background: rgba(148,163,184,0.10); border: 1px solid rgba(148,163,184,0.18);
 }
-.qs-rvol-line b { color: #e2e8f0; font-variant-numeric: tabular-nums; }
-.qs-rvol-note { font-size: 11px; opacity: 0.6; margin-left: 6px; }
+.qs-volume-line b { color: #e2e8f0; font-variant-numeric: tabular-nums; }
+.qs-volume-note { font-size: 11px; opacity: 0.6; margin-left: 6px; }
 .qs-badge {
   font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px;
   background: rgba(107,114,128,0.2); color: var(--text-muted, #9494bd);

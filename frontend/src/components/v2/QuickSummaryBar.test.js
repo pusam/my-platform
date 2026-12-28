@@ -73,21 +73,19 @@ describe('QuickSummaryBar (P2-10 분리)', () => {
     expect(items[3].find('.qs-streak').exists()).toBe(false)
   })
 
-  it('RVOL(V41 ② 참고) 병기 — 값 있으면 "2.3x" 라인, null=미산출(§4c)이면 미표시', () => {
-    const withRvol = mountBar({ diagnosisData: { ...diagnosis, rvol: 2.34 } })
-    const line = withRvol.find('.qs-rvol-line')
-    expect(line.exists()).toBe(true)
-    expect(line.text()).toContain('RVOL')
-    expect(line.text()).toContain('2.3x')
-    // 기본 diagnosis 엔 rvol 없음 → 미표시(§4c)
-    expect(mountBar().find('.qs-rvol-line').exists()).toBe(false)
+  it('재현: 거래량 배수는 말로 — 언제의 거래량인지와 기준(KRX)을 적는다. 모르면 줄이 없다', () => {
+    const line = mountBar({ volumeRatio: { ratio: 0.42, date: '2026-12-24' } }).find('.qs-volume-line')
+    expect(line.text()).toMatch(/12\/24 거래량[\s\S]*20일 평균의 0\.4배/)
+    expect(line.text()).toMatch(/KRX/)
+    expect(line.text()).not.toMatch(/RVOL|\dx/)
+    expect(mountBar().find('.qs-volume-line').exists()).toBe(false)
   })
 
-  it('리스크는 리스크 점검 결과(riskInfo.riskStatus) 그대로 / AI 80 + Trading Buy', () => {
+  it('리스크는 리스크 점검 결과(riskInfo.riskStatus) 그대로 / AI 의견은 서버와 같은 한국어 이름', () => {
     const items = mountBar({ riskInfo: { riskStatus: 'SAFE' } }).findAll('.qs-item')
-    expect(items[4].find('.qs-badge').text()).toBe('SAFE')
-    expect(items[5].find('.qs-value').text()).toBe('80')
-    expect(items[5].find('.qs-badge').text()).toBe('Trading Buy')
+    expect(items[4].find('.qs-badge').text()).toBe('안전')
+    expect(items[5].find('.qs-label').text()).toBe('AI 의견')
+    expect(items[5].find('.qs-badge').text()).toBe('단기 매수')
     expect(items[5].find('.qs-badge').classes()).toContain('qs-rec-trading_buy')
   })
 
@@ -96,7 +94,21 @@ describe('QuickSummaryBar (P2-10 분리)', () => {
     const items = w.findAll('.qs-item')
     expect(items[0].find('.qs-value').text()).toBe('-')
     expect(items[4].find('.qs-badge').text()).toBe('-')
-    expect(items[5].find('.qs-value').text()).toBe('-')
+    expect(items[5].find('.qs-badge').text()).toBe('-')
+  })
+
+  it('재현: 서버가 보내지 않는 AI 점수 자리에 늘 "-" 를 그리지 않는다', () => {
+    const cell = mountBar({ aiAnalysis: { overallScore: null, recommendation: 'HOLD' } }).findAll('.qs-item')[5]
+    expect(cell.text()).toBe('AI 의견중립')
+  })
+
+  it('재현: 5일 수급 설명 — 종목별 확정치의 최근 5거래일 합이다(순위에 든 날만 더하던 옛 설명이 남아 있었다)', () => {
+    const items = mountBar().findAll('.qs-item')
+    for (const i of [2, 3]) {
+      const title = items[i].find('.qs-label').attributes('title')
+      expect(title).toMatch(/최근 5거래일/)
+      expect(title).not.toMatch(/상위\s?20/)
+    }
   })
 
   it('loading → 스켈레톤(6개), 본문 미렌더', () => {
@@ -137,7 +149,7 @@ describe('QuickSummaryBar 기준 종가', () => {
 describe('QuickSummaryBar — 리스크 칸은 리스크 점검 결과', () => {
   it('재현: 진단 점수가 75 여도 리스크 점검이 DANGER 면 DANGER', () => {
     const risk = mountBar({ riskInfo: { riskStatus: 'DANGER' } }).findAll('.qs-item')[4]
-    expect(risk.find('.qs-badge').text()).toBe('DANGER')
+    expect(risk.find('.qs-badge').text()).toBe('위험')
     expect(risk.find('.qs-badge').classes()).toContain('qs-danger')
   })
 
@@ -148,7 +160,7 @@ describe('QuickSummaryBar — 리스크 칸은 리스크 점검 결과', () => {
 
   it('WARNING 은 WARNING', () => {
     const risk = mountBar({ riskInfo: { riskStatus: 'WARNING' } }).findAll('.qs-item')[4]
-    expect(risk.find('.qs-badge').text()).toBe('WARNING')
+    expect(risk.find('.qs-badge').text()).toBe('주의')
     expect(risk.find('.qs-badge').classes()).toContain('qs-warning')
   })
 })

@@ -247,7 +247,7 @@ export default {
   border-left: 4px solid rgba(255,255,255,0.2);
   border-radius: 12px;
   padding: 14px 18px;
-  margin-bottom: 16px;
+  margin: 16px 0;
   color: #e2e8f0;
 }
 .risk-card.status-safe { border-left-color: #22c55e; background: rgba(34,197,94,0.06); }

@@ -1,15 +1,17 @@
 <template>
   <!-- lightweight-charts 렌더 컨테이너 + 십자선 OHLCV 범례(좌상단 절대배치). 표시 전용. -->
-  <div class="hts-chart" ref="containerRef">
-    <div class="hts-legend" v-if="legend">
-      <span class="hts-legend-time">{{ legend.time }}</span>
-      <span :class="['hts-legend-ohlc', legend.up ? 'up' : 'down']">
-        시 {{ legend.open }} · 고 {{ legend.high }} · 저 {{ legend.low }} · 종 {{ legend.close }}
-        <span v-if="legend.changePct != null" class="hts-legend-chg">({{ legend.changePct }}%)</span>
-      </span>
-      <span class="hts-legend-vol" v-if="legend.volume != null">거래량 {{ legend.volume }}</span>
+  <div class="hts-chart">
+    <div class="hts-canvas" ref="containerRef">
+      <div class="hts-legend" v-if="legend">
+        <span class="hts-legend-time">{{ legend.time }}</span>
+        <span :class="['hts-legend-ohlc', legend.up ? 'up' : 'down']">
+          시 {{ legend.open }} · 고 {{ legend.high }} · 저 {{ legend.low }} · 종 {{ legend.close }}
+          <span v-if="legend.changePct != null" class="hts-legend-chg">({{ legend.changePct }}%)</span>
+        </span>
+        <span class="hts-legend-vol" v-if="legend.volume != null">거래량 {{ legend.volume }}</span>
+      </div>
     </div>
-    <!-- TradingView 라이선스(Apache-2.0) 어트리뷰션 -->
+    <!-- TradingView 라이선스(Apache-2.0) 어트리뷰션 — 차트 밖 한 줄(안에 겹쳐 두면 마지막 날짜를 가렸다, 2026-12-28) -->
     <a class="hts-attribution" href="https://www.tradingview.com" target="_blank" rel="noopener noreferrer">
       Charts by TradingView
     </a>
@@ -256,9 +258,15 @@ watch(
 
 <style scoped>
 .hts-chart {
-  position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
+}
+.hts-canvas {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .hts-legend {
   position: absolute;
@@ -280,15 +288,13 @@ watch(
 .hts-legend-chg { opacity: 0.85; }
 .hts-legend-vol { color: rgba(255,255,255,0.5); }
 .hts-attribution {
-  position: absolute;
-  bottom: 2px; right: 6px;
-  z-index: 3;
+  align-self: flex-end;
   font-size: 11px;
+  line-height: 14px;
   /* TradingView 귀속 표기는 lightweight-charts 사용 조건이라 보여야 한다 —
      0.28 은 차트 배경(#121323) 위 2.50 이었다. 0.6 으로 7.11 (2026-09-22 실측). */
   color: rgba(255,255,255,0.6);
   text-decoration: none;
-  pointer-events: auto;
 }
 .hts-attribution:hover { color: rgba(255,255,255,0.5); }
 </style>

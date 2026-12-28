@@ -235,7 +235,7 @@ const signalClass = computed(() => {
 .power-value {
   font-size: 2rem;
   font-weight: 700;
-  font-family: 'Monaco', 'Consolas', monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .gauge-container {

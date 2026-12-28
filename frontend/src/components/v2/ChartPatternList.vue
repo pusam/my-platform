@@ -64,12 +64,13 @@ const getCpsSignalLabel = (s) => ({ BULLISH: '상승 신호', BEARISH: '하락 �
 }
 .cps-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   margin-bottom: 12px;
 }
 .cps-header-icon { font-size: 18px; }
-.cps-title { margin: 0; font-size: 15px; flex: 1; }
+.cps-title { margin: 0; font-size: 15px; flex: 1; white-space: nowrap; }
 .cps-disclaimer {
   font-size: 11px;
   opacity: 0.6;

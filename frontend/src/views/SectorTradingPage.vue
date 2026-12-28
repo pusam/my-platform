@@ -351,7 +351,6 @@ onUnmounted(() => {
 
 @media (max-width: 480px) {
   .period-tabs { gap: 6px; padding: 6px; }
-  .period-tab { padding: 10px 14px; }
 }
 
 .period-tab {
@@ -367,6 +366,10 @@ onUnmounted(() => {
   font-size: 15px;
   font-weight: 600;
   color: var(--text-secondary, #b0b0c8);
+}
+
+@media (max-width: 480px) {
+  .period-tab { padding: 10px 14px; }
 }
 
 .period-tab:hover {

@@ -516,7 +516,7 @@ const diagGetSupplyDemandLabel = (value) => {
 .verdict-score {
   font-size: 0.9rem;
   color: #aaa;
-  font-family: 'Monaco', monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .verdict-caution-tag {
@@ -634,7 +634,7 @@ const diagGetSupplyDemandLabel = (value) => {
   border-radius: 16px;
   font-size: 0.85rem;
   font-weight: 700;
-  font-family: 'Monaco', monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .card-score.score-high { background: rgba(34, 197, 94, 0.2); color: #22c55e; }
@@ -657,7 +657,7 @@ const diagGetSupplyDemandLabel = (value) => {
 
 .metric-value {
   font-weight: 600;
-  font-family: 'Monaco', monospace;
+  font-variant-numeric: tabular-nums;
   font-size: 0.9rem;
 }
 
@@ -717,7 +717,7 @@ const diagGetSupplyDemandLabel = (value) => {
 
 .net-amount {
   font-weight: 700;
-  font-family: 'Monaco', monospace;
+  font-variant-numeric: tabular-nums;
   font-size: 0.95rem;
 }
 
@@ -755,7 +755,7 @@ const diagGetSupplyDemandLabel = (value) => {
 }
 .today-item {
   font-weight: 600;
-  font-family: 'Monaco', monospace;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .today-item.positive { color: #ef4444; }
@@ -817,7 +817,7 @@ const diagGetSupplyDemandLabel = (value) => {
 
 .indicator-status.active { color: #22c55e; }
 .indicator-value {
-  font-family: 'Monaco', monospace;
+  font-variant-numeric: tabular-nums;
   font-size: 0.85rem;
   color: var(--text-secondary, #b0b0c8);
 }

@@ -58,7 +58,7 @@
         <div class="ai-score-box" :class="aiScoreClass" v-if="aiAnalysis?.overallScore">
           <span class="score-label">단기 트레이딩</span>
           <span class="score-value">{{ aiAnalysis?.overallScore || '-' }}</span>
-          <span class="score-badge" :class="recBadgeClass">{{ getRecommendationLabel(aiAnalysis?.recommendation) }}</span>
+          <span class="score-badge" :class="recBadgeClass">{{ aiOpinionLabel(aiAnalysis?.recommendation) }}</span>
         </div>
         <div class="ai-score-box" :class="fundScoreClass" v-if="diagnosisData?.overallScore">
           <span class="score-label">중장기 펀더멘털</span>
@@ -77,7 +77,8 @@
 
     <!-- 핵심 요약 카드 (RSI/20일선/외인/기관/리스크/AI) — 요약존으로 이동 -->
     <QuickSummaryBar :has-data="hasData" :loading="loading"
-                     :diagnosis-data="diagnosisData" :ai-analysis="aiAnalysis" :risk-info="riskInfo" />
+                     :diagnosis-data="diagnosisData" :ai-analysis="aiAnalysis" :risk-info="riskInfo"
+                     :volume-ratio="relativeVolume(chartData?.volumes)" />
 
     <!-- 데이터 갱신 상태 -->
     <div class="freshness-bar" v-if="hasData">
@@ -619,6 +620,8 @@ import { channelComment, breakoutLabel } from '../utils/trendChannel';
 import { toMarkerData } from '../utils/htsChartData';
 import { detectTailSignal } from '../utils/candleAnatomy';
 import { investorFlowNote } from '../utils/investorFlowNote';
+import { aiOpinionLabel } from '../utils/aiOpinion';
+import { relativeVolume } from '../utils/relativeVolume';
 
 const route = useRoute();
 const router = useRouter();
@@ -1140,18 +1143,6 @@ const supplySourceClass = computed(() => {
 
 // aiRecommendationClass → AIStrategyCard.vue 로 이동 (P-IA ③ 후속)
 
-// Recommendation 라벨 한글 변환 (헤더 단기 점수 뱃지도 사용 → 부모 유지, 카드와 의도적 중복)
-const getRecommendationLabel = (rec) => {
-  const map = {
-    'BUY': 'BUY',
-    'TRADING_BUY': 'Trading Buy',
-    'WAIT_AND_BUY': 'Wait & Buy',
-    'HOLD': 'HOLD',
-    'SELL': 'SELL'
-  };
-  return map[rec] || rec || '-';
-};
-
 // 핵심 요약 카드 헬퍼(getQs*) → QuickSummaryBar.vue 로 이동 (P2-10)
 
 // Peer Group 바 너비 계산 (PBR 기준, max 2.0)
@@ -1643,7 +1634,7 @@ onUnmounted(() => {
 .current-price {
   font-size: 2rem;
   font-weight: 700;
-  font-family: 'Monaco', monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .change-info {
@@ -1674,7 +1665,7 @@ onUnmounted(() => {
 .ai-score-box.low { border-color: #ef4444; }
 
 .score-label { font-size: 0.8rem; color: var(--text-muted, #7878a0); }
-.score-value { font-size: 2.5rem; font-weight: 800; font-family: 'Monaco', monospace; }
+.score-value { font-size: 2.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
 .ai-score-box.high .score-value { color: #22c55e; }
 .ai-score-box.medium .score-value { color: #eab308; }
 .ai-score-box.low .score-value { color: #ef4444; }
@@ -1782,7 +1773,7 @@ onUnmounted(() => {
 
 .auto-refresh-toggle input { width: 16px; height: 16px; cursor: pointer; }
 
-.update-time { color: var(--text-muted, #7878a0); font-size: 0.8rem; font-family: 'Monaco', monospace; }
+.update-time { color: var(--text-muted, #7878a0); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 
 /* Loading */
 .loading-overlay {
@@ -1847,6 +1838,9 @@ onUnmounted(() => {
   font-size: 1.1rem;
   font-weight: 600;
 }
+/* 제목은 꺾이지 않는다 — 자리가 모자라면 단추·꼬리표가 아래 줄로 간다('주가 / 차트'로 꺾여 단추와 붙었다, 2026-12-28) */
+.section-header { flex-wrap: wrap; gap: 8px 12px; }
+.section-header > h2 { margin-bottom: 0; white-space: nowrap; }
 
 /* Chart Section */
 .chart-section {
@@ -2013,9 +2007,14 @@ onUnmounted(() => {
 
 .fin-card.wide { grid-column: span 2; }
 .fin-label { color: var(--text-muted, #7878a0); font-size: 0.85rem; }
-.fin-value { font-weight: 600; font-family: 'Monaco', monospace; }
+.fin-value { font-weight: 600; font-variant-numeric: tabular-nums; }
 /* PER·PBR 큰 숫자(결산) 아래 '최근 실적 기준' 줄(2026-10-07) */
 .fin-value-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 0; }
+/* '최근 재무' — 제목과 같은 크기의 글자로 이어져 '핵심 재무 최근 재무'로 읽혔다 */
+.ttm-label {
+  margin-left: 8px; margin-right: auto; padding: 1px 6px; border-radius: 4px;
+  font-size: 0.6875rem; font-weight: 600; color: #60a5fa; background: rgba(96, 165, 250, 0.15);
+}
 .fin-sub { font-size: 0.75rem; color: var(--text-muted, #7878a0); font-weight: 400; text-align: right; }
 .fin-value.positive { color: var(--stock-up, #f87171); }
 .fin-value.negative { color: var(--stock-down, #60a5fa); }
@@ -2223,7 +2222,7 @@ onUnmounted(() => {
   text-align: right;
   font-size: 1rem;
   font-weight: 700;
-  font-family: 'Monaco', monospace;
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
@@ -2296,7 +2295,7 @@ onUnmounted(() => {
 .gauge-value .score {
   font-size: 2.2rem;
   font-weight: 800;
-  font-family: 'Monaco', monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .gauge-value .score.safe { color: #22c55e; }
@@ -2495,9 +2494,6 @@ onUnmounted(() => {
 
   /* .alerts-section / .fund-tabs 반응형 → FundamentalDiagnosisPanel.vue 로 이동 (P-IA ③-2차) */
   /* .inv-* 반응형 → InvestorTrendTab.vue 로 이동 (P-IA 후속) */
-
-  /* 메인 탭 바 — 작은 폰 패딩/폰트 축소 */
-  .main-tab-btn { padding: 9px 10px; font-size: 13px; }
 }
 
 @media (max-width: 480px) {
@@ -2511,8 +2507,8 @@ onUnmounted(() => {
   .score-badge { font-size: 0.6875rem; padding: 1px 6px; }
   .ai-score-box { padding: 6px 8px; gap: 2px; }
 
-  /* 메인 탭 — 더 컴팩트 */
-  .main-tab-btn { padding: 8px 6px; font-size: 12px; }
+  .chart-toggles { flex: 1 1 100%; }
+  .ind-toggle { min-height: 32px; }
 
   /* (차트 .inv-chart-wrapper 반응형 → InvestorTrendTab.vue 로 이동, P-IA 후속) */
   /* (피어 비교 바 반응형 → PeerComparisonCard.vue 로 이동, P2-10) */
@@ -2650,6 +2646,13 @@ onUnmounted(() => {
   background: linear-gradient(135deg, rgba(102,126,234,0.3), rgba(118,75,162,0.3));
   box-shadow: 0 4px 12px rgba(102,126,234,0.2);
 }
+/* 폰 — 기본 규칙 뒤에 있어야 이긴다(앞에 있어 내내 1rem·20px 로 두 줄씩 꺾였다, 2026-12-28) */
+@media (max-width: 768px) {
+  .main-tab-btn { padding: 12px 6px; font-size: 14px; white-space: nowrap; }
+}
+@media (max-width: 480px) {
+  .main-tab-btn { font-size: 13px; letter-spacing: -0.02em; }
+}
 
 /* ========== 투자자 동향 탭 스타일 ========== */
 /* 투자자 동향 탭 스타일 → InvestorTrendTab.vue 로 이동 (P-IA 후속) */
@@ -2672,6 +2675,6 @@ onUnmounted(() => {
 }
 @keyframes heavy-spin { to { transform: rotate(360deg); } }
 
-.freshness-bar { display: flex; justify-content: flex-end; margin: -4px 0 12px; }
+.freshness-bar { display: flex; justify-content: flex-end; margin: 8px 0 12px; }
 @media (max-width: 480px) { .freshness-bar { justify-content: center; } }
 </style>

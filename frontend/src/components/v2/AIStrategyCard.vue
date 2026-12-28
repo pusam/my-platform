@@ -1,7 +1,6 @@
 <!--
   AI 매매 전략 카드 — StockDetailDashboard 에서 분리 (P-IA ③ 후속, 동작 변화 0).
   aiAnalysis(AI 분석 결과) + diagnosisData(점수차 코멘트용) + currentPrice(컨센서스 바 너비용)을 prop 으로 받아 표시만.
-  ※ getRecommendationLabel 은 부모 헤더(단기 점수 뱃지)도 쓰므로 부모에도 동일 헬퍼가 남아있다(의도된 복제).
 -->
 <template>
   <div class="ai-strategy-section">
@@ -32,7 +31,7 @@
     <div class="strategy-box" :class="aiRecommendationClass">
       <div class="strategy-header">
         <span class="strategy-signal">{{ aiAnalysis?.technicalSignal || '-' }}</span>
-        <span class="strategy-rec" :class="'rec-' + aiRecommendationClass">{{ getRecommendationLabel(aiAnalysis?.recommendation) }}</span>
+        <span class="strategy-rec" :class="'rec-' + aiRecommendationClass">{{ aiOpinionLabel(aiAnalysis?.recommendation) }}</span>
       </div>
       <!-- Gemini 마크다운은 기호만 걷어 낸 평문으로(줄 유지) — v-html 금지(2026-10-07) -->
       <p class="strategy-text">{{ plainAnalysisText(aiAnalysis?.strategy) || '-' }}</p>
@@ -101,6 +100,7 @@
 
 <script setup>
 import { computed } from 'vue';
+import { aiOpinionLabel } from '../../utils/aiOpinion';
 import { plainAnalysisText } from '../../utils/plainAnalysisText';
 
 const props = defineProps({
@@ -152,18 +152,6 @@ const scoreDiffComment = computed(() => {
   // 차이가 작고 극단도 아니면 숨김
   return null;
 });
-
-// ※ 부모 헤더(단기 점수 뱃지)도 동일 로직을 보유 — 의도된 복제.
-const getRecommendationLabel = (rec) => {
-  const map = {
-    'BUY': 'BUY',
-    'TRADING_BUY': 'Trading Buy',
-    'WAIT_AND_BUY': 'Wait & Buy',
-    'HOLD': 'HOLD',
-    'SELL': 'SELL'
-  };
-  return map[rec] || rec || '-';
-};
 
 const formatPrice = (price) => {
   if (!price) return '-';
@@ -365,6 +353,7 @@ const formatPrice = (price) => {
   background: rgba(239, 68, 68, 0.15);
 }
 .consensus-bar-wrap {
+  padding-top: 14px;   /* 막대 위 '현재가' 글자 자리 */
   margin-bottom: 4px;
 }
 .consensus-bar-bg {
@@ -382,7 +371,9 @@ const formatPrice = (price) => {
 }
 .consensus-bar-marker {
   position: absolute;
-  top: -16px;
+  bottom: 100%;
+  line-height: 1.2;
+  white-space: nowrap;
   transform: translateX(-50%);
 }
 .marker-label {

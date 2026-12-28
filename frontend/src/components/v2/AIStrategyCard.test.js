@@ -27,7 +27,7 @@ describe('AIStrategyCard (P-IA ③ 후속 분리)', () => {
   it('recommendation → strategy-box 클래스 + 라벨/시그널/전략 텍스트', () => {
     const w = mountCard()
     expect(w.find('.strategy-box').classes()).toContain('buy')
-    expect(w.find('.strategy-rec').text()).toBe('BUY')
+    expect(w.find('.strategy-rec').text()).toBe('매수')
     expect(w.find('.strategy-signal').text()).toBe('상승 추세')
     expect(w.find('.strategy-text').text()).toBe('분할 매수 권장')
   })
@@ -69,7 +69,7 @@ describe('AIStrategyCard (P-IA ③ 후속 분리)', () => {
   it('recommendation SELL → strategy-box.sell', () => {
     const w = mountCard({ aiAnalysis: { ...baseAi, recommendation: 'SELL' } })
     expect(w.find('.strategy-box').classes()).toContain('sell')
-    expect(w.find('.strategy-rec').text()).toBe('SELL')
+    expect(w.find('.strategy-rec').text()).toBe('매도')
   })
 
   it('컨센서스 목표가 없으면 컨센서스 섹션 미노출', () => {
