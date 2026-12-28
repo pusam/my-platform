@@ -669,7 +669,11 @@ public class InvestorSurgeService {
     }
 
     /**
-     * 특정 종목의 당일 수급 추이 조회
+     * 특정 종목의 당일 장중 가집계 — <b>집계가 들어온 시각만</b>(2026-12-28).
+     *
+     * <p>스냅샷은 10분마다 쌓이지만 KIS 가집계는 하루 네댓 번만 바뀐다. 나머지는 같은 주수에 그때 주가를 다시 곱한 값이라
+     * (12/24 삼성전자 기관 60행 중 새 집계는 10:00·11:00·13:10·14:20 넷) 그대로 늘어놓으면 '변화량 −12.3억' 같은 없던 매매가 생긴다.
+     * 변화는 저장된 값이 아니라 앞 집계 뒤로 새로 산 만큼({@link #newBuying})이고, 첫 집계는 견줄 앞이 없어 null 이다.
      */
     @Transactional(readOnly = true)
     public List<InvestorSurgeDto> getStockIntradayTrend(String stockCode, String investorType) {
@@ -710,9 +714,18 @@ public class InvestorSurgeService {
                     stockCode, investorType, today, snapshots.size());
         }
 
-        return snapshots.stream()
-                .map(this::toSurgeDto)
-                .collect(Collectors.toList());
+        List<InvestorSurgeDto> tallies = new ArrayList<>();
+        InvestorIntradaySnapshot last = null;
+        for (InvestorIntradaySnapshot now : snapshots) {
+            if (now.getNetBuyAmount() == null) continue;
+            BigDecimal bought = last == null ? null : newBuying(now, last);
+            if (bought != null && bought.signum() == 0) continue;
+            InvestorSurgeDto dto = toSurgeDto(now);
+            dto.setAmountChange(bought);
+            tallies.add(dto);
+            last = now;
+        }
+        return tallies;
     }
 
     /**

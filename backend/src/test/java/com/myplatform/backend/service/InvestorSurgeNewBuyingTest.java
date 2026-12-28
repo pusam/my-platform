@@ -234,4 +234,47 @@ class InvestorSurgeNewBuyingTest {
         for (Object[] r : rows) assertThat(sent.getValue()).contains((String) r[1]);
         assertThat(sent.getValue()).contains("12종목", "외 4종목").hasSizeLessThan(4096);
     }
+
+    // ---- 종목 상세 '장중 가집계' — 집계가 들어온 시각만(2026-12-28) ----
+
+    private static InvestorIntradaySnapshot at(String time, String netEok, String price) {
+        InvestorIntradaySnapshot s = snap("INSTITUTION", netEok, price);
+        s.setSnapshotDate(java.time.LocalDate.of(2026, 12, 24));
+        s.setSnapshotTime(LocalTime.parse(time));
+        s.setAmountChange(new BigDecimal("9.99"));   // 저장된 변화량(직전 10분과의 차)은 쓰지 않는다
+        return s;
+    }
+
+    /** 운영 12/24 삼성전자 기관 — 60행 중 집계가 바뀐 것은 네 번이고 나머지는 같은 주수에 주가만 다시 곱한 값이다. */
+    @Test
+    @DisplayName("재현: 같은 주수에 주가만 움직인 행은 추이에서 뺀다 — 60행이 아니라 네 줄, 변화는 새로 산 만큼")
+    void intradayTrendKeepsOnlyNewTallies() {
+        when(snapshots.findByStockCodeAndSnapshotDateAndInvestorTypeOrderBySnapshotTimeAsc(eq("005930"), any(), eq("INSTITUTION")))
+                .thenReturn(List.of(
+                        at("10:00", "383.60", "181800"), at("10:10", "383.60", "181800"), at("10:20", "385.71", "182800"),
+                        at("10:50", "387.19", "183500"), at("11:00", "1056.49", "183100"), at("11:10", "1055.91", "183000"),
+                        at("13:00", "1058.22", "183400"), at("13:10", "2055.91", "183400"), at("14:10", "2051.43", "183000"),
+                        at("14:20", "2518.01", "184200"), at("15:30", "2511.18", "183700"), at("19:50", "2513.91", "183900")));
+
+        var trend = serviceAt(20, 0).getStockIntradayTrend("005930", "INSTITUTION");
+
+        assertThat(trend).extracting(d -> d.getSnapshotTime().toString()).containsExactly("10:00", "11:00", "13:10", "14:20");
+        assertThat(trend.get(0).getAmountChange()).as("첫 집계 — 견줄 앞 집계가 없다").isNull();
+        assertThat(trend.get(1).getAmountChange()).isEqualByComparingTo("670.15");   // 1056.49 − 383.60×183100/181800
+        assertThat(trend.get(2).getAmountChange()).isEqualByComparingTo("997.69");
+        assertThat(trend.get(3).getAmountChange()).isEqualByComparingTo("453.13");
+        assertThat(trend.get(3).getNetBuyAmount()).isEqualByComparingTo("2518.01");
+    }
+
+    @Test
+    @DisplayName("판 것도 집계다 — 줄어든 시각이 남고 변화는 음수")
+    void sellingIsATallyToo() {
+        when(snapshots.findByStockCodeAndSnapshotDateAndInvestorTypeOrderBySnapshotTimeAsc(anyString(), any(), anyString()))
+                .thenReturn(List.of(at("09:30", "100.00", "10000"), at("11:20", "60.00", "10000")));
+
+        var trend = serviceAt(12, 0).getStockIntradayTrend("005930", "FOREIGN");
+
+        assertThat(trend).hasSize(2);
+        assertThat(trend.get(1).getAmountChange()).isEqualByComparingTo("-40.00");
+    }
 }

@@ -40,6 +40,19 @@ export function netBuyText(v) {
 }
 
 /**
+ * 표 칸용 순매수(억원) — 단위는 표 머리에 한 번만 적는다(2026-12-28). 큰 값은 소수를 버리고, 1억이 안 되면 둘째 자리까지.
+ * 모르면 '-', 실제 0 은 '0'(부호 없음).
+ */
+export function eokCell(v) {
+  const num = Number(v)
+  if (v == null || Number.isNaN(num)) return '-'
+  const digits = Math.abs(num) >= 100 ? 0 : Math.abs(num) >= 1 ? 1 : 2
+  const text = Math.abs(num).toLocaleString('ko-KR', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+  if (Number(text.replace(/,/g, '')) === 0) return '0'
+  return (num > 0 ? '+' : '-') + text
+}
+
+/**
  * 지표 기준 종가 라벨 — 'MM/DD 종가'(2026-10-07). 종목 진단의 RSI·20일선은 마감이 확정된 봉까지로 계산하므로(장중엔 직전 거래일)
  * 같은 화면의 차트 해설(오늘 시세 기준)과 값이 다를 수 있다 — 그 기준을 칸에 적는다. 모르면 ''(줄을 숨긴다).
  * @param {string|null|undefined} basisDate 백엔드 technicalAnalysis.basisDate('YYYY-MM-DD')
