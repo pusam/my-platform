@@ -457,4 +457,53 @@ class DartQuarterlyTest {
                 prior(2026, ReportCode.Q3, "OFS", "360", "120", "90", "40", "30"),
                 prior(2026, ReportCode.FY, "CFS", "500", "150", "100", null, null)))).containsOnlyKeys("202609");
     }
+
+    private static DartControllingFinancial filed(int bsnsYear, String code, String revenue, String operating, String net,
+                                                  String revenuePrev, String operatingPrev, String netPrev) {
+        return DartControllingFinancial.builder().stockCode("003610").bsnsYear(bsnsYear).reprtCode(code).fsDiv("OFS").status("OK")
+                .revenue(bd(revenue)).operatingProfit(bd(operating)).totalNetIncome(bd(net))
+                .revenuePrev(bd(revenuePrev)).operatingProfitPrev(bd(operatingPrev)).totalNetIncomePrev(bd(netPrev)).build();
+    }
+
+    private static BigDecimal bd(String v) {
+        return v == null ? null : new BigDecimal(v);
+    }
+
+    @Test
+    @DisplayName("사업보고서보다 먼저 나온 한 해 실적 → 4분기: 접수일 바로 앞에 끝난 회계연도(9월 결산도), 작년 값이 우리 사업보고서와 같을 때만")
+    void fourthQuarterFromAnAnnualAnnouncement() {
+        List<DartControllingFinancial> filed = List.of(filed(2025, "11011", "1000", "40", "30", "900", "35", "28"),
+                filed(2026, "11014", "800", "30", "20", "760", "28", "22"));
+        LocalDate announced = LocalDate.of(2026, 12, 1);
+        DartQuarterly.AnnualResult year = new DartQuarterly.AnnualResult("OFS", bd("1100"), bd("25"), bd("35"), bd("1000"), bd("40"), bd("30"));
+
+        DartQuarterly.FourthQuarter q = DartQuarterly.fourthQuarterOf(filed, 9, announced, year);
+
+        assertThat(q.periodEnd()).isEqualTo(LocalDate.of(2026, 9, 30));
+        assertThat(q.revenue()).isEqualByComparingTo("300");
+        assertThat(q.operatingProfit()).isEqualByComparingTo("-5");
+        assertThat(q.netIncome()).isEqualByComparingTo("15");
+        assertThat(q.yearAgo().operatingProfit()).isEqualByComparingTo("12");
+        assertThat(q.yearAgo().netIncome()).isEqualByComparingTo("8");
+
+        assertThat(DartQuarterly.fourthQuarterOf(filed.subList(0, 1), 9, announced, year)).as("3분기 보고서가 없다").isNull();
+        assertThat(DartQuarterly.fourthQuarterOf(filed, 9, LocalDate.of(2026, 9, 30), year)).as("아직 끝나지 않은 해의 것이 아니다").isNull();
+        assertThat(DartQuarterly.fourthQuarterOf(filed, 9, announced,
+                new DartQuarterly.AnnualResult("OFS", bd("1100"), bd("25"), bd("35"), bd("10"), bd("0.4"), bd("0.3")))).as("단위가 다르다").isNull();
+        assertThat(DartQuarterly.fourthQuarterOf(filed, 9, announced,
+                new DartQuarterly.AnnualResult("OFS", bd("700"), bd("25"), bd("35"), bd("1000"), bd("40"), bd("30")))).as("4분기 매출이 음수").isNull();
+    }
+
+    @Test
+    @DisplayName("매출이 없는 회사(은행·보험)의 한 해 실적은 이익으로 맞춰 본다")
+    void annualAnnouncementWithoutRevenue() {
+        List<DartControllingFinancial> filed = List.of(filed(2025, "11011", null, "40", "30", null, "35", "28"),
+                filed(2026, "11014", null, "30", "20", null, "28", "22"));
+        DartQuarterly.AnnualResult year = new DartQuarterly.AnnualResult("OFS", bd("5000"), bd("45"), bd("33"), bd("4800"), bd("40"), bd("30"));
+        DartQuarterly.FourthQuarter q = DartQuarterly.fourthQuarterOf(filed, 12, LocalDate.of(2027, 2, 10), year);
+        assertThat(q.operatingProfit()).isEqualByComparingTo("15");
+        assertThat(q.revenue()).as("3분기 누적 매출을 모른다").isNull();
+        assertThat(DartQuarterly.sameFigure(null, bd("1"))).isFalse();
+        assertThat(DartQuarterly.sameFigure(bd("1"), BigDecimal.ZERO)).isFalse();
+    }
 }

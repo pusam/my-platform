@@ -3,6 +3,8 @@ package com.myplatform.backend.service;
 import com.myplatform.backend.dartfinancial.DartCompany;
 import com.myplatform.backend.dartfinancial.DartCompanyRepository;
 import com.myplatform.backend.entity.StockQuarterlyFinancial;
+import com.myplatform.backend.preliminaryresult.PreliminaryResult;
+import com.myplatform.backend.preliminaryresult.PreliminaryResultService;
 import com.myplatform.backend.repository.StockQuarterlyFinancialRepository;
 import com.myplatform.backend.service.QuarterlyFinancials.Figures;
 import lombok.RequiredArgsConstructor;
@@ -27,7 +29,8 @@ import java.util.stream.Collectors;
  * 없었다. 사실만 보이고 판정하지 않는다 — 점수·순서·추천·봇·시그널에 넣지 않는다.
  *
  * <p>분기 값은 실적 판정과 같은 입구({@link QuarterlyFinancials#usableFromStored})로 읽고, '최신 실적'이라 하기에 묵은 분기
- * ({@link EarningSurpriseService#outdated})는 말하지 않는다.
+ * ({@link EarningSurpriseService#outdated})는 말하지 않는다. 정기보고서보다 뒤 분기의 잠정실적을 회사가 먼저 냈으면 그 값을 '잠정'으로 보인다
+ * (2026-12-29 — 4분기 보고서는 3월 말에야 나온다). 같은 분기의 보고서가 들어오면 보고서 값이다.
  */
 @Service
 @RequiredArgsConstructor
@@ -39,11 +42,16 @@ public class RecentQuarterResultService {
 
     private final StockQuarterlyFinancialRepository repository;
     private final DartCompanyRepository companyRepository;
+    private final PreliminaryResultService preliminaryResults;
     private final Clock clock;
 
-    /** 금액은 억 원. 모르는 값은 null — 1년 전 분기가 없으면 {@code yearAgo…} 가 null 이다(0 아님). */
+    /**
+     * 금액은 억 원. 모르는 값은 null — 1년 전 분기가 없으면 {@code yearAgo…} 가 null 이다(0 아님).
+     *
+     * @param preliminaryOn 회사가 먼저 낸 잠정실적이면 그 공시일, 정기보고서 값이면 null
+     */
     public record Quarter(LocalDate periodEnd, BigDecimal operatingProfitEok, BigDecimal yearAgoOperatingProfitEok,
-                          BigDecimal netIncomeEok, BigDecimal yearAgoNetIncomeEok) {}
+                          BigDecimal netIncomeEok, BigDecimal yearAgoNetIncomeEok, LocalDate preliminaryOn) {}
 
     /**
      * @param available 읽었는가 — false 면 조회 실패
@@ -59,9 +67,10 @@ public class RecentQuarterResultService {
                     .findByStockCodeInAndPeriodEndGreaterThanEqual(codes, today.minusMonths(LOOKBACK_MONTHS)).stream()
                     .collect(Collectors.groupingBy(StockQuarterlyFinancial::getStockCode));
             Map<String, Integer> fiscalMonths = fiscalMonths(codes);
+            Map<String, PreliminaryResult> announced = preliminaryResults.latestOf(codes, today.minusMonths(LOOKBACK_MONTHS));
             Map<String, Quarter> byCode = new HashMap<>();
             rows.forEach((code, own) -> {
-                Quarter q = latest(own, fiscalMonths.get(code), today);
+                Quarter q = latest(own, announced.get(code), fiscalMonths.get(code), today);
                 if (q != null) byCode.put(code, q);
             });
             return new Quarters(true, byCode);
@@ -71,15 +80,20 @@ public class RecentQuarterResultService {
         }
     }
 
-    private static Quarter latest(List<StockQuarterlyFinancial> own, Integer fiscalMonth, LocalDate today) {
+    private static Quarter latest(List<StockQuarterlyFinancial> own, PreliminaryResult announced, Integer fiscalMonth, LocalDate today) {
         List<Figures> individuals = QuarterlyFinancials.usableFromStored(own);
         Figures newest = individuals.stream().filter(f -> f.periodEnd() != null)
                 .max(Comparator.comparing(Figures::periodEnd)).orElse(null);
+        if (announced != null && newest != null && announced.getPeriodEnd().isAfter(newest.periodEnd())
+                && !EarningSurpriseService.outdated(announced.getPeriodEnd(), fiscalMonth, today)) {
+            return new Quarter(announced.getPeriodEnd(), announced.getOperatingProfit(), announced.getOperatingProfitYearAgo(),
+                    announced.getNetIncome(), announced.getNetIncomeYearAgo(), announced.getAnnouncedOn());
+        }
         if (newest == null || (newest.operatingProfit() == null && newest.netIncome() == null)) return null;
         if (EarningSurpriseService.outdated(newest.periodEnd(), fiscalMonth, today)) return null;
         Figures yearAgo = QuarterlyFinancials.comparableYearAgo(own, individuals, newest);
         return new Quarter(newest.periodEnd(), newest.operatingProfit(), yearAgo == null ? null : yearAgo.operatingProfit(),
-                newest.netIncome(), yearAgo == null ? null : yearAgo.netIncome());
+                newest.netIncome(), yearAgo == null ? null : yearAgo.netIncome(), null);
     }
 
     /** 결산월 — 모르면 다음 보고서 기한을 길게 본다({@link QuarterlyFinancials#isSuperseded}). */

@@ -1,6 +1,7 @@
 package com.myplatform.backend.scheduler;
 
 import com.myplatform.backend.aspect.ScheduledJobRun;
+import com.myplatform.backend.preliminaryresult.PreliminaryResultService;
 import com.myplatform.backend.service.EarningsDisclosureService;
 import com.myplatform.backend.service.MarketCalendarService;
 import com.myplatform.backend.service.SchedulerLockService;
@@ -20,6 +21,7 @@ import java.time.Duration;
  * [스케줄]
  * - 매일 08:00 (장 시작 전) - DART 실적공시 수집
  * - 매일 16:30 (장 마감 후) - DART 실적공시 수집(알림은 5분 공시 감시 {@code DartDisclosureMonitorService} 가 보낸다)
+ * - 두 회차 모두 목록을 받은 뒤 새 잠정실적의 원문을 읽는다({@link PreliminaryResultService} — 카드 표시용)
  * - 서버 시작 시 1회 자동 수집
  */
 @Component
@@ -28,6 +30,7 @@ import java.time.Duration;
 public class EarningsDisclosureScheduler {
 
     private final EarningsDisclosureService earningsService;
+    private final PreliminaryResultService preliminaryResults;
     private final SchedulerLockService schedulerLockService;
     private final MarketCalendarService marketCalendar;
 
@@ -48,6 +51,7 @@ public class EarningsDisclosureScheduler {
         try {
             int collected = earningsService.collectEarningsDisclosures();
             log.info("=== [실적공시] 08:00 수집 완료: {}건 ===", collected);
+            readPreliminaryResults();
         } catch (Exception e) {
             log.error("=== [실적공시] 08:00 수집 실패: {} ===", e.getMessage(), e);
             ScheduledJobRun.markFailed("실적공시 수집", e);
@@ -71,9 +75,20 @@ public class EarningsDisclosureScheduler {
         try {
             int collected = earningsService.collectEarningsDisclosures();
             log.info("=== [실적공시] 16:30 수집 완료: {}건 ===", collected);
+            readPreliminaryResults();
         } catch (Exception e) {
             log.error("=== [실적공시] 16:30 수집 실패: {} ===", e.getMessage(), e);
             ScheduledJobRun.markFailed("실적공시 수집", e);
+        }
+    }
+
+    /** 새 잠정실적의 원문을 읽는다 — 여기서 실패해도 목록 수집은 끝난 것이다. */
+    private void readPreliminaryResults() {
+        try {
+            preliminaryResults.readNew();
+        } catch (Exception e) {
+            log.error("[잠정실적] 원문 읽기 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("잠정실적 읽기", e);
         }
     }
 

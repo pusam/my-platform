@@ -4,6 +4,8 @@ import com.myplatform.backend.controller.RecommendationController;
 import com.myplatform.backend.dartfinancial.DartCompany;
 import com.myplatform.backend.dartfinancial.DartCompanyRepository;
 import com.myplatform.backend.entity.StockQuarterlyFinancial;
+import com.myplatform.backend.preliminaryresult.PreliminaryResult;
+import com.myplatform.backend.preliminaryresult.PreliminaryResultService;
 import com.myplatform.backend.repository.StockQuarterlyFinancialRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -32,9 +34,10 @@ class RecentQuarterResultServiceTest {
 
     private final StockQuarterlyFinancialRepository repository = mock(StockQuarterlyFinancialRepository.class);
     private final DartCompanyRepository companies = mock(DartCompanyRepository.class);
+    private final PreliminaryResultService preliminary = mock(PreliminaryResultService.class);
 
     private RecentQuarterResultService service(LocalDate today) {
-        return new RecentQuarterResultService(repository, companies, Clock.fixed(today.atTime(12, 0).atZone(KST).toInstant(), KST));
+        return new RecentQuarterResultService(repository, companies, preliminary, Clock.fixed(today.atTime(12, 0).atZone(KST).toInstant(), KST));
     }
 
     private RecentQuarterResultService service() {
@@ -164,5 +167,47 @@ class RecentQuarterResultServiceTest {
                 .getValueTop10(10000, false).getBody();
 
         assertThat(((RecentQuarterResultService.Quarters) body.get("quarter")).byCode()).containsOnlyKeys("011780");
+    }
+
+    private void announced(LocalDate end, String operating, String yearAgo) {
+        when(preliminary.latestOf(anyCollection(), any())).thenReturn(Map.of("005930", PreliminaryResult.builder().stockCode("005930")
+                .periodEnd(end).announcedOn(LocalDate.of(2027, 1, 8)).operatingProfit(new BigDecimal(operating))
+                .operatingProfitYearAgo(new BigDecimal(yearAgo)).build()));
+    }
+
+    @Test
+    @DisplayName("4분기 보고서는 3월 말에야 나온다 — 회사가 먼저 낸 잠정실적이 있으면 그것을 '잠정'으로, 비교는 공시가 적은 작년 값으로")
+    void preliminaryResultOfANewerQuarter() {
+        stored(row("005930", LocalDate.of(2025, 12, 31), "90", "80"), row("005930", SEP, "130", "100"));
+        announced(LocalDate.of(2026, 12, 31), "200", "100");
+
+        RecentQuarterResultService.Quarter own = service(LocalDate.of(2027, 1, 11)).of(List.of("005930")).byCode().get("005930");
+
+        assertThat(own.periodEnd()).isEqualTo(LocalDate.of(2026, 12, 31));
+        assertThat(own.operatingProfitEok()).isEqualByComparingTo("200");
+        assertThat(own.yearAgoOperatingProfitEok()).isEqualByComparingTo("100");
+        assertThat(own.netIncomeEok()).as("아직 내지 않은 순이익은 모른다").isNull();
+        assertThat(own.preliminaryOn()).isEqualTo(LocalDate.of(2027, 1, 8));
+    }
+
+    @Test
+    @DisplayName("같은 분기의 정기보고서가 들어오면 보고서 값이다 — 지난 분기의 잠정실적으로 되돌아가지 않는다")
+    void reportWinsOverItsOwnPreliminaryResult() {
+        stored(row("005930", LocalDate.of(2025, 9, 30), "90", "80"), row("005930", SEP, "130", "100"));
+        announced(SEP, "128", "91");
+        RecentQuarterResultService.Quarter own = service().of(List.of("005930")).byCode().get("005930");
+        assertThat(own.operatingProfitEok()).isEqualByComparingTo("130");
+        assertThat(own.preliminaryOn()).isNull();
+
+        announced(LocalDate.of(2026, 6, 30), "77", "66");
+        assertThat(service().of(List.of("005930")).byCode().get("005930").operatingProfitEok()).isEqualByComparingTo("130");
+    }
+
+    @Test
+    @DisplayName("잠정실적도 묵으면 말하지 않는다 — 보고서가 끝내 들어오지 않은 회사")
+    void outdatedPreliminaryResultIsNotShown() {
+        stored(row("005930", LocalDate.of(2025, 9, 30), "90", "80"), row("005930", SEP, "130", "100"));
+        announced(LocalDate.of(2026, 12, 31), "200", "100");
+        assertThat(service(LocalDate.of(2027, 9, 1)).of(List.of("005930")).byCode()).isEmpty();
     }
 }

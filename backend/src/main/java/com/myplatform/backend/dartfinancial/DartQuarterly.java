@@ -318,6 +318,51 @@ public final class DartQuarterly {
         return out;
     }
 
+    /** 같은 값으로 보는 폭 — 거래소 공시는 백만원·억원으로 반올림해 적는다. */
+    private static final BigDecimal SAME_FIGURE_WITHIN = new BigDecimal("0.03");
+
+    /** 공시가 적은 지난 값이 우리가 가진 보고서 값과 같은가(3% 안) — 한쪽이라도 모르거나 우리 값이 0 이면 증거가 못 된다. */
+    public static boolean sameFigure(BigDecimal said, BigDecimal ours) {
+        return said != null && ours != null && ours.signum() != 0
+                && said.subtract(ours).abs().compareTo(ours.abs().multiply(SAME_FIGURE_WITHIN)) <= 0;
+    }
+
+    /**
+     * 정기보고서보다 먼저 나온 한 해 실적(거래소 '매출액또는손익구조 30% 변동' 공시) — 금액은 억원, {@code …Prev} 는 공시가 적은 직전 사업연도.
+     */
+    public record AnnualResult(String fsDiv, BigDecimal revenue, BigDecimal operatingProfit, BigDecimal netIncome,
+                               BigDecimal revenuePrev, BigDecimal operatingProfitPrev, BigDecimal netIncomePrev) {}
+
+    /** 한 해 실적에서 떼어 낸 4분기 — {@code yearAgo} 는 모르면 null. */
+    public record FourthQuarter(LocalDate periodEnd, BigDecimal revenue, BigDecimal operatingProfit, BigDecimal netIncome, YearAgo yearAgo) {}
+
+    /**
+     * {@code announcedOn} 바로 앞에 끝난 회계연도의 4분기(2026-12-29) — 사업보고서가 들어온 것처럼 같은 규칙으로 3분기 누적을 뺀다
+     * ({@link #latestBasisQuarters} · {@link #yearAgoQuarters}).
+     *
+     * <p>공시가 적은 작년 매출(매출이 없는 회사는 이익)이 우리가 가진 작년 사업보고서와 다르면 null — 단위를 잘못 적었거나, 사업을 떼어 내 작년을 다시
+     * 적은 회사다. 뒤의 경우 우리가 가진 3분기 누적에는 떼어 낸 사업이 들어 있어 빼면 틀린 4분기가 나온다. 3분기 보고서가 없거나 연결/별도가 달라도 null.
+     */
+    public static FourthQuarter fourthQuarterOf(Collection<DartControllingFinancial> filed, int fiscalMonth, LocalDate announcedOn, AnnualResult a) {
+        YearMonth end = YearMonth.of(announcedOn.getYear(), fiscalMonth);
+        if (!end.atEndOfMonth().isBefore(announcedOn)) end = end.minusYears(1);
+        ReportKey year = new ReportKey(end.getYear(), ReportCode.FY, fiscalMonth);
+        Map<ReportKey, Statement> byKey = new HashMap<>();
+        for (DartControllingFinancial r : filed) byKey.put(r.key(fiscalMonth), r.toStatement(r.key(fiscalMonth)));
+        Statement lastYear = byKey.get(year.priorYear());
+        Statement nineMonths = byKey.get(year.with(ReportCode.Q3));
+        if (lastYear == null || nineMonths == null || !Objects.equals(lastYear.fsDiv(), a.fsDiv())) return null;
+        boolean knowsRevenue = a.revenuePrev() != null && lastYear.revenue() != null;
+        if (knowsRevenue ? !sameFigure(a.revenuePrev(), lastYear.revenue())
+                : !sameFigure(a.netIncomePrev(), lastYear.netIncome()) && !sameFigure(a.operatingProfitPrev(), lastYear.operatingProfit())) return null;
+
+        List<Statement> pair = List.of(nineMonths, new Statement(year, a.fsDiv(), a.revenue(), a.operatingProfit(), a.netIncome(), null, null, null,
+                new Prior(a.revenuePrev(), a.operatingProfitPrev(), a.netIncomePrev(), null, null)));
+        YearAgo yearAgo = yearAgoQuarters(pair).get(fiscalPeriod(year));
+        return latestBasisQuarters(pair).stream().filter(q -> q.periodEnd().equals(periodEnd(year))).findFirst()
+                .map(q -> new FourthQuarter(q.periodEnd(), q.revenue(), q.operatingProfit(), q.netIncome(), yearAgo)).orElse(null);
+    }
+
     private static BigDecimal nonZero(BigDecimal v) {
         return v == null || v.signum() == 0 ? null : v;
     }

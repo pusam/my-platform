@@ -52,6 +52,17 @@ describe('QuarterResultLine — 최근 분기 이익을 1년 전 같은 분기�
     expect(text(2, 1, 1, 1, '2027-01-31')).toContain('11~1월')
   })
 
+  it('보고서보다 먼저 나온 잠정실적은 (잠정)이라 적는다 — 순이익을 아직 내지 않았어도 읽힌다', () => {
+    const early = (op, opAgo, net = null) => {
+      const quarters = q(op, opAgo, net, null, '2026-12-31')
+      quarters.byCode.A.preliminaryOn = '2027-01-08'
+      return quarters
+    }
+    expect(line(early(200, 100)).text()).toBe('10~12월(잠정) 영업이익 1년 전보다 +100%')
+    expect(line(early(-30, 100)).text().replace(/\s+/g, ' ')).toBe('10~12월(잠정) 영업손실 30억 · 1년 전엔 이익')
+    expect(quarterResultNote(early(200, 100))).toBe('분기 이익은 최근 분기를 1년 전 같은 분기와 견준 값(공시) · (잠정)은 회사가 보고서보다 먼저 발표한 값이라 바뀔 수 있습니다')
+  })
+
   it('모르는 종목·조회 실패·옛 응답은 줄을 만들지 않는다', () => {
     for (const quarters of [q(1, 1, 1, 1), { available: false, byCode: {} }, null, undefined, {}]) {
       expect(line(quarters, 'B').find('.quarter-result').exists()).toBe(false)

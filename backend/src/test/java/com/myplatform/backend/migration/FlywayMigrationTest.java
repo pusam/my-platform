@@ -316,6 +316,9 @@ class FlywayMigrationTest {
         assertThat(isColumnNullable("value_traded_average", "avg_eok"))
                 .as("V82 avg_eok NULL 허용 — 모르는 값을 0 으로 적지 않는다").isTrue();
 
+        // --- 검증 30 (V84): 잠정실적 공시에서 읽은 분기 실적 — 접수번호 하나에 한 행, 공시가 적지 않은 칸은 비워 둔다 ---
+        validateEntityClassesAgainstSchema(com.myplatform.backend.preliminaryresult.PreliminaryResult.class);
+
         // --- 검증 19 (V68): 끊긴 KIS 분기로 만든 값만 비운다 — 그날엔 최신이던 행·정상 종목·네이버 행은 그대로 ---
         assertThat(scalarLong("SELECT COUNT(*) FROM stock_financial_data WHERE stock_code = 'S00001' AND report_date = '2026-11-04' "
                 + "AND revenue IS NULL AND operating_profit IS NULL AND net_income IS NULL AND operating_margin IS NULL "
