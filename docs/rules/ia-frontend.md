@@ -62,7 +62,8 @@
         - **석 달 값은 공시가 적은 직전 분기나 작년 같은 분기 값이 우리가 가진 보고서 값과 하나라도 맞을 때만 쓴다(3% 안, `agrees`·`sameFigure`)** — 단위(억원 자리에 백만원)·칸·연결 여부를 제대로 읽었다는 증거다. 사업을 떼어 내 지난 매출을 다시 적은 회사도 순이익은 그대로라 통과한다. 맞는 것이 없으면 `MISMATCH` 로 값만 남긴다. 연결로 보고서를 내는 회사의 별도 실적(`OTHER_BASIS`)·한 달이나 일 년 치(`NOT_QUARTER`)·이익이 없는 공시(`NO_PROFIT`)도 쓰지 않는다.
         - 한 건을 한 번만 읽는다. 못 받은 것과 갓 접수된 공시의 '파일 없음'은 적지 않아 다음 회차가 다시 묻는다. 한도 초과·키 오류·연속 10건 실패면 그 회차를 그만두고 배치 화면에 실패로 남긴다. 회차당 400건, 최근 100일 접수분까지.
         - 정기보고서가 같은 분기로 들어오면 보고서 값이다. 작년 값은 공시가 적은 것을 그대로 쓴다(위 비교 칸과 같은 까닭). 자회사 실적 공시는 뺀다.
-        - **표시 전용 — 실적 판정·PER·추천·봇·시그널에 넣지 말 것**(감사 전 값이고 정정된다). 읽는 곳은 카드의 이 줄뿐이다(`PreliminaryResultIsolationTest`).
+        - **표시 전용 — 실적 판정·PER·추천·봇·시그널에 넣지 말 것**(감사 전 값이고 정정된다). 읽는 곳은 카드의 이 줄과 보유·관심 종목 실적 알림뿐이다(`PreliminaryResultIsolationTest`).
+        - **보유·관심 종목의 실적 알림(5분 공시 감시, `DartDisclosureMonitorService`)은 숫자를 바로 적는다(2026-12-29)** — '7~9월 실적(잠정) · 매출 195조 · 1년 전 86.1조 …'. 그 자리에서 그 공시 하나만 읽고(`PreliminaryResultService.readOne`) 남겨 두니 카드도 바로 바뀐다. 원본 파일이 아직 없거나 읽지 못했거나 지난 값이 맞지 않으면 **종전처럼 링크만 — 숫자 때문에 알림을 늦추거나 빼지 말 것.** 좋고 나쁨은 말하지 않는다. 금액 글자는 `EokText`(화면 `tradedEokText` 와 같은 자릿수). 회귀 `DartDisclosureEarningsAlertTest`·`EokTextTest`.
         - 정확도는 10~12월에 나온 3분기 잠정실적을 읽혀 저장된 3분기 보고서와 견줘 잰다(첫 회차가 그 석 달 치를 읽는다).
         - 회귀 `DartQuarterlyTest`·`PreliminaryResultDocumentTest`·`PreliminaryResultServiceTest`·`PreliminaryResultIsolationTest`·`RecentQuarterResultServiceTest`·프론트 `QuarterResultLine`.
     - **보기 '거래되는 종목만'**(기본 꺼짐, 이 브라우저에 기억 `discover.valueTradableOnly`, 크기 선택과 함께 쓴다): `value-top10?minCapEok=…&tradable=true` → `RecommendationService.getValueTop10View` → 하한 이상으로 **확인된** 종목만 순위를 자르기 전에 남긴다. 점수·순서·필터는 그대로(`rankValueStocks` 단일 출처)이고, 모르는 종목은 넣지 않는다. 하한은 매수 후보와 같은 `LiquidityFloorService.floorOrNull()`(5억, 끄면 단추도 사라진다). 응답의 `tradedBasisDate` 가 null 이면 '아직 재지 못했다'이고 '그런 종목이 없다'가 아니다. 캐시는 보기별 30분이되 거래대금을 새로 재면(기준일이 바뀌면) 바로 다시 만든다.

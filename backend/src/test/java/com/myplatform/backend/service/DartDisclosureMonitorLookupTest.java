@@ -31,7 +31,8 @@ class DartDisclosureMonitorLookupTest {
 
     private final DartDisclosureMonitorService monitor = new DartDisclosureMonitorService(
             dart, mock(RealTradeService.class), mock(KoreaInvestmentService.class), telegram, redis,
-            mock(SchedulerLockService.class), mock(StockWatchlistRepository.class), mock(BotTradingPositionRepository.class));
+            mock(SchedulerLockService.class), mock(StockWatchlistRepository.class), mock(BotTradingPositionRepository.class),
+            mock(com.myplatform.backend.preliminaryresult.PreliminaryResultService.class));
 
     @Test
     @DisplayName("재현: 코드로 조회한다 — 이름 단독 경로(KOSPI 한정 폴백)를 쓰지 않는다")
@@ -64,7 +65,7 @@ class DartDisclosureMonitorLookupTest {
         when(lock.tryLock(anyString(), any())).thenReturn(true);
         StockWatchlistRepository watchlist = mock(StockWatchlistRepository.class);
         DartDisclosureMonitorService m = new DartDisclosureMonitorService(dart, mock(RealTradeService.class),
-                mock(KoreaInvestmentService.class), telegram, redis, lock, watchlist, mock(BotTradingPositionRepository.class));
+                mock(KoreaInvestmentService.class), telegram, redis, lock, watchlist, mock(BotTradingPositionRepository.class), mock(com.myplatform.backend.preliminaryresult.PreliminaryResultService.class));
         when(dart.isAvailable()).thenReturn(true);
         when(dart.isCorpCodeLoaded()).thenReturn(true);
         when(dart.getCorpCodeByStockCode("005930")).thenReturn("00126380");

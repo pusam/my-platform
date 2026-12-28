@@ -2,6 +2,7 @@ package com.myplatform.backend.preliminaryresult;
 
 import com.myplatform.backend.scheduler.EarningsDisclosureScheduler;
 import com.myplatform.backend.service.AutoTradingBotService;
+import com.myplatform.backend.service.DartDisclosureMonitorService;
 import com.myplatform.backend.service.EarningSurpriseService;
 import com.myplatform.backend.service.RecentQuarterResultService;
 import com.myplatform.backend.service.RecommendationService;
@@ -40,8 +41,8 @@ class PreliminaryResultIsolationTest {
     private static final byte[] NEEDLE = "com/myplatform/backend/preliminaryresult".getBytes(StandardCharsets.UTF_8);
 
     @Test
-    @DisplayName("카드의 분기 이익 줄과 스케줄러만 잠정실적을 읽는다 — 추천·실적 판정·봇·시그널은 닿지 않는다")
-    void onlyTheCardLineAndTheSchedulerReadIt() throws Exception {
+    @DisplayName("카드의 분기 이익 줄·보유와 관심 종목 실적 알림·스케줄러만 잠정실적을 읽는다 — 추천·실적 판정·봇·시그널은 닿지 않는다")
+    void onlyDisplayAndTheSchedulerReadIt() throws Exception {
         Set<String> scanned = new TreeSet<>();
         List<String> readers = new ArrayList<>();
         for (URL root : roots()) {
@@ -55,7 +56,8 @@ class PreliminaryResultIsolationTest {
                 internal(SignalOutcomeService.class), internal(SignalD3EvaluationService.class), internal(StockPriceService.class),
                 internal(EarningSurpriseService.class));
         assertThat(readers).as("잠정실적을 읽는 바깥 클래스")
-                .containsExactlyInAnyOrder(internal(RecentQuarterResultService.class), internal(EarningsDisclosureScheduler.class));
+                .containsExactlyInAnyOrder(internal(RecentQuarterResultService.class), internal(DartDisclosureMonitorService.class),
+                        internal(EarningsDisclosureScheduler.class));
     }
 
     @Test

@@ -141,10 +141,31 @@ public class PreliminaryResultService {
         }
     }
 
-    private void save(String html, EarningsDisclosure d, String code, DartCompany company, Map<String, Integer> tally) {
+    /**
+     * 방금 접수된 공시 하나를 읽는다 — 보유·관심 종목의 실적 알림(5분 공시 감시)이 숫자를 같이 적게. 읽은 것은 남겨 카드도 바로 쓰고, 다음 회차는
+     * 건너뛴다. 이 두 공시가 아니거나, 원본 파일이 아직 없거나, 쓸 수 없는 값({@link PreliminaryResult#OK} 밖)이면 null.
+     */
+    public PreliminaryResult readOne(EarningsDisclosure d) {
+        boolean ours = isAnnual(d) || d.getReportNm().contains("영업(잠정)실적");
+        if (dartApiKey == null || dartApiKey.isBlank() || !ours || d.getReportNm().contains("자회사")) return null;
+        PreliminaryResult row = repository.findById(d.getRceptNo()).orElse(null);
+        if (row == null) {
+            Fetched f = fetch(d.getRceptNo());
+            if (f.html() == null) return null;   // 파일이 늦게 올라오면 다음 회차가 읽는다
+            row = save(f.html(), d, d.getStockCode(), companies.findById(d.getStockCode()).orElse(null));
+        }
+        return PreliminaryResult.OK.equals(row.getStatus()) ? row : null;
+    }
+
+    private PreliminaryResult save(String html, EarningsDisclosure d, String code, DartCompany company) {
         PreliminaryResult row = html == null ? row(d, code, PreliminaryResult.NO_FILE).build()
                 : isAnnual(d) ? readAnnual(d, code, company, html) : read(d, code, html);
         repository.save(row);
+        return row;
+    }
+
+    private void save(String html, EarningsDisclosure d, String code, DartCompany company, Map<String, Integer> tally) {
+        PreliminaryResult row = save(html, d, code, company);
         int same = tally.merge(row.getStatus(), 1, Integer::sum);
         if (PreliminaryResult.UNREADABLE.equals(row.getStatus()) && same <= UNREADABLE_SAMPLES) {
             String head = html.replaceAll("\\s+", " ");

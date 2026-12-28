@@ -4,14 +4,19 @@ import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.dto.PaperTradingDto.PortfolioItemDto;
 import com.myplatform.backend.dto.RiskAnalysisDto.DartDisclosure;
 import com.myplatform.backend.entity.BotTradingPosition;
+import com.myplatform.backend.entity.EarningsDisclosure;
 import com.myplatform.backend.entity.StockWatchlist;
+import com.myplatform.backend.preliminaryresult.PreliminaryResult;
+import com.myplatform.backend.preliminaryresult.PreliminaryResultService;
 import com.myplatform.backend.repository.BotTradingPositionRepository;
 import com.myplatform.backend.repository.StockWatchlistRepository;
+import com.myplatform.backend.util.EokText;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -67,6 +72,7 @@ public class DartDisclosureMonitorService {
     private final SchedulerLockService schedulerLockService;
     private final StockWatchlistRepository watchlistRepository;
     private final BotTradingPositionRepository botPositionRepository;
+    private final PreliminaryResultService preliminaryResults;
 
     /**
      * 거래시간(NXT 8-20 + KRX) 5분마다.
@@ -298,7 +304,7 @@ public class DartDisclosureMonitorService {
                             ? buildMessage(stockName, d)
                             : buildNotableMessage(stockName, d, notableKeyword));
                 } else {
-                    telegramService.sendBriefing(buildEarningsMessage(stockName, d));
+                    telegramService.sendBriefing(buildEarningsMessage(stockName, d, resultOf(stockCode, d)));
                 }
                 redisCacheService.put(CACHE_SEEN, rceptNo, "1", SEEN_TTL);
                 sent++;
@@ -368,19 +374,56 @@ public class DartDisclosureMonitorService {
         return sb.toString();
     }
 
-    /** 실적 공시 메시지 — 순수 함수(테스트 대상). 좋고 나쁨을 말하지 않는다: 목록 조회엔 숫자가 없다(원문 링크로 확인). */
-    static String buildEarningsMessage(String stockName, DartDisclosure d) {
+    /** 방금 접수된 실적 공시의 숫자(2026-12-29) — 읽지 못했거나 쓸 수 없으면 null. 숫자를 못 읽어도 알림은 나간다. */
+    private PreliminaryResult resultOf(String stockCode, DartDisclosure d) {
+        if (stockCode == null) return null;
+        try {
+            return preliminaryResults.readOne(EarningsDisclosure.builder().stockCode(stockCode).corpName(d.getCorpName())
+                    .reportNm(d.getReportNm()).rceptNo(d.getRceptNo()).rceptDt(d.getRceptDt()).build());
+        } catch (RuntimeException e) {
+            log.warn("[DART monitor] {} 실적 숫자를 읽지 못해 링크만 보낸다: {}", d.getRceptNo(), e.toString());
+            return null;
+        }
+    }
+
+    /** 실적 공시 메시지 — 순수 함수(테스트 대상). 좋고 나쁨을 말하지 않는다: 숫자는 1년 전 값과 나란히만 적고, 못 읽었으면 원문 링크로. */
+    static String buildEarningsMessage(String stockName, DartDisclosure d, PreliminaryResult result) {
         StringBuilder sb = new StringBuilder();
         sb.append("📋 <b>실적 공시 (보유·관심 종목)</b>\n\n");
         sb.append(String.format("<b>%s</b>\n", stockName));
+        if (result != null) sb.append(resultLines(result, d.getReportNm().contains("손익구조")));
         sb.append(String.format("📄 %s\n", d.getReportNm().trim().replaceAll("\\s+", " ")));   // DART 제목은 뒤에 빈칸이 붙어 온다
         sb.append(String.format("🏷️ %s\n", EarningsDisclosureService.typeLabel(d.getReportNm())));
         if (d.getRceptDt() != null) {
             sb.append(String.format("🕐 접수일: %s\n", d.getRceptDt()));
         }
         sb.append(String.format("🔗 https://dart.fss.or.kr/dsaf001/main.do?rcpNo=%s\n", d.getRceptNo()));
-        sb.append("\nℹ️ 숫자는 공시 원문에서 확인하세요.");
+        sb.append(result == null ? "\nℹ️ 숫자는 공시 원문에서 확인하세요." : "\nℹ️ 회사가 먼저 낸 값이라 보고서에서 바뀔 수 있습니다.");
         return sb.toString();
+    }
+
+    private static String resultLines(PreliminaryResult r, boolean fromAnnual) {
+        int last = r.getPeriodEnd().getMonthValue();
+        int first = r.getPeriodEnd().minusMonths(2).getMonthValue();
+        int start = r.getPeriodEnd().minusMonths(11).getMonthValue();   // 회계연도의 첫 달
+        int before = r.getPeriodEnd().minusMonths(3).getMonthValue();
+        return String.format("📊 <b>%d~%d월 실적(%s)</b>\n", first, last,
+                fromAnnual ? "한 해 실적에서 " + start + "~" + before + "월을 뺀 값" : "잠정")
+                + (r.getRevenue() == null ? "" : "매출 " + EokText.of(r.getRevenue())
+                        + (r.getRevenueYearAgo() == null ? "" : " · 1년 전 " + EokText.of(r.getRevenueYearAgo())) + "\n")
+                + profitLine("영업", r.getOperatingProfit(), r.getOperatingProfitYearAgo())
+                + profitLine("순", r.getNetIncome(), r.getNetIncomeYearAgo());
+    }
+
+    /** '영업이익 107조 · 1년 전 12.2조' — 부호가 바뀌었으면 '1년 전엔 손실 3억'처럼 말로 적는다. */
+    private static String profitLine(String kind, BigDecimal now, BigDecimal yearAgo) {
+        if (now == null) return "";
+        String text = kind + (now.signum() < 0 ? "손실 " : "이익 ") + EokText.of(now.abs());
+        if (yearAgo != null) {
+            boolean flipped = now.signum() < 0 != yearAgo.signum() < 0;
+            text += " · 1년 전" + (flipped ? yearAgo.signum() < 0 ? "엔 손실 " : "엔 이익 " : " ") + EokText.of(yearAgo.abs());
+        }
+        return text + "\n";
     }
 
     private String buildMessage(String stockName, DartDisclosure d) {

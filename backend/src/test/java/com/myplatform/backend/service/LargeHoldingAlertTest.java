@@ -558,7 +558,8 @@ class LargeHoldingAlertTest {
 
     private DartDisclosureMonitorService monitor() {
         return new DartDisclosureMonitorService(mock(DartService.class), realTrade, kis, telegram, redis,
-                mock(SchedulerLockService.class), watchlist, mock(BotTradingPositionRepository.class));
+                mock(SchedulerLockService.class), watchlist, mock(BotTradingPositionRepository.class),
+                mock(com.myplatform.backend.preliminaryresult.PreliminaryResultService.class));
     }
 
     private PreemptiveRadarService radar(LocalDate today) {

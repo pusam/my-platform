@@ -38,7 +38,8 @@ class DartDisclosureMonitorRecencyTest {
     private final RedisCacheService redis = mock(RedisCacheService.class);
     private final DartDisclosureMonitorService monitor = new DartDisclosureMonitorService(
             dart, mock(RealTradeService.class), mock(KoreaInvestmentService.class), telegram, redis,
-            mock(SchedulerLockService.class), mock(StockWatchlistRepository.class), mock(BotTradingPositionRepository.class));
+            mock(SchedulerLockService.class), mock(StockWatchlistRepository.class), mock(BotTradingPositionRepository.class),
+            mock(com.myplatform.backend.preliminaryresult.PreliminaryResultService.class));
 
     private static DartDisclosure dangerous(LocalDate received, String seq, boolean withDateField) {
         String rceptNo = received.format(YMD) + seq;

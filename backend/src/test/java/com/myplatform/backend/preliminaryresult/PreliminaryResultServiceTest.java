@@ -26,6 +26,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.IntStream;
 import java.util.zip.ZipEntry;
@@ -387,5 +388,40 @@ class PreliminaryResultServiceTest {
     private static PreliminaryResult result(String rceptNo, String code, LocalDate end, String operating) {
         return PreliminaryResult.builder().rceptNo(rceptNo).stockCode(code).periodEnd(end).status(PreliminaryResult.OK)
                 .operatingProfit(new BigDecimal(operating)).build();
+    }
+
+    @Test
+    @DisplayName("알림용 한 건: 읽은 값을 돌려주고 남겨 둔다 — 이미 읽은 것은 다시 묻지 않고, 두 공시가 아니면 묻지 않는다")
+    void readsOneForTheAlert() {
+        EarningsDisclosure d = filing("20270108800001", CONSOLIDATED);
+        d.setStockCode("005930");
+        answers("20270108800001", zip(form("억원", "200", "1,200", "1,000")));
+
+        PreliminaryResult r = service().readOne(d);
+
+        assertThat(r.getOperatingProfit()).isEqualByComparingTo("200");
+        assertThat(saved).containsExactly(r);
+
+        when(repository.findById("20270108800001")).thenReturn(Optional.of(r));
+        assertThat(service().readOne(d)).isSameAs(r);
+        EarningsDisclosure report = filing("20270108000002", "분기보고서 (2026.09)");
+        EarningsDisclosure subsidiary = filing("20270108800003", "연결재무제표기준영업(잠정)실적(공정공시)(자회사의 주요경영사항)");
+        assertThat(service().readOne(report)).isNull();
+        assertThat(service().readOne(subsidiary)).isNull();
+        verify(restTemplate, times(1)).getForObject(any(URI.class), eq(byte[].class));
+    }
+
+    @Test
+    @DisplayName("알림용 한 건: 파일이 아직 없으면 남기지 않고(다음 회차가 읽는다), 지난 값이 맞지 않으면 남기되 숫자를 주지 않는다")
+    void givesNoNumbersItCannotStandBehind() {
+        EarningsDisclosure d = filing("20270108800001", CONSOLIDATED);
+        d.setStockCode("005930");
+        when(restTemplate.getForObject(any(URI.class), eq(byte[].class))).thenReturn(error("014"));
+        assertThat(service().readOne(d)).isNull();
+        assertThat(saved).isEmpty();
+
+        answers("20270108800001", zip(form("백만원", "200", "1,200", "1,000")));
+        assertThat(service().readOne(d)).isNull();
+        assertThat(saved).extracting(PreliminaryResult::getStatus).containsExactly(PreliminaryResult.MISMATCH);
     }
 }

@@ -1,12 +1,16 @@
 package com.myplatform.backend.service;
 
 import com.myplatform.backend.dto.RiskAnalysisDto.DartDisclosure;
+import com.myplatform.backend.entity.EarningsDisclosure;
+import com.myplatform.backend.preliminaryresult.PreliminaryResult;
+import com.myplatform.backend.preliminaryresult.PreliminaryResultService;
 import com.myplatform.backend.repository.BotTradingPositionRepository;
 import com.myplatform.backend.repository.StockWatchlistRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -14,6 +18,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -35,9 +40,10 @@ class DartDisclosureEarningsAlertTest {
     private final DartService dart = mock(DartService.class);
     private final TelegramNotificationService telegram = mock(TelegramNotificationService.class);
     private final RedisCacheService redis = mock(RedisCacheService.class);
+    private final PreliminaryResultService results = mock(PreliminaryResultService.class);
     private final DartDisclosureMonitorService monitor = new DartDisclosureMonitorService(
             dart, mock(RealTradeService.class), mock(KoreaInvestmentService.class), telegram, redis,
-            mock(SchedulerLockService.class), mock(StockWatchlistRepository.class), mock(BotTradingPositionRepository.class));
+            mock(SchedulerLockService.class), mock(StockWatchlistRepository.class), mock(BotTradingPositionRepository.class), results);
 
     private static DartDisclosure filed(LocalDate received, String seq, String title) {
         String ymd = received.format(DateTimeFormatter.BASIC_ISO_DATE);
@@ -92,5 +98,55 @@ class DartDisclosureEarningsAlertTest {
         assertThat(check(seen, danger)).isEqualTo(1);
         verify(telegram, never()).sendBriefing(anyString());
         verify(telegram).sendRisk(anyString());
+    }
+
+    private String sentFor(DartDisclosure d) {
+        assertThat(check(d)).isEqualTo(1);
+        ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+        verify(telegram).sendBriefing(message.capture());
+        return message.getValue();
+    }
+
+    private static PreliminaryResult.PreliminaryResultBuilder result() {
+        return PreliminaryResult.builder().stockCode("005930").status(PreliminaryResult.OK).periodEnd(LocalDate.of(2026, 9, 30));
+    }
+
+    private static BigDecimal eok(String v) {
+        return new BigDecimal(v);
+    }
+
+    @Test
+    @DisplayName("잠정실적은 숫자를 바로 적는다 — 폰에서 공시를 열지 않아도 1년 전과 견줄 수 있다(삼성전자 2026-10-08 공시 값)")
+    void saysTheNumbers() {
+        when(results.readOne(any())).thenReturn(result().revenue(eok("1950000")).revenueYearAgo(eok("860600"))
+                .operatingProfit(eok("1074000")).operatingProfitYearAgo(eok("121700")).build());
+
+        String message = sentFor(filed(TODAY, "800123", "연결재무제표기준영업(잠정)실적(공정공시)              "));
+
+        assertThat(message).contains("7~9월 실적(잠정)", "매출 195조 · 1년 전 86.1조", "영업이익 107조 · 1년 전 12.2조",
+                "보고서에서 바뀔 수 있습니다", "rcpNo=").doesNotContain("순이익", "숫자는 공시 원문");
+        ArgumentCaptor<EarningsDisclosure> asked = ArgumentCaptor.forClass(EarningsDisclosure.class);
+        verify(results).readOne(asked.capture());
+        assertThat(asked.getValue().getStockCode()).isEqualTo("005930");
+        assertThat(asked.getValue().getCorpName()).isEqualTo("삼성전자");
+    }
+
+    @Test
+    @DisplayName("손실·흑자전환은 부호 대신 말로, 한 해 실적에서 뺀 4분기는 그렇게 적는다")
+    void lossesAndTheAnnualForm() {
+        when(results.readOne(any())).thenReturn(result().periodEnd(LocalDate.of(2026, 12, 31))
+                .revenue(eok("404")).operatingProfit(eok("-12.5")).operatingProfitYearAgo(eok("30"))
+                .netIncome(eok("4.96")).netIncomeYearAgo(eok("-3")).build());
+
+        assertThat(sentFor(filed(TODAY, "800124", "매출액또는손익구조30%(대규모법인은15%)이상변동")))
+                .contains("10~12월 실적(한 해 실적에서 1~9월을 뺀 값)", "매출 404억\n", "영업손실 12.5억 · 1년 전엔 이익 30억",
+                        "순이익 4.96억 · 1년 전엔 손실 3억");
+    }
+
+    @Test
+    @DisplayName("숫자를 읽지 못하면(파일이 아직 없음·실패) 종전대로 링크만 — 알림이 빠지지 않는다")
+    void withoutNumbersTheAlertStillGoesOut() {
+        when(results.readOne(any())).thenThrow(new IllegalStateException("dart down"));
+        assertThat(sentFor(filed(TODAY, "800125", "영업(잠정)실적(공정공시)"))).contains("숫자는 공시 원문에서 확인하세요").doesNotContain("📊");
     }
 }
