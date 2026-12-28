@@ -70,6 +70,7 @@ class NewsTitleRulesTest {
             "효성중공업 | 효성중공업 201만1000원으로 5.07% 상승…전력기기 수주잔고 주목",
             "대한광통신 | 대한광통신 5.68% 상승, 거래량 655만주…실적 개선 흐름 부각",
             "삼성에스디에스 | [특징주] 삼성에스디에스 2.23% 상승…3분기 실적발표 앞둬",
+            "가나다전자 | 가나다전자 4% 상승…투자 분위기 개선 기대",
             "JYP Ent. | JYP Ent. 4만6000원대 약세…분기 매출 신기록 뒤 조정"})
     void priceBulletins(String name, String title) {
         assertThat(NewsTitleRules.isPriceBulletin(title, name, DEC_28)).isTrue();
@@ -102,6 +103,10 @@ class NewsTitleRulesTest {
             "가나다전자 | 가나다전자 6% 하락…대규모 구조조정",
             "가나다전자 | 가나다전자 15% 급락…유동성 위기 우려",
             "가나다전자 | 가나다전자 8% 하락…영업이익 반토막",
+            // 나쁜 사실에 분위기 말이 붙어도 남긴다
+            "가나다전자 | 가나다전자 17% 급락…대표이사 사임에 매도세 집중",
+            "가나다전자 | 가나다전자 9% 하락…신약 허가 불발에 투자심리 위축",
+            "가나다전자 | 가나다전자 6% 하락…신용등급 강등, 외국인 순매도",
             // 아직 끝나지 않은 분기·내년 이야기는 묵은 실적이 아니라 전망이다
             "가나다전자 | 가나다전자 4% 상승…4분기 영업이익 500억 전망",
             "가나다전자 | 가나다전자 4% 상승…내년 1분기 흑자전환"})
@@ -116,6 +121,9 @@ class NewsTitleRulesTest {
         assertThat(NewsTitleRules.isPriceBulletin(q3, "HMM", LocalDate.of(2026, 11, 20))).isFalse();
         assertThat(NewsTitleRules.isPriceBulletin(q3, "HMM", LocalDate.of(2026, 11, 29))).isFalse();
         assertThat(NewsTitleRules.isPriceBulletin(q3, "HMM", LocalDate.of(2026, 11, 30))).isTrue();
+        String loss = "가나다전자 3% 하락…3분기 영업손실 20억원";
+        assertThat(NewsTitleRules.isPriceBulletin(loss, "가나다전자", LocalDate.of(2026, 11, 10))).isFalse();
+        assertThat(NewsTitleRules.isPriceBulletin(loss, "가나다전자", DEC_28)).as("이익과 손실을 같이 다룬다").isTrue();
         String shock = "가나다전자 9% 급락…3분기 어닝쇼크";
         assertThat(NewsTitleRules.isPriceBulletin(shock, "가나다전자", LocalDate.of(2026, 11, 10))).isFalse();
         assertThat(NewsTitleRules.isPriceBulletin(shock, "가나다전자", DEC_28)).isTrue();
