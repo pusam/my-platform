@@ -81,10 +81,11 @@ public class StockCatalystService {
 
         try {
             // 7일 안 기사만 — 목록용 검색은 최근 기사가 없으면 오래된 기사를 채워 준다(그걸 오늘 재료로 분류하던 것, 2026-10-03)
-            List<NewsItem> news = NaverSearchService.withinDays(naver.searchStockNews(stockName), today,
-                    NaverSearchService.CATALYST_NEWS_DAYS);
+            // 시세 속보와 기부 소식은 모델에게 보이지 않는다(2026-12-28, NewsTitleRules) — 준 제목 안에서 고르기 때문이다
+            List<NewsItem> news = NewsTitleRules.worthClassifying(NaverSearchService.withinDays(naver.searchStockNews(stockName), today,
+                    NaverSearchService.CATALYST_NEWS_DAYS), stockName, today);
             if (news.isEmpty()) {
-                // 뉴스 0건 = 재료 없음 — NONE 캐시 (재호출 방지). 소스는 가용(위 가드 통과)이라 진짜 '뉴스 없음'.
+                // 재료가 될 기사 0건 = 재료 없음 — NONE 캐시 (재호출 방지). 소스는 가용(위 가드 통과)이라 조회 실패가 아니다.
                 return save(stockCode, stockName, today, CatalystType.NONE, Direction.NONE, null, null, null);
             }
 
@@ -158,8 +159,8 @@ public class StockCatalystService {
             if (repository.findByStockCodeAndCatalystDate(ref.code(), today).isPresent()) continue;
             List<NewsItem> news;
             try {
-                news = NaverSearchService.withinDays(naver.searchStockNews(ref.name()), today,
-                        NaverSearchService.CATALYST_NEWS_DAYS);   // 7일 안 기사만(위 단건 경로와 같은 규칙)
+                news = NewsTitleRules.worthClassifying(NaverSearchService.withinDays(naver.searchStockNews(ref.name()), today,
+                        NaverSearchService.CATALYST_NEWS_DAYS), ref.name(), today);   // 위 단건 경로와 같은 규칙
             }
             catch (Exception e) { continue; }   // 뉴스 조회 실패 → 미캐시(재시도)
             if (news.isEmpty()) {
@@ -302,10 +303,12 @@ public class StockCatalystService {
         return sb.toString();
     }
 
-    /** 단건·배치 프롬프트 공통 — 주가 등락 기사는 재료가 아니다(2026-12-24). 모델이 어기면 {@link #isPriceMoveOnly} 가 거른다. */
+    /** 단건·배치 프롬프트 공통 — 주가 등락 기사는 재료가 아니다(2026-12-24). 모델이 어기면 {@link #isPriceMoveOnly} 가 거른다.
+     * 기부·홍보 소식도 같다(2026-12-28) — 뚜렷한 것은 {@link NewsTitleRules} 가 미리 뺀다. */
     private static final String PRICE_MOVE_RULE =
             "주가가 오르내렸다는 사실만 전하는 제목(예: 'OO 5% 상승 마감', '반도체주 강세에 OO 급등')은 재료가 아니다 — "
-            + "그런 제목뿐이면 NONE. direction 은 주가 등락이 아니라 재료의 내용으로 정하라.\n";
+            + "그런 제목뿐이면 NONE. direction 은 주가 등락이 아니라 재료의 내용으로 정하라. "
+            + "기부·봉사·후원·수상처럼 회사를 알리는 소식도 재료가 아니다.\n";
 
     /**
      * Gemini 분류 프롬프트 고정 프리픽스(지시/JSON형식/어휘) — 변동부(종목·뉴스) 앞에 둬 프롬프트

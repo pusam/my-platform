@@ -1,11 +1,15 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.dto.RiskAnalysisDto.NewsItem;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Google News RSS URL 인코딩 회귀 테스트 (AUDIT 2026-07-07 P1-1).
@@ -60,5 +64,20 @@ class GoogleNewsServiceTest {
         // 줄바꿈·탭도 공백 하나로(정규식이 '공백 여러 개'만 잡으면 안 된다)
         assertThat(GoogleNewsService.cleanDescription("수주\n\t확대", "다른 제목 - 매체")).isEqualTo("수주 확대");
     }
-}
 
+    @Test
+    @DisplayName("재현(2026-12-28): 'LS' 상세의 관련 뉴스에 LS증권 소송이 섞여 '부정적 뉴스'로 셌다 — 남의 회사 기사는 뺀다")
+    void dropsArticlesAboutAnotherListedCompany() {
+        StockMasterService master = mock(StockMasterService.class);
+        when(master.longerNamesOf("LS")).thenReturn(List.of("LS증권", "LS에코에너지"));
+        List<NewsItem> news = List.of(item("LS증권, 1180억 PF 소송 1심 패소 - 매체"), item("LS, 구리 투자 확대 - 매체"),
+                item("전선주 동반 강세 - 매체"));   // 이름 없는 제목은 종전대로 둔다
+
+        assertThat(new GoogleNewsService(master).filterByRelevance(news, "LS")).extracting(NewsItem::getTitle)
+                .containsExactly("LS, 구리 투자 확대 - 매체", "전선주 동반 강세 - 매체");
+    }
+
+    private static NewsItem item(String title) {
+        return NewsItem.builder().title(title).build();
+    }
+}

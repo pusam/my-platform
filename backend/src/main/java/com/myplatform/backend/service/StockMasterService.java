@@ -93,6 +93,25 @@ public class StockMasterService {
         return name != null ? name : fallback;
     }
 
+    /**
+     * 이 종목명을 품은 더 긴 상장사 이름들(2026-12-28) — '컨텍' → [마이크로컨텍솔], 'LS' → [LS증권, LS에코에너지 …]. 뉴스 제목이 남의 회사
+     * 이야기인지 가릴 때 쓴다({@link NewsTitleRules#isAboutAnotherCompany}).
+     *
+     * <p>이름이 마스터에 그대로 없으면 빈 목록이다 — 같은 회사의 다른 표기일 수 있다('한국주철관'의 마스터 이름은 '한국주철관공업').
+     * 시장을 모르는 행은 우선주라 뺀다('두산우'가 '두산 우선주' 기사를 남의 것으로 만들지 않게).
+     */
+    public List<String> longerNamesOf(String stockName) {
+        if (stockName == null || stockName.isBlank()) return List.of();
+        String own = stockName.trim();
+        if (!nameCache.containsValue(own)) return List.of();
+        String ownLower = own.toLowerCase(java.util.Locale.ROOT);
+        return nameCache.entrySet().stream()
+                .filter(e -> e.getValue().length() > own.length() && marketCache.containsKey(e.getKey())
+                        && e.getValue().toLowerCase(java.util.Locale.ROOT).contains(ownLower))
+                .map(Map.Entry::getValue)
+                .toList();
+    }
+
     public String getMarket(String stockCode) {
         if (stockCode == null) return null;
         return marketCache.get(stockCode);

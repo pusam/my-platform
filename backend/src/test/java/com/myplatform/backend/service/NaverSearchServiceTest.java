@@ -251,4 +251,23 @@ class NaverSearchServiceTest {
         assertThat(r).containsEntry("route", "NONE").containsEntry("ok", false).containsEntry("hubKeysConfigured", false);
         server.verify();   // 요청 없음
     }
+
+    @Test
+    @DisplayName("재현(2026-12-28): '컨텍'을 찾으면 마이크로컨텍솔루션 기사가 섞여 온다 — 남의 회사 기사는 뺀다")
+    void dropsArticlesAboutAnotherListedCompany() {
+        rest = new RestTemplate();
+        server = MockRestServiceServer.bindTo(rest).build();
+        NaverSearchService svc = new NaverSearchService(rest, "", "", HUB_ID, HUB_SECRET, null,
+                name -> "컨텍".equals(name) ? List.of("마이크로컨텍솔") : List.of());
+        String pubDate = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss Z", Locale.ENGLISH)
+                .format(ZonedDateTime.now(ZoneId.of("Asia/Seoul")));
+        String body = "{\"items\":["
+                + "{\"title\":\"마이크로<b>컨텍</b>솔루션, AI 가속기용 소켓 양산 무산\",\"link\":\"a\",\"pubDate\":\"" + pubDate + "\"},"
+                + "{\"title\":\"<b>컨텍</b>, 위성 지상국 공급계약\",\"link\":\"b\",\"pubDate\":\"" + pubDate + "\"}]}";
+        server.expect(once(), requestTo(org.hamcrest.Matchers.startsWith(NaverSearchService.DEFAULT_HUB_NEWS_URL)))
+                .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+
+        assertThat(svc.searchStockNews("컨텍")).extracting(NewsItem::getTitle).containsExactly("컨텍, 위성 지상국 공급계약");
+        server.verify();
+    }
 }

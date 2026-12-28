@@ -46,8 +46,10 @@ public class GoogleNewsService {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private final RestTemplate restTemplate;
+    private final StockMasterService stockMasterService;
 
-    public GoogleNewsService() {
+    public GoogleNewsService(StockMasterService stockMasterService) {
+        this.stockMasterService = stockMasterService;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(TIMEOUT_MS);
         factory.setReadTimeout(TIMEOUT_MS);
@@ -181,13 +183,17 @@ public class GoogleNewsService {
      * 관련성 필터링 (NaverSearchService 패턴 재사용)
      * Google News는 이미 검색어 기반이므로 종목명 체크는 느슨하게 적용.
      */
-    private List<NewsItem> filterByRelevance(List<NewsItem> newsList, String stockName) {
+    List<NewsItem> filterByRelevance(List<NewsItem> newsList, String stockName) {
         String stockNameLower = stockName.toLowerCase().trim();
         List<String> competitorKeywords = getCompetitorKeywords(stockName);
+        List<String> longerNames = stockMasterService.longerNamesOf(stockName);
         List<NewsItem> result = new ArrayList<>();
 
         for (NewsItem news : newsList) {
             String title = news.getTitle() != null ? news.getTitle().toLowerCase() : "";
+
+            // 이름이 더 긴 다른 상장사 기사('LS' 상세에 LS증권 소송)는 뺀다 — 리스크 점수의 '부정적 뉴스' 수에도 들어간다(2026-12-28)
+            if (NewsTitleRules.isAboutAnotherCompany(news.getTitle(), stockName, longerNames)) continue;
 
             // 경쟁사 키워드 제외
             boolean hasCompetitor = false;

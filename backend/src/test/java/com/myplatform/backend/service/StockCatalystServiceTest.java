@@ -358,8 +358,46 @@ class StockCatalystServiceTest {
         String single = StockCatalystService.buildPrompt("삼성전자", List.of());
         String batch = StockCatalystService.buildBatchPrompt(Map.of());
 
-        assertThat(single).contains("오르내렸다는 사실만 전하는 제목").contains("주가 등락이 아니라");
-        assertThat(batch).contains("오르내렸다는 사실만 전하는 제목").contains("주가 등락이 아니라");
+        assertThat(single).contains("오르내렸다는 사실만 전하는 제목").contains("주가 등락이 아니라").contains("기부");
+        assertThat(batch).contains("오르내렸다는 사실만 전하는 제목").contains("주가 등락이 아니라").contains("기부");
+    }
+
+    @Test
+    @DisplayName("재현(2026-12-28): 시세 속보·기부 소식뿐이면 모델에게 묻지 않고 재료 없음 — '3분기 실적'을 덧붙인 시세가 호재로, 성금이 지배구조 호재로 붙었다")
+    void bulletinsAndCharityAreNotAsked() {
+        when(repository.findByStockCodeAndCatalystDate(anyString(), any(LocalDate.class))).thenReturn(Optional.empty());
+        when(naverProvider.getIfAvailable()).thenReturn(naver);
+        when(geminiProvider.getIfAvailable()).thenReturn(gemini);
+        when(naver.isAvailable()).thenReturn(true);
+        when(naver.searchStockNews("티엘비")).thenReturn(List.of(
+                NewsItem.builder().pubDate(RECENT).title("티엘비 2.74% 내려 4만850원…고부가 PCB 실적은").build(),
+                NewsItem.builder().pubDate(RECENT).title("티엘비, 이웃돕기 성금 기탁").build()));
+        when(repository.save(any(StockCatalyst.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThat(service().getCatalyst("356860", "티엘비").getCatalystType()).isEqualTo(CatalystType.NONE);
+        assertThat(service().classifyBatch(List.of(new StockRef("356860", "티엘비")))).isZero();
+
+        verify(gemini, never()).chat(anyString());
+        verify(repository, times(2)).save(org.mockito.ArgumentMatchers.argThat(c -> c.getCatalystType() == CatalystType.NONE));
+    }
+
+    @Test
+    @DisplayName("섞여 있으면 재료가 될 기사만 모델에게 보인다 — 단건·배치 같다(제목 다섯 자리를 시세 속보가 채우지 않는다)")
+    void onlyRealNewsReachesTheModel() {
+        when(repository.findByStockCodeAndCatalystDate(anyString(), any(LocalDate.class))).thenReturn(Optional.empty());
+        when(naverProvider.getIfAvailable()).thenReturn(naver);
+        when(geminiProvider.getIfAvailable()).thenReturn(gemini);
+        when(naver.isAvailable()).thenReturn(true);
+        when(naver.searchStockNews("티엘비")).thenReturn(List.of(
+                NewsItem.builder().pubDate(RECENT).title("티엘비 2.74% 내려 4만850원…고부가 PCB 실적은").build(),
+                NewsItem.builder().pubDate(RECENT).title("티엘비, PCB 공급계약 체결").build()));
+
+        service().getCatalyst("356860", "티엘비");
+        service().classifyBatch(List.of(new StockRef("356860", "티엘비")));
+
+        org.mockito.ArgumentCaptor<String> prompts = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(gemini, times(2)).chat(prompts.capture());
+        assertThat(prompts.getAllValues()).allSatisfy(p -> assertThat(p).contains("PCB 공급계약 체결").doesNotContain("4만850원"));
     }
 
     @Test

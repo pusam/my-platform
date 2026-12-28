@@ -24,6 +24,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 /**
  * 네이버 검색 API 연동 서비스 — NAVER API HUB 키가 있으면 HUB, 없으면 개발자센터 키({@link Route}, 2026-11-19)
@@ -68,6 +69,8 @@ public class NaverSearchService {
     private final String hubClientId;       // NAVER API HUB
     private final String hubClientSecret;
     private final String hubNewsUrl;
+    /** 종목명 → 그 이름을 품은 다른 상장사 이름들. 제목이 남의 회사 이야기면 뺀다(2026-12-28). */
+    private final Function<String, List<String>> longerListedNames;
 
     // ========== 하드코딩 설정 ==========
     private static final String SORT_DATE = "date";      // 절대 sim 금지!
@@ -108,13 +111,20 @@ public class NaverSearchService {
                               @Value("${naver.api.client-secret:}") String clientSecret,
                               @Value("${naver.hub.client-id:}") String hubClientId,
                               @Value("${naver.hub.client-secret:}") String hubClientSecret,
-                              @Value("${naver.hub.news-url:" + DEFAULT_HUB_NEWS_URL + "}") String hubNewsUrl) {
-        this(defaultRestTemplate(), clientId, clientSecret, hubClientId, hubClientSecret, hubNewsUrl);
+                              @Value("${naver.hub.news-url:" + DEFAULT_HUB_NEWS_URL + "}") String hubNewsUrl,
+                              StockMasterService stockMasterService) {
+        this(defaultRestTemplate(), clientId, clientSecret, hubClientId, hubClientSecret, hubNewsUrl, stockMasterService::longerNamesOf);
     }
 
     /** 테스트용 — RestTemplate 을 바꿔 끼운다(MockRestServiceServer). */
     NaverSearchService(RestTemplate restTemplate, String clientId, String clientSecret,
                        String hubClientId, String hubClientSecret, String hubNewsUrl) {
+        this(restTemplate, clientId, clientSecret, hubClientId, hubClientSecret, hubNewsUrl, name -> List.of());
+    }
+
+    NaverSearchService(RestTemplate restTemplate, String clientId, String clientSecret, String hubClientId, String hubClientSecret,
+                       String hubNewsUrl, Function<String, List<String>> longerListedNames) {
+        this.longerListedNames = longerListedNames;
         this.restTemplate = restTemplate;
         this.objectMapper = new ObjectMapper();
         this.clientId = trim(clientId);
@@ -493,6 +503,8 @@ public class NaverSearchService {
 
         // 관련 없는 종목 키워드 (삼성전자 검색 시 제외할 키워드들)
         List<String> competitorKeywords = getCompetitorKeywords(stockName);
+        // 이 이름을 품은 다른 상장사들 — '컨텍'을 찾으면 마이크로컨텍솔루션 기사가 섞여 온다(2026-12-28)
+        List<String> longerNames = longerListedNames.apply(stockName);
 
         for (NewsItem news : newsList) {
             String title = news.getTitle() != null ? news.getTitle().toLowerCase() : "";
@@ -501,6 +513,10 @@ public class NaverSearchService {
             // ★ 제목에 종목명이 반드시 포함되어야 함
             if (!title.contains(stockNameLower)) {
                 log.trace("[NaverSearch] 제외 (제목에 종목명 없음): {}", news.getTitle());
+                continue;
+            }
+            if (NewsTitleRules.isAboutAnotherCompany(news.getTitle(), stockName, longerNames)) {
+                log.debug("[NaverSearch] 제외 (이름이 더 긴 다른 상장사 기사): {}", news.getTitle());
                 continue;
             }
 
