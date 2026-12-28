@@ -344,6 +344,10 @@ describe('💎저평가 카드의 배당수익률(2026-12-28)', () => {
       { valueTraded: { floor: 5, basisDate: '2026-12-24', depth: null }, valueTradableOnly: false, valueNetBuy: null, valueDividend })
     expect(foot(DIVIDEND)).toContain('배당은 최근 1년 배당 ÷ 12/24 종가(네이버 증권)')
     expect(foot({ basisDate: '2026-12-24', yieldPct: {} })).not.toContain('배당은')
+    // 네이버만 막혀 배당 일정만 아는 날 — 배당수익률 설명은 없고 배당락 설명은 남는다
+    const onlySchedule = foot({ basisDate: null, yieldPct: {}, upcoming: { '003800': { recordDate: '2027-02-26', buyBy: '2027-02-24', cashPerShare: 1200 } } })
+    expect(onlySchedule).not.toContain('배당은')
+    expect(onlySchedule).toContain('(배당락)')
     expect(foot(null)).not.toContain('배당은')
   })
 

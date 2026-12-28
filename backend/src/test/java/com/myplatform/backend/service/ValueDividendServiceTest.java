@@ -70,7 +70,7 @@ class ValueDividendServiceTest {
 
     private void stored(LocalDate basis, Map<String, BigDecimal> yields) {
         when(redis.get(ValueDividendService.CACHE, ValueDividendService.CACHE_KEY, ValueDividendService.Snapshot.class))
-                .thenReturn(new ValueDividendService.Snapshot(basis, yields, Map.of()));
+                .thenReturn(new ValueDividendService.Snapshot(basis, yields, basis, Map.of()));
     }
 
     @Test
@@ -155,7 +155,7 @@ class ValueDividendServiceTest {
     @DisplayName("배당 일정을 못 받아도 배당수익률은 보이고, 직전에 받은 일정을 잇는다 — 연속 다섯 번이면 그만 부른다")
     void scheduleFailsOnItsOwn() {
         when(redis.get(ValueDividendService.CACHE, ValueDividendService.CACHE_KEY, ValueDividendService.Snapshot.class))
-                .thenReturn(new ValueDividendService.Snapshot(LocalDate.of(2026, 12, 23), Map.of(), Map.of("000007",
+                .thenReturn(new ValueDividendService.Snapshot(LocalDate.of(2026, 12, 23), Map.of(), LocalDate.of(2026, 12, 23), Map.of("000007",
                         List.of(new DividendSchedule.Event(LocalDate.of(2027, 2, 26), new BigDecimal("1200"), null)))));
         List<String> codes = List.of("000001", "000002", "000003", "000004", "000005", "000006", "000007");
         when(list.supplyDisplayCodes()).thenReturn(codes);
@@ -168,6 +168,52 @@ class ValueDividendServiceTest {
         assertThat(cards.yieldPct()).hasSize(7);
         assertThat(cards.upcoming()).containsOnlyKeys("000007");
         verify(kis, times(5)).getDividendSchedulePage(anyString(), any(), any());
+    }
+
+    @Test
+    @DisplayName("재현: 네이버가 막혀도 KIS 배당 일정은 받는다 — 두 출처는 따로 실패한다. 같은 날 다시 돌면 못 받은 쪽만 묻는다")
+    void aNaverOutageDoesNotStopTheSchedule() throws Exception {
+        List<String> codes = List.of("000001", "000002", "000003", "000004", "000005", "000006");
+        when(list.supplyDisplayCodes()).thenReturn(codes);   // 네이버는 답이 없다(null)
+        for (String code : codes) kisSays(code, "[]");
+        kisSays("000006", "[" + row("000006", "20270226", "1200") + "]");
+        ValueDividendService s = service(MORNING);
+
+        assertThat(s.collectIfNeeded("CRON")).isEqualTo(ValueDividendService.Outcome.MEASURED);
+
+        ValueDividendService.Cards cards = s.of(codes);
+        assertThat(cards.upcoming()).containsOnlyKeys("000006");
+        assertThat(cards.yieldPct()).isEmpty();
+        assertThat(cards.basisDate()).as("배당수익률은 아직 한 번도 못 받았다").isNull();
+
+        clearInvocations(naver, kis);
+        codes.forEach(c -> naverSays(c, "3.00"));
+        assertThat(s.collectIfNeeded("BOOT")).isEqualTo(ValueDividendService.Outcome.MEASURED);
+        assertThat(s.of(codes).yieldPct()).hasSize(6);
+        assertThat(s.of(codes).upcoming()).containsOnlyKeys("000006");
+        verify(kis, never()).getDividendSchedulePage(anyString(), any(), any());
+        assertThat(s.collectIfNeeded("BOOT")).isEqualTo(ValueDividendService.Outcome.ALREADY_DONE);
+    }
+
+    @Test
+    @DisplayName("배당수익률과 일정은 따로 묵는다 — 두 주 넘게 못 받은 쪽만 사라진다")
+    void eachHalfExpiresOnItsOwn() {
+        Map<String, List<DividendSchedule.Event>> schedule = Map.of("003800",
+                List.of(new DividendSchedule.Event(LocalDate.of(2027, 2, 26), new BigDecimal("1200"), null)));
+        when(redis.get(ValueDividendService.CACHE, ValueDividendService.CACHE_KEY, ValueDividendService.Snapshot.class)).thenReturn(
+                new ValueDividendService.Snapshot(LocalDate.of(2026, 12, 10), Map.of("003800", new BigDecimal("7.10")), BASIS, schedule),
+                new ValueDividendService.Snapshot(BASIS, Map.of("003800", new BigDecimal("7.10")), LocalDate.of(2026, 12, 10), schedule));
+
+        assertThat(service(MORNING).of(List.of("003800"))).satisfies(c -> {
+            assertThat(c.basisDate()).isNull();
+            assertThat(c.yieldPct()).isEmpty();
+            assertThat(c.upcoming()).containsOnlyKeys("003800");
+        });
+        assertThat(service(MORNING).of(List.of("003800"))).satisfies(c -> {
+            assertThat(c.basisDate()).isEqualTo(BASIS);
+            assertThat(c.yieldPct()).containsOnlyKeys("003800");
+            assertThat(c.upcoming()).isEmpty();
+        });
     }
 
     @Test
@@ -235,7 +281,7 @@ class ValueDividendServiceTest {
         ValueOperations<String, String> ops = mock(ValueOperations.class);
         when(template.opsForValue()).thenReturn(ops);
         RedisCacheService real = new RedisCacheService(template);
-        ValueDividendService.Snapshot original = new ValueDividendService.Snapshot(BASIS, Map.of("003800", new BigDecimal("7.33")),
+        ValueDividendService.Snapshot original = new ValueDividendService.Snapshot(BASIS, Map.of("003800", new BigDecimal("7.33")), BASIS,
                 Map.of("003800", List.of(new DividendSchedule.Event(LocalDate.of(2027, 2, 26), new BigDecimal("1200"), null))));
 
         real.put(ValueDividendService.CACHE, ValueDividendService.CACHE_KEY, original, Duration.ofDays(1));

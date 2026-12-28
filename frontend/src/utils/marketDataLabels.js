@@ -242,12 +242,12 @@ export function dividendDeadlineLine(upcoming) {
 /** 배당만 보고 사지 않게 — 받을 수 있는 마지막 날이 지나면 주가가 그만큼 낮게 시작한다. */
 export const EX_DIVIDEND_NOTE = '배당을 받는 마지막 날의 다음 거래일엔 주가가 배당만큼 낮게 시작합니다(배당락)'
 
-/** 목록 아래 한 줄 — 배당수익률이 무엇을 무엇으로 나눈 값인지. 보이는 배당이 하나도 없으면 빈 문자열. */
+/** 목록 아래 한 줄 — 배당수익률이 무엇을 무엇으로 나눈 값인지. 보이는 배당이 하나도 없으면 빈 문자열. 배당수익률과 일정은 한쪽만 올 수 있다. */
 export function valueDividendNote(dividend) {
-  const iso = dividend?.basisDate
-  if (typeof iso !== 'string') return ''
+  if (!dividend) return ''
+  const iso = dividend.basisDate
   return [
-    Object.keys(dividend.yieldPct || {}).length ? `배당은 최근 1년 배당 ÷ ${shortDay(iso)} 종가(네이버 증권)` : null,
+    typeof iso === 'string' && Object.keys(dividend.yieldPct || {}).length ? `배당은 최근 1년 배당 ÷ ${shortDay(iso)} 종가(네이버 증권)` : null,
     Object.values(dividend.upcoming || {}).some(dividendDeadlineLine) ? EX_DIVIDEND_NOTE : null
   ].filter(Boolean).join(' · ')
 }
