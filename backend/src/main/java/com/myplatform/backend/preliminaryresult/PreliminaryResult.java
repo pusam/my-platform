@@ -28,6 +28,8 @@ public class PreliminaryResult {
 
     /** 한 분기의 이익을 읽었다 — 화면은 이것만 읽는다. */
     public static final String OK = "OK";
+    /** 실적이 아니라 '언제 내겠다'는 예고('결산실적공시예고') — {@link #expectedOn} 만 있고 금액은 없다. */
+    public static final String NOTICE = "NOTICE";
     /** 석 달짜리 분기가 아니다(월별 매출 등) — 한 해 실적은 그 회사의 회계연도를 모를 때. */
     public static final String NOT_QUARTER = "NOT_QUARTER";
     /** 이익 칸이 없다(매출만 낸 공시). */
@@ -63,6 +65,9 @@ public class PreliminaryResult {
 
     /** 실적 기간의 마지막 날 — 못 읽었으면 null. */
     private LocalDate periodEnd;
+
+    /** 예고한 발표일 — {@link #NOTICE} 인 행만(V85). */
+    private LocalDate expectedOn;
 
     /** 이하 억원. 공시가 적지 않은 칸은 null 이다(0 아님). */
     @Column(precision = 15, scale = 2)

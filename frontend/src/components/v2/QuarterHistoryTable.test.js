@@ -53,6 +53,14 @@ describe('QuarterHistoryTable — 종목 상세의 최근 다섯 분기', () => 
     expect(note, '두 줄뿐이면 1년 전 줄이 없다').not.toContain('맨 아래')
   })
 
+  it('다음 실적을 언제 내겠다고 예고했으면 머리 줄에 날짜를, 아래에 바뀔 수 있다고 적는다', async () => {
+    answer({ available: true, latest: { ...LATEST, nextResultOn: '2027-02-04' }, rows: FIVE })
+    const w = await open()
+
+    expect(w.find('.quarter-result').text().replace(/\s/g, ' ')).toBe('7~9월 영업손실 208억 · 1년 전엔 이익 · 다음 실적 2/4 발표 예정')
+    expect(w.find('.qh-note').text()).toContain(' · 발표 예정일은 회사가 예고한 날짜라 바뀔 수 있습니다')
+  })
+
   it('해를 넘는 석 달은 시작한 해로 — 1월에 끝나는 분기는 전년 11월부터다. 작은 값은 0 으로 뭉개지 않는다', async () => {
     answer({ available: true, latest: null, rows: [row('2027-01-31', 0, 9.31, -0.42)] })
     expect(cells(await open(), 0)).toEqual(['26년 11~1월', '0', '9.3', '-0.42'])

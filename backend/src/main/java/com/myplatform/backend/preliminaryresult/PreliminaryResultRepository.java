@@ -15,4 +15,6 @@ public interface PreliminaryResultRepository extends JpaRepository<PreliminaryRe
     Set<String> findRceptNosSince(@Param("since") LocalDate since);
 
     List<PreliminaryResult> findByStockCodeInAndStatusAndPeriodEndGreaterThanEqual(Collection<String> stockCodes, String status, LocalDate since);
+
+    List<PreliminaryResult> findByStockCodeInAndStatusAndAnnouncedOnGreaterThanEqual(Collection<String> stockCodes, String status, LocalDate since);
 }

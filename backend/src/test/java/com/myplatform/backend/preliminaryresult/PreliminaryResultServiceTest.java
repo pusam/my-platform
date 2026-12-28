@@ -33,6 +33,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static com.myplatform.backend.preliminaryresult.PreliminaryResultDocumentTest.annual;
+import static com.myplatform.backend.preliminaryresult.PreliminaryResultDocumentTest.notice;
 import static com.myplatform.backend.preliminaryresult.PreliminaryResultDocumentTest.period;
 import static com.myplatform.backend.preliminaryresult.PreliminaryResultDocumentTest.results;
 import static com.myplatform.backend.preliminaryresult.PreliminaryResultDocumentTest.row;
@@ -367,6 +368,47 @@ class PreliminaryResultServiceTest {
         ReflectionTestUtils.setField(noKey, "restTemplate", untouched);
         noKey.readNew();
         verifyNoInteractions(untouched);
+    }
+
+    private static final String NOTICE_TITLE = "결산실적공시예고(안내공시)              ";
+
+    @Test
+    @DisplayName("'결산실적공시예고'에선 발표 예정일을 남긴다 — 정정 공시도. 접수일보다 앞서거나 석 달 넘게 먼 날짜는 잘못 읽은 것으로 본다")
+    void readsTheExpectedDateOfAResult() {
+        listed(filing("20270108800001", NOTICE_TITLE), filing("20270108800002", "[기재정정]결산실적공시예고              "),
+                filing("20270108800003", NOTICE_TITLE), filing("20270108800004", NOTICE_TITLE));
+        answers("20270108800001", zip(notice("2026-10-01", "2026-12-31", "2027-01-22")));
+        answers("20270108800002", zip(notice("2026-01-01", "2026-12-31", "2027-01-25")));
+        answers("20270108800003", zip(notice("2026-10-01", "2026-12-31", "2026-01-22")));
+        answers("20270108800004", zip(notice("2026-10-01", "2026-12-31", "2028-01-22")));
+
+        service().readNew();
+
+        assertThat(saved).extracting(PreliminaryResult::getStatus).containsExactly(PreliminaryResult.NOTICE, PreliminaryResult.NOTICE,
+                PreliminaryResult.UNREADABLE, PreliminaryResult.UNREADABLE);
+        assertThat(saved.get(0).getExpectedOn()).isEqualTo(LocalDate.of(2027, 1, 22));
+        assertThat(saved.get(0).getPeriodEnd()).isEqualTo(LocalDate.of(2026, 12, 31));
+        assertThat(saved.get(0).getOperatingProfit()).isNull();
+        assertThat(saved.get(1).getExpectedOn()).isEqualTo(LocalDate.of(2027, 1, 25));
+    }
+
+    private static PreliminaryResult noticed(String code, String rceptNo, LocalDate expected) {
+        return PreliminaryResult.builder().stockCode(code).rceptNo(rceptNo).status(PreliminaryResult.NOTICE)
+                .periodEnd(LocalDate.of(2026, 12, 31)).expectedOn(expected).build();
+    }
+
+    @Test
+    @DisplayName("다음 발표일은 나중에 낸 예고를 따른다 — 당겨져 이미 지났으면 옛 예고의 날짜로 되돌아가지 않는다. 오늘까지는 '예정'이다")
+    void upcomingResultFollowsTheLatestNotice() {
+        when(repository.findByStockCodeInAndStatusAndAnnouncedOnGreaterThanEqual(List.of("A", "B", "C"), PreliminaryResult.NOTICE, LocalDate.of(2026, 9, 30)))
+                .thenReturn(List.of(noticed("A", "20270102000001", LocalDate.of(2027, 1, 20)), noticed("A", "20270105000001", LocalDate.of(2027, 1, 25)),
+                        noticed("B", "20270102000002", LocalDate.of(2027, 1, 20)), noticed("B", "20270106000001", LocalDate.of(2027, 1, 7)),
+                        noticed("C", "20270104000001", LocalDate.of(2027, 1, 8))));
+
+        assertThat(service().upcomingOf(List.of("A", "B", "C"))).satisfies(m -> {
+            assertThat(m).containsOnlyKeys("A", "C");
+            assertThat(m.get("A").getExpectedOn()).isEqualTo(LocalDate.of(2027, 1, 25));
+        });
     }
 
     @Test

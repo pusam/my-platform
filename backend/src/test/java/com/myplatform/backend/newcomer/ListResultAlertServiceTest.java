@@ -4,6 +4,7 @@ import com.myplatform.backend.aspect.ScheduledJobRuns;
 import com.myplatform.backend.entity.EarningsDisclosure;
 import com.myplatform.backend.preliminaryresult.PreliminaryResult;
 import com.myplatform.backend.preliminaryresult.PreliminaryResultRepository;
+import com.myplatform.backend.preliminaryresult.PreliminaryResultService;
 import com.myplatform.backend.repository.EarningsDisclosureRepository;
 import com.myplatform.backend.service.DartDisclosureMonitorService;
 import com.myplatform.backend.service.RedisCacheService;
@@ -28,6 +29,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -45,6 +47,7 @@ class ListResultAlertServiceTest {
     private static final LocalDate YEAR_END = LocalDate.of(2026, 12, 31);
 
     private final PreliminaryResultRepository results = mock(PreliminaryResultRepository.class);
+    private final PreliminaryResultService preliminary = mock(PreliminaryResultService.class);
     private final EarningsDisclosureRepository disclosures = mock(EarningsDisclosureRepository.class);
     private final TelegramNotificationService telegram = mock(TelegramNotificationService.class);
     private final RedisCacheService redis = mock(RedisCacheService.class);
@@ -64,9 +67,13 @@ class ListResultAlertServiceTest {
                         && !r.getPeriodEnd().isBefore(i.getArgument(2))).toList());
     }
 
+    private ListResultAlertService service(LocalDate today, WatchedList... lists) {
+        return new ListResultAlertService(List.of(lists), results, preliminary, disclosures, telegram, redis,
+                Clock.fixed(today.atTime(16, 41).atZone(KST).toInstant(), KST));
+    }
+
     private void run(LocalDate today, WatchedList... lists) {
-        new ListResultAlertService(List.of(lists), results, disclosures, telegram, redis,
-                Clock.fixed(today.atTime(16, 41).atZone(KST).toInstant(), KST)).sendNew();
+        service(today, lists).sendNew();
     }
 
     private List<String> sent(int times) {
@@ -118,6 +125,23 @@ class ListResultAlertServiceTest {
                 """);
         assertThat(remembered).containsOnlyKeys(DartDisclosureMonitorService.CACHE_SEEN + ":20270204800001",
                 DartDisclosureMonitorService.CACHE_SEEN + ":20270204800002");
+    }
+
+    private static PreliminaryResult expected(LocalDate on) {
+        return PreliminaryResult.builder().status(PreliminaryResult.NOTICE).periodEnd(YEAR_END).expectedOn(on).build();
+    }
+
+    @Test
+    @DisplayName("모닝브리핑 한 줄: 오늘 실적을 내겠다고 예고한 목록 회사만, 목록 순서로 — 두 목록에 있어도 한 번")
+    void whoAnnouncesToday() {
+        LocalDate day = LocalDate.of(2027, 2, 4);
+        when(preliminary.upcomingOf(any())).thenReturn(Map.of("066570", expected(day), "105560", expected(day), "001750", expected(day.plusDays(1))));
+
+        assertThat(service(day, value, leaders).expectedTodayLine()).isEqualTo("📅 <b>오늘 실적 발표 예정</b>(회사 예고): KB금융 · LG전자\n\n");
+        verify(preliminary).upcomingOf(argThat(codes -> List.copyOf(codes).equals(List.of("001750", "105560", "066570"))));
+
+        when(preliminary.upcomingOf(any())).thenReturn(Map.of());
+        assertThat(service(day, value, leaders).expectedTodayLine()).as("없는 날은 줄이 없다").isEmpty();
     }
 
     @Test

@@ -211,6 +211,23 @@ class RecentQuarterResultServiceTest {
         assertThat(service(LocalDate.of(2027, 9, 1)).of(List.of("005930")).byCode()).isEmpty();
     }
 
+    @Test
+    @DisplayName("회사가 다음 실적을 언제 내겠다고 예고했으면 그 날짜를 같이 준다 — 그 분기 숫자가 이미 나왔으면 말하지 않는다")
+    void carriesTheDateOfTheNextResult() {
+        stored(row("005930", LocalDate.of(2025, 9, 30), "90", "80"), row("005930", SEP, "130", "100"));
+        when(preliminary.upcomingOf(anyCollection())).thenReturn(Map.of("005930", PreliminaryResult.builder().stockCode("005930")
+                .status(PreliminaryResult.NOTICE).periodEnd(LocalDate.of(2026, 12, 31)).expectedOn(LocalDate.of(2027, 1, 22)).build()));
+        LocalDate day = LocalDate.of(2027, 1, 11);
+
+        assertThat(service(day).of(List.of("005930")).byCode().get("005930").nextResultOn()).isEqualTo(LocalDate.of(2027, 1, 22));
+        assertThat(service(day).historyOf("005930").latest().nextResultOn()).isEqualTo(LocalDate.of(2027, 1, 22));
+
+        announced(LocalDate.of(2026, 12, 31), "200", "100");
+        RecentQuarterResultService.Quarter own = service(day).of(List.of("005930")).byCode().get("005930");
+        assertThat(own.preliminaryOn()).isEqualTo(LocalDate.of(2027, 1, 8));
+        assertThat(own.nextResultOn()).as("예고한 그 분기를 앞당겨 냈다").isNull();
+    }
+
     // ===== 종목 상세의 분기 실적 표(최근 다섯 분기) =====
 
     private static List<LocalDate> ends(RecentQuarterResultService.History h) {

@@ -7,6 +7,7 @@ import com.myplatform.backend.dartfinancial.DartControllingFinancialRepository;
 import com.myplatform.backend.dto.AiStockRecommendationDto;
 import com.myplatform.backend.dto.EarningSurpriseDto;
 import com.myplatform.backend.dto.ScreenerResultDto;
+import com.myplatform.backend.newcomer.ListResultAlertService;
 import com.myplatform.backend.repository.RecommendationSnapshotRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -71,6 +73,23 @@ class StockMessageHonestyTest {
 
         assertThat(sentMessage()).contains("1. 피델릭스 (032580) PER 3.4 ROE 28.1%\n⚠️ " + THIN + "\n⚠️ " + NOTE
                 + "\n2. 예림당 (036000) PER 5.1 ROE 20.0%\n\n");
+    }
+
+    @Test
+    @DisplayName("07:30 브리핑: 오늘 실적을 내겠다고 예고한 목록 회사를 날짜 바로 아래에 — 못 읽어도 브리핑은 나간다")
+    void briefingTellsWhoAnnouncesToday() {
+        ListResultAlertService expected = mock(ListResultAlertService.class);
+        when(expected.expectedTodayLine()).thenReturn("📅 오늘 실적 발표 예정: 삼성전기\n\n").thenThrow(new IllegalStateException("db"));
+        MorningBriefingService service = new MorningBriefingService(mock(InvestorTradeService.class), mock(WatchlistService.class),
+                mock(MarketTimingService.class), mock(QuantScreenerService.class), telegram, mock(RecommendationSnapshotRepository.class), mock(StockCatalystService.class));
+        ReflectionTestUtils.setField(service, "listResults", expected);
+
+        service.sendMorningBriefing();
+        assertThat(sentMessage()).contains(")</b>\n\n📅 오늘 실적 발표 예정: 삼성전기\n\n📊 <b>시장 상태</b>");
+
+        clearInvocations(telegram);
+        service.sendMorningBriefing();
+        assertThat(sentMessage()).contains(")</b>\n\n📊 <b>시장 상태</b>").doesNotContain("실적 발표 예정");
     }
 
     @Test

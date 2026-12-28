@@ -6,6 +6,7 @@ import com.myplatform.backend.dto.MarketTimingDto;
 import com.myplatform.backend.dto.ScreenerResultDto;
 import com.myplatform.backend.dto.WatchlistDto;
 import com.myplatform.backend.entity.RecommendationSnapshot;
+import com.myplatform.backend.newcomer.ListResultAlertService;
 import com.myplatform.backend.repository.RecommendationSnapshotRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -59,6 +60,10 @@ public class MorningBriefingService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ValueTradedValueService tradedValueService;
 
+    /** '오늘 실적 발표 예정' 한 줄(§ia.9, 2026-12-29) — 표시 전용. 없으면(단위 테스트) 붙이지 않는다. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ListResultAlertService listResults;
+
     private static final DateTimeFormatter MONTH_DAY = DateTimeFormatter.ofPattern("MM/dd");
 
     java.time.LocalDateTime now() { return java.time.LocalDateTime.now(); }
@@ -73,6 +78,9 @@ public class MorningBriefingService {
         String today = LocalDate.now().format(DATE_FORMATTER);
 
         sb.append(String.format("<b>\uD83C\uDF05 모닝 브리핑 (%s)</b>\n\n", today));
+
+        // 0. 오늘 실적을 내겠다고 예고한 목록 회사 — 없는 날은 줄이 없다
+        appendExpectedResults(sb);
 
         // 1. 시장 상태 요약
         appendMarketStatus(sb);
@@ -101,6 +109,16 @@ public class MorningBriefingService {
         // 6. 재료 분류 워밍 (V31) — 브리핑 발송 후 실행. 실패해도 브리핑에는 영향 없음.
         //    분류 과정에서 호재→시그널 / 악재→리스크 채널 알림이 자동 발송된다.
         warmCatalysts();
+    }
+
+    private void appendExpectedResults(StringBuilder sb) {
+        if (listResults == null) return;
+        try {
+            sb.append(listResults.expectedTodayLine());
+        } catch (Exception e) {
+            log.warn("[모닝브리핑] 오늘 실적 발표 예정 조회 실패 — 그 줄 없이 보낸다: {}", e.toString());
+            ScheduledJobRun.markFailed("모닝 브리핑 — 실적 발표 예정", e);
+        }
     }
 
     /**

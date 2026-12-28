@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
 import java.util.zip.ZipInputStream;
 
 /**
- * 거래소 실적 공시 두 가지('영업(잠정)실적(공정공시)' · '매출액또는손익구조 30% 이상 변동')의 원문 표 읽기 — 순수 함수(2026-12-29, §ia.9).
+ * 거래소 실적 공시 두 가지('영업(잠정)실적(공정공시)' · '매출액또는손익구조 30% 이상 변동')와 '결산실적공시예고'의 원문 표 읽기 — 순수 함수(2026-12-29, §ia.9).
  *
  * <p>서식이 정해져 있다: '실적기간' 표에 당기실적의 시작·끝 날짜, '연결실적내용' 표에 단위와 항목별 '당해실적' 줄(당기 · 전기 · 증감율 · 전환 ·
  * <b>전년동기</b> · 증감율 · 전환). 손익구조 공시는 한 해 값이다('당해사업연도' · '직전사업연도' · 증감금액 · 증감비율). 정정공시는 앞에 정정 전후 표가 붙고 그 뒤에 온전한 서식이 다시 나오므로 <b>마지막에 나온 값</b>을 읽는다.
@@ -102,6 +102,31 @@ final class PreliminaryResultDocument {
             anyRow = true;
         }
         return anyRow || end != null ? new Parsed(start, end, revenue, operating, net) : null;
+    }
+
+    /** '결산실적공시예고'가 말한 것 — 어느 기간의 실적({@code periodEnd}, 못 읽었으면 null)을 언제 내겠다는지. */
+    record Notice(LocalDate periodEnd, LocalDate expectedOn) {}
+
+    /** 실적 발표 예고를 읽는다 — 예정일이 날짜 하나로 적혀 있지 않으면 null. 정정공시는 앞에 '정정 전 · 정정 후' 줄이 있어 맨 뒤(본문) 줄을 따른다. */
+    static Notice parseNotice(String html) {
+        if (html == null || html.isBlank()) return null;
+        Notice n = readNotice(Jsoup.parse(html));
+        return n != null ? n : readNotice(Jsoup.parse(html, "", Parser.xmlParser()));
+    }
+
+    private static Notice readNotice(Document doc) {
+        LocalDate end = null;
+        LocalDate expected = null;
+        for (List<String> cells : rows(doc)) {
+            String label = cells.get(0).replace(" ", "");
+            boolean expectedRow = label.endsWith("결산실적공시예정일");
+            if (!expectedRow && !label.equals("종료일")) continue;
+            List<LocalDate> dates = dates(String.join(" ", cells.subList(1, cells.size())));
+            LocalDate only = dates.size() == 1 ? dates.get(0) : null;   // '추후 공시'면 앞줄의 옛 날짜를 쓰지 않는다
+            if (expectedRow) expected = only;
+            else end = only;
+        }
+        return expected == null ? null : new Notice(end, expected);
     }
 
     /** 손익구조 변동 공시의 표를 읽는다 — 매출·이익 줄이 하나도 없으면 null(모르는 서식). */

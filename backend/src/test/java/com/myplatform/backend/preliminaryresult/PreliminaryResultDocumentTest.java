@@ -50,6 +50,41 @@ class PreliminaryResultDocumentTest {
                     row("-", "-", "-", "-", "-", "-", "-", "-", "-"))
             + "</body></html>";
 
+    /** '결산실적공시 예고(안내공시)' — 한미사이언스 2026-07-14 접수분의 표 그대로(회사명 칸은 두 언어로 적는다). */
+    static String notice(String from, String to, String expected) {
+        return "<table id=\"XFormD5_Form0_Table13\"><tbody>" + row("1. 회사명", "한미사이언스 주식회사 (Hanmi Science. Co., Ltd.)")
+                + row("2. 결산대상기간", "시작일", from) + row("종료일", to) + row("3. 결산실적 공시예정일", expected)
+                + row("4. 기타 투자판단과 관련한 중요사항", "- 당사는 상기 결산실적 공시예정일에 2026년 2분기 실적을 공시할 예정입니다.<br><br>- 상기 '결산실적 공시예정일'은 당사의 사정에 따라 변경될 수 있습니다.")
+                + row("※ 관련공시", "-") + "</tbody></table>";
+    }
+
+    @Test
+    @DisplayName("실적 발표 예고: 어느 실적을 언제 내겠다는지 읽는다 — 설명 글에 든 같은 낱말은 건너뛴다")
+    void readsTheNoticeOfAResultDate() {
+        PreliminaryResultDocument.Notice n = PreliminaryResultDocument.parseNotice(notice("2026-04-01", "2026-06-30", "2026-07-28"));
+        assertThat(n.periodEnd()).isEqualTo(LocalDate.of(2026, 6, 30));
+        assertThat(n.expectedOn()).isEqualTo(LocalDate.of(2026, 7, 28));
+    }
+
+    @Test
+    @DisplayName("고쳐 낸 예고는 앞에 '정정 전 · 정정 후' 표가 붙는다 — 날짜가 둘인 그 줄이 아니라 본문의 날짜를 읽는다")
+    void correctedNoticeUsesTheFormItself() {
+        String corrected = "<table>" + row("정정항목", "정정사유", "정정전", "정정후") + row("3. 결산실적 공시예정일", "일정 변경", "2026-07-28", "2026-07-30") + "</table>"
+                + notice("2026-04-01", "2026-06-30", "2026-07-30");
+        assertThat(PreliminaryResultDocument.parseNotice(corrected).expectedOn()).isEqualTo(LocalDate.of(2026, 7, 30));
+
+        String postponed = "<table>" + row("3. 결산실적 공시예정일", "일정 변경", "2026-07-28", "미정") + "</table>" + notice("2026-04-01", "2026-06-30", "미정");
+        assertThat(PreliminaryResultDocument.parseNotice(postponed)).as("미룬 뒤 날짜를 정하지 않았다 — 옛 날짜를 말하지 않는다").isNull();
+    }
+
+    @Test
+    @DisplayName("예정일이 날짜가 아니거나('추후 공시') 그 줄이 없으면 모른다")
+    void noticeWithoutADateIsUnknown() {
+        assertThat(PreliminaryResultDocument.parseNotice(notice("2026-04-01", "2026-06-30", "추후 공시"))).isNull();
+        assertThat(PreliminaryResultDocument.parseNotice("<table>" + row("1. 회사명", "A") + "</table>")).isNull();
+        assertThat(PreliminaryResultDocument.parseNotice(null)).isNull();
+    }
+
     @Test
     @DisplayName("기간·단위·당기·작년 같은 분기를 읽는다 — 누계와 지배주주 줄은 섞지 않는다")
     void readsTheStandardForm() {

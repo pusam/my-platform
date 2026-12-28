@@ -4,6 +4,7 @@ import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.newcomer.WatchedList.Stock;
 import com.myplatform.backend.preliminaryresult.PreliminaryResult;
 import com.myplatform.backend.preliminaryresult.PreliminaryResultRepository;
+import com.myplatform.backend.preliminaryresult.PreliminaryResultService;
 import com.myplatform.backend.preliminaryresult.PreliminaryResultText;
 import com.myplatform.backend.repository.EarningsDisclosureRepository;
 import com.myplatform.backend.service.DartDisclosureMonitorService;
@@ -46,6 +47,7 @@ public class ListResultAlertService {
 
     private final List<WatchedList> lists;
     private final PreliminaryResultRepository results;
+    private final PreliminaryResultService preliminaryResults;
     private final EarningsDisclosureRepository disclosures;
     private final TelegramNotificationService telegram;
     private final RedisCacheService redisCacheService;
@@ -54,15 +56,7 @@ public class ListResultAlertService {
     /** 목록 회사의 새 실적이 있으면 한 통 보낸다 — 공시 원문을 읽은 뒤에 부른다. */
     public void sendNew() {
         LocalDate today = LocalDate.now(clock);
-        Map<String, Listed> listed = new LinkedHashMap<>();   // 두 목록에 있으면 앞 목록에서 한 번만 말한다
-        for (WatchedList list : lists) {
-            try {
-                for (Stock s : list.stocks()) listed.putIfAbsent(s.code(), new Listed(list.title(), s.name()));
-            } catch (Exception e) {
-                log.warn("[목록 실적] {} 을(를) 읽지 못했다 — 나머지 목록만 본다: {}", list.title(), e.toString());
-                ScheduledJobRun.markFailed("목록 실적 알림 " + list.title(), e);
-            }
-        }
+        Map<String, Listed> listed = listed();
         if (listed.isEmpty()) return;
         Map<String, List<PreliminaryResult>> byStock = results.findByStockCodeInAndStatusAndPeriodEndGreaterThanEqual(
                         listed.keySet(), PreliminaryResult.OK, today.minusMonths(6)).stream()
@@ -81,6 +75,32 @@ public class ListResultAlertService {
         news.forEach(i -> redisCacheService.put(DartDisclosureMonitorService.CACHE_SEEN, i.result().getRceptNo(), "1",
                 DartDisclosureMonitorService.SEEN_TTL));
         log.info("[목록 실적] 새 실적 알림 1통 — {}", names);
+    }
+
+    /** 모닝브리핑 한 줄 — 오늘 실적을 내겠다고 예고한 목록 회사(2026-12-29). 없는 날은 빈 글이라 줄이 없다. */
+    public String expectedTodayLine() {
+        Map<String, Listed> listed = listed();
+        if (listed.isEmpty()) return "";
+        LocalDate today = LocalDate.now(clock);
+        Map<String, PreliminaryResult> notices = preliminaryResults.upcomingOf(listed.keySet());
+        String names = listed.entrySet().stream()
+                .filter(e -> notices.containsKey(e.getKey()) && today.equals(notices.get(e.getKey()).getExpectedOn()))
+                .map(e -> TelegramNotificationService.escapeHtml(e.getValue().name())).collect(Collectors.joining(" · "));
+        return names.isEmpty() ? "" : "📅 <b>오늘 실적 발표 예정</b>(회사 예고): " + names + "\n\n";
+    }
+
+    /** 목록에 있는 종목들 — 두 목록에 있으면 앞 목록에서 한 번만 말한다. 못 읽은 목록은 빼고 잡에 '실패'로 남긴다. */
+    private Map<String, Listed> listed() {
+        Map<String, Listed> listed = new LinkedHashMap<>();
+        for (WatchedList list : lists) {
+            try {
+                for (Stock s : list.stocks()) listed.putIfAbsent(s.code(), new Listed(list.title(), s.name()));
+            } catch (Exception e) {
+                log.warn("[목록 실적] {} 을(를) 읽지 못했다 — 나머지 목록만 본다: {}", list.title(), e.toString());
+                ScheduledJobRun.markFailed("목록 실적 알림 " + list.title(), e);
+            }
+        }
+        return listed;
     }
 
     /** 이 회사의 새 실적 — 이미 보냈거나, 오래됐거나, 이미 알린 숫자를 그대로 다시 낸 것이면 null. */

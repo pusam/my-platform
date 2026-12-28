@@ -52,6 +52,7 @@ import java.util.stream.Collectors;
  *   <li>'영업(잠정)실적(공정공시)' — 석 달 값을 바로 적는다. 1월 초부터, 큰 회사 위주(2026년 1~3월 약 540곳).</li>
  *   <li>'매출액또는손익구조 30% 이상 변동' — 한 해 값이라 3분기 누적을 빼 4분기를 만든다({@link DartQuarterly#fourthQuarterOf}). 2월 중순에
  *       몰리고 작은 회사 대부분이 이것만 낸다(같은 석 달 약 2,190곳).</li>
+ *   <li>'결산실적공시예고' — 숫자가 아니라 <b>언제 내겠다</b>는 날짜(V85). 한 분기에 약 170곳, 며칠~몇 주 앞서 낸다.</li>
  *   <li>원문은 DART 공식 API({@code document.xml})로만 받는다 — 공시 뷰어 화면은 robots.txt 가 막는다.</li>
  *   <li>한 건을 한 번만 읽는다. 못 받은 것은 적지 않고 다음 회차가 다시 묻는다. 회차당 {@link #MAX_PER_RUN}건 — 밀린 것은 다음 회차가 잇는다.</li>
  *   <li>공시가 적은 지난 값(직전 분기·작년 같은 분기, 한 해 실적은 작년 매출)이 <b>우리가 가진 보고서 값과 맞을 때만</b> 쓴다({@link #agrees}) — 단위·연결 여부·칸을
@@ -159,6 +160,7 @@ public class PreliminaryResultService {
 
     private PreliminaryResult save(String html, EarningsDisclosure d, String code, DartCompany company) {
         PreliminaryResult row = html == null ? row(d, code, PreliminaryResult.NO_FILE).build()
+                : isNotice(d) ? readNotice(d, code, html)
                 : isAnnual(d) ? readAnnual(d, code, company, html) : read(d, code, html);
         repository.save(row);
         return row;
@@ -234,8 +236,22 @@ public class PreliminaryResultService {
                 .map(DartControllingFinancial::getFsDiv).orElse(null);
     }
 
+    /** 실적이 아니라 '언제 내겠다'는 예고 — 접수일보다 앞서거나 한 분기보다 먼 날짜는 잘못 읽은 것이다. */
+    private PreliminaryResult readNotice(EarningsDisclosure d, String code, String html) {
+        PreliminaryResultDocument.Notice n = PreliminaryResultDocument.parseNotice(html);
+        LocalDate received = receivedOn(d);
+        if (n == null || n.expectedOn().isBefore(received) || n.expectedOn().isAfter(received.plusDays(LOOKBACK_DAYS))) {
+            return row(d, code, PreliminaryResult.UNREADABLE).build();
+        }
+        return row(d, code, PreliminaryResult.NOTICE).periodEnd(n.periodEnd()).expectedOn(n.expectedOn()).build();
+    }
+
     private static boolean isAnnual(EarningsDisclosure d) {
         return d.getReportNm().contains("손익구조");
+    }
+
+    private static boolean isNotice(EarningsDisclosure d) {
+        return d.getReportNm().contains("실적공시예고");
     }
 
     private boolean isFresh(EarningsDisclosure d) {
@@ -279,6 +295,18 @@ public class PreliminaryResultService {
             log.debug("[잠정실적] {} 원문을 받지 못했다: {}", rceptNo, e.getMessage());
             return new Fetched(false, null, null);
         }
+    }
+
+    /** 종목별 다음 실적의 예고 — 오늘까지 지나지 않은 것만. 날짜를 고쳐 냈으면 나중 것만 본다(당겨져 지났으면 옛 날짜로 돌아가지 않는다). */
+    public Map<String, PreliminaryResult> upcomingOf(Collection<String> codes) {
+        LocalDate today = LocalDate.now(clock);
+        Map<String, PreliminaryResult> out = new HashMap<>();
+        for (PreliminaryResult p : repository.findByStockCodeInAndStatusAndAnnouncedOnGreaterThanEqual(codes, PreliminaryResult.NOTICE,
+                today.minusDays(LOOKBACK_DAYS))) {
+            out.merge(p.getStockCode(), p, (a, b) -> a.getRceptNo().compareTo(b.getRceptNo()) >= 0 ? a : b);
+        }
+        out.values().removeIf(p -> p.getExpectedOn().isBefore(today));
+        return out;
     }
 
     /** 종목별로 가장 최근 분기의 잠정실적 — 같은 분기를 다시 냈으면(정정·순이익 추가) 나중 것. */
