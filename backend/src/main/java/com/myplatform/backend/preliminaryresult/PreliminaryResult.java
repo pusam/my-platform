@@ -28,7 +28,7 @@ public class PreliminaryResult {
 
     /** 한 분기의 이익을 읽었다 — 화면은 이것만 읽는다. */
     public static final String OK = "OK";
-    /** 실적이 아니라 '언제 내겠다'는 예고('결산실적공시예고') — {@link #expectedOn} 만 있고 금액은 없다. */
+    /** 실적이 아니라 '언제 내겠다'는 예고('결산실적공시예고') — {@link #expectedOn} 만 있고 금액은 없다. 그 날짜도 null 이면 언제인지 모른다(미정으로 고쳤다). */
     public static final String NOTICE = "NOTICE";
     /** 1년 전 공시 — 그 분기({@link #periodEnd})의 실적이 <b>언제</b> 나왔는지만 적는다. 금액은 읽지 않는다. */
     public static final String PAST = "PAST";

@@ -181,9 +181,9 @@ public class PreliminaryResultService {
     }
 
     private PreliminaryResult save(String html, EarningsDisclosure d, String code, DartCompany company) {
-        PreliminaryResult row = html == null ? row(d, code, PreliminaryResult.NO_FILE).build()
+        PreliminaryResult row = isNotice(d) ? readNotice(d, code, html)
+                : html == null ? row(d, code, PreliminaryResult.NO_FILE).build()
                 : isPast(d) ? readPast(d, code, html)
-                : isNotice(d) ? readNotice(d, code, html)
                 : isAnnual(d) ? readAnnual(d, code, company, html) : read(d, code, html);
         repository.save(row);
         return row;
@@ -191,8 +191,9 @@ public class PreliminaryResultService {
 
     private void save(String html, EarningsDisclosure d, String code, DartCompany company, Map<String, Integer> tally) {
         PreliminaryResult row = save(html, d, code, company);
-        int same = tally.merge(row.getStatus(), 1, Integer::sum);
-        if (PreliminaryResult.UNREADABLE.equals(row.getStatus()) && same <= UNREADABLE_SAMPLES) {
+        boolean noDate = PreliminaryResult.NOTICE.equals(row.getStatus()) && row.getExpectedOn() == null;
+        int same = tally.merge(noDate ? "NOTICE(날짜 없음)" : row.getStatus(), 1, Integer::sum);
+        if (html != null && (noDate || PreliminaryResult.UNREADABLE.equals(row.getStatus())) && same <= UNREADABLE_SAMPLES) {
             String head = html.replaceAll("\\s+", " ");
             log.info("[잠정실적] 서식을 읽지 못했다 {} {}: {}", d.getRceptNo(), code, head.substring(0, Math.min(400, head.length())));
         }
@@ -261,14 +262,16 @@ public class PreliminaryResultService {
                 .map(DartControllingFinancial::getFsDiv).orElse(null);
     }
 
-    /** 실적이 아니라 '언제 내겠다'는 예고 — 접수일보다 앞서거나 한 분기보다 먼 날짜는 잘못 읽은 것이다. */
+    /**
+     * 실적이 아니라 '언제 내겠다'는 예고 — 접수일보다 앞서거나 한 분기보다 먼 날짜는 잘못 읽은 것이다. 날짜를 모를 때도(미정으로 고쳤다·원본이 없다)
+     * 예고로 남긴다: 앞서 낸 날짜를 거둔 것일 수 있어, 버리면 옛 날짜가 계속 '발표 예정'으로 뜬다.
+     */
     private PreliminaryResult readNotice(EarningsDisclosure d, String code, String html) {
-        PreliminaryResultDocument.Notice n = PreliminaryResultDocument.parseNotice(html);
+        PreliminaryResultDocument.Notice n = html == null ? null : PreliminaryResultDocument.parseNotice(html);
         LocalDate received = receivedOn(d);
-        if (n == null || n.expectedOn().isBefore(received) || n.expectedOn().isAfter(received.plusDays(LOOKBACK_DAYS))) {
-            return row(d, code, PreliminaryResult.UNREADABLE).build();
-        }
-        return row(d, code, PreliminaryResult.NOTICE).periodEnd(n.periodEnd()).expectedOn(n.expectedOn()).build();
+        PreliminaryResult.PreliminaryResultBuilder row = row(d, code, PreliminaryResult.NOTICE);
+        if (n == null || n.expectedOn().isBefore(received) || n.expectedOn().isAfter(received.plusDays(LOOKBACK_DAYS))) return row.build();
+        return row.periodEnd(n.periodEnd()).expectedOn(n.expectedOn()).build();
     }
 
     /** 1년 전 분기 잠정실적 — 어느 분기 것인지만(달마다 매출을 내는 회사의 공시를 가려낸다). */
@@ -341,7 +344,7 @@ public class PreliminaryResultService {
         }
     }
 
-    /** 종목별 다음 실적의 예고 — 오늘까지 지나지 않은 것만. 날짜를 고쳐 냈으면 나중 것만 본다(당겨져 지났으면 옛 날짜로 돌아가지 않는다). */
+    /** 종목별 다음 실적의 예고 — 오늘까지 지나지 않은 것만. 날짜를 고쳐 냈으면 나중 것만 본다(당겨져 지났거나 날짜를 거뒀으면 옛 날짜로 돌아가지 않는다). */
     public Map<String, PreliminaryResult> upcomingOf(Collection<String> codes) {
         LocalDate today = LocalDate.now(clock);
         Map<String, PreliminaryResult> out = new HashMap<>();
@@ -349,7 +352,7 @@ public class PreliminaryResultService {
                 today.minusDays(LOOKBACK_DAYS))) {
             out.merge(p.getStockCode(), p, (a, b) -> a.getRceptNo().compareTo(b.getRceptNo()) >= 0 ? a : b);
         }
-        out.values().removeIf(p -> p.getExpectedOn().isBefore(today));
+        out.values().removeIf(p -> p.getExpectedOn() == null || p.getExpectedOn().isBefore(today));
         return out;
     }
 

@@ -474,12 +474,32 @@ class PreliminaryResultServiceTest {
 
         service().readNew();
 
-        assertThat(saved).extracting(PreliminaryResult::getStatus).containsExactly(PreliminaryResult.NOTICE, PreliminaryResult.NOTICE,
-                PreliminaryResult.UNREADABLE, PreliminaryResult.UNREADABLE);
+        assertThat(saved).extracting(PreliminaryResult::getStatus).as("날짜를 못 읽어도 예고는 예고다").containsOnly(PreliminaryResult.NOTICE);
+        assertThat(saved.get(2).getExpectedOn()).isNull();
+        assertThat(saved.get(3).getExpectedOn()).isNull();
         assertThat(saved.get(0).getExpectedOn()).isEqualTo(LocalDate.of(2027, 1, 22));
         assertThat(saved.get(0).getPeriodEnd()).isEqualTo(LocalDate.of(2026, 12, 31));
         assertThat(saved.get(0).getOperatingProfit()).isNull();
         assertThat(saved.get(1).getExpectedOn()).isEqualTo(LocalDate.of(2027, 1, 25));
+    }
+
+    @Test
+    @DisplayName("재현: 날짜를 '미정'으로 고친 예고(또는 원본이 없는 정정)도 예고로 남긴다 — 버리면 거둬들인 옛 날짜가 '1/28 발표 예정'으로 계속 뜬다")
+    void aWithdrawnDateIsStillTheLatestNotice() {
+        listed(filing("20270108800002", "[기재정정]결산실적공시예고(안내공시)"), filing("20261220800001", "[기재정정]결산실적공시예고(안내공시)"));
+        answers("20270108800002", zip(notice("2026-10-01", "2026-12-31", "미정")));
+        answers("20261220800001", error("014"));
+
+        service().readNew();
+
+        assertThat(saved).hasSize(2).allSatisfy(r -> {
+            assertThat(r.getStatus()).isEqualTo(PreliminaryResult.NOTICE);
+            assertThat(r.getExpectedOn()).isNull();
+        });
+
+        when(repository.findByStockCodeInAndStatusAndAnnouncedOnGreaterThanEqual(List.of("A"), PreliminaryResult.NOTICE, LocalDate.of(2026, 9, 30)))
+                .thenReturn(List.of(noticed("A", "20270102000001", LocalDate.of(2027, 1, 28)), noticed("A", "20270108800002", null)));
+        assertThat(service().upcomingOf(List.of("A"))).as("나중 예고가 날짜를 거뒀다").isEmpty();
     }
 
     private static PreliminaryResult noticed(String code, String rceptNo, LocalDate expected) {
