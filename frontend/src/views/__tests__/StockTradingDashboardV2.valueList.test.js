@@ -362,16 +362,20 @@ describe('💎저평가 이 목록대로 샀다면', () => {
   const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8')
   const report = { through: '2026-12-24', horizons: [{ holdingDays: 20, startDays: 26, aheadDays: 15, separateTests: 2, listPct: 0.28, peerPct: -0.58,
     kospiPct: -4.97, firstDay: '2026-10-13', lastDay: '2026-11-25', firstResultDay: '2026-11-11' }] }
+  const thin = { through: '2026-12-24', horizons: [{ ...report.horizons[0], listPct: -2.93, aheadDays: 6 }] }
 
   it('응답의 성적을 담고, 보기를 바꾸면 새 응답이 올 때까지 비운다', async () => {
     recommendationAPI.getValueTop10.mockReset()
-    recommendationAPI.getValueTop10.mockResolvedValue({ data: { dataAvailable: true, data: [], dataTime: '', performance: report } })
+    recommendationAPI.getValueTop10.mockResolvedValue({ data: { dataAvailable: true, data: [], dataTime: '', performance: report, tradablePerformance: thin } })
     const ctx = { valueTopLoading: false, valueTop10: [], valueTopUnavailable: false, valueTopDataTime: '', valueMinCapEok: 3000, valueTradableOnly: false,
-      valueTraded: { floor: null, basisDate: null, depth: null }, valuePerformance: { through: '옛 보기' }, refreshValueTop10: Comp.methods.refreshValueTop10 }
+      valueTraded: { floor: null, basisDate: null, depth: null }, valuePerformance: { through: '옛 보기' }, valueTradablePerformance: { through: '옛 보기' },
+      refreshValueTop10: Comp.methods.refreshValueTop10 }
     Comp.methods.reloadValueList.call(ctx)
     expect(ctx.valuePerformance).toBeNull()
+    expect(ctx.valueTradablePerformance).toBeNull()
     for (let i = 0; i < 4; i++) await Promise.resolve()
     expect(ctx.valuePerformance).toEqual(report)
+    expect(ctx.valueTradablePerformance).toEqual(thin)
   })
 
   it('견준 전체의 이름은 고른 크기를 따르고, 재지 않은 보기(거래되는 종목만)는 재지 않았다고 말한다', () => {
@@ -382,6 +386,17 @@ describe('💎저평가 이 목록대로 샀다면', () => {
     expect(unmeasured({ valueTradableOnly: false })).toBe('')
     expect(unmeasured({ valueTop10: [] })).toBe('')              // 목록이 비었으면 성적 얘기도 하지 않는다
     expect(src).toContain('<ListPerformanceLine :performance="valuePerformance"')
+    expect(src).toContain(':alternative="valuePerformanceAlternative"')
+  })
+})
+
+describe('💎저평가 — 거래되는 종목만 골랐다면', () => {
+  const alternative = (over) => Comp.computed.valuePerformanceAlternative.call({ valueTraded: { floor: 5 }, valueTradablePerformance: { horizons: [] }, ...over })
+
+  it('하한과 함께 말하고, 하한이 꺼졌거나 아직 재지 못했으면 만들지 않는다', () => {
+    expect(alternative().label).toBe('하루 5억 원 이상 거래되는 종목만 골랐다면')
+    expect(alternative({ valueTraded: { floor: null } })).toBeNull()
+    expect(alternative({ valueTradablePerformance: null })).toBeNull()
   })
 })
 

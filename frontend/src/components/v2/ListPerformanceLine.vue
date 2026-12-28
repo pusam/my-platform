@@ -5,21 +5,28 @@
       이 목록대로 샀다면 {{ headline.holdingDays }}거래일 뒤 평균
       <strong :class="signClass(headline.listPct)">{{ signedPctLabel(headline.listPct) }}</strong>
       · {{ peerLabel }} {{ signedPctLabel(headline.peerPct) }} · 코스피 {{ signedPctLabel(headline.kospiPct) }}
+      <!-- 목록을 달리 골랐을 때(2026-12-28) — 앞선 성적이 사기 어려운 종목에서 나온 것이면 그 사실이 첫 줄 바로 아래 보여야 한다 -->
+      <span v-if="alt(headline)" class="list-perf-alt">{{ alternative.label }}
+        <strong :class="signClass(alt(headline).listPct)">{{ signedPctLabel(alt(headline).listPct) }}</strong></span>
     </summary>
     <table>
       <thead>
-        <tr><th scope="col">보유</th><th scope="col">이 목록</th><th scope="col">{{ peerLabel }}</th><th scope="col">코스피</th><th scope="col">앞선 날</th></tr>
+        <tr>
+          <th scope="col">보유</th><th scope="col">이 목록</th><th v-if="showAlternative" scope="col">{{ alternative.column }}</th>
+          <th scope="col">{{ peerLabel }}</th><th scope="col">코스피</th><th scope="col">앞선 날</th>
+        </tr>
       </thead>
       <tbody>
         <tr v-for="h in horizons" :key="h.holdingDays">
           <th scope="row">{{ h.holdingDays }}거래일</th>
           <template v-if="h.startDays > 0">
             <td :class="signClass(h.listPct)">{{ signedPctLabel(h.listPct) }}</td>
+            <td v-if="showAlternative" :class="signClass(alt(h)?.listPct)">{{ alt(h) ? signedPctLabel(alt(h).listPct) : '-' }}</td>
             <td>{{ signedPctLabel(h.peerPct) }}</td>
             <td>{{ signedPctLabel(h.kospiPct) }}</td>
-            <td>{{ h.startDays }}일 중 {{ h.aheadDays }}일</td>
+            <td class="list-perf-ahead">{{ h.aheadDays }}/{{ h.startDays }}일</td>
           </template>
-          <td v-else colspan="4" class="list-perf-pending">{{ h.firstResultDay ? `${md(h.firstResultDay)}부터 나옵니다` : '아직 없습니다' }}</td>
+          <td v-else :colspan="showAlternative ? 5 : 4" class="list-perf-pending">{{ h.firstResultDay ? `${md(h.firstResultDay)}부터 나옵니다` : '아직 없습니다' }}</td>
         </tr>
       </tbody>
     </table>
@@ -44,6 +51,8 @@ export default {
     peerLabel: { type: String, required: true },
     /** 이 목록만의 단서 한 문장(선택) */
     note: { type: String, default: '' },
+    /** 같은 목록을 달리 골랐을 때(선택) — { label: 첫 줄 아래 한 줄의 앞말, column: 표 칸 이름, performance }. 결과가 같으면 보이지 않는다 */
+    alternative: { type: Object, default: null },
     /** 재지 않은 보기일 때 대신 할 말(선택) */
     unmeasured: { type: String, default: '' }
   },
@@ -54,6 +63,10 @@ export default {
     /** 결과가 있는 가장 짧은 기간. */
     headline() {
       return this.horizons.find(h => h.startDays > 0) || null
+    },
+    /** 달리 골라도 결과가 같으면(1조 원 이상은 전부 거래되는 종목이다) 같은 숫자를 두 번 보이지 않는다. */
+    showAlternative() {
+      return this.horizons.some(h => h.startDays > 0 && this.altOf(h) && Number(this.altOf(h).listPct) !== Number(h.listPct))
     },
     waiting() {
       const first = this.horizons.find(h => h.firstResultDay)
@@ -67,6 +80,13 @@ export default {
   methods: {
     signedPctLabel,
     signClass,
+    altOf(h) {
+      const list = this.alternative?.performance?.horizons
+      return (Array.isArray(list) && list.find(a => a.holdingDays === h.holdingDays && a.startDays > 0)) || null
+    },
+    alt(h) {
+      return this.showAlternative ? this.altOf(h) : null
+    },
     md(day) {
       return `${Number(String(day).slice(5, 7))}/${Number(String(day).slice(8, 10))}`
     }
@@ -96,6 +116,7 @@ export default {
   cursor: pointer;
 }
 .list-perf summary strong { font-weight: 700; }
+.list-perf-alt { display: block; margin-top: 2px; }
 
 .list-perf table {
   width: 100%;
@@ -116,12 +137,20 @@ export default {
   color: var(--text-muted, #8a95a3);
   border-top: 0;
 }
+.list-perf-ahead { white-space: nowrap; }
 .list-perf-pending { color: var(--text-muted, #8a95a3); }
 .list-perf p {
   margin: 0;
   padding: 8px 0 10px;
   font-size: 0.75rem;
   color: var(--text-muted, #8a95a3);
+}
+
+/* 칸이 하나 더 붙으면(거래되는 종목만) 폰에서 표가 상자 밖으로 나간다 */
+@media (max-width: 480px) {
+  .list-perf th,
+  .list-perf td { padding-left: 2px; padding-right: 2px; }
+  .list-perf th:first-child { padding-left: 0; }
 }
 
 .positive { color: var(--stock-up, #f87171); }

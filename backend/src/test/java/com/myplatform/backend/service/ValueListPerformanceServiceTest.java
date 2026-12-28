@@ -50,6 +50,8 @@ class ValueListPerformanceServiceTest {
     private RedisCacheService redis;
     private RecommendationService recommendation;
     private StockStatusService status;
+    private ValueTradedHistory traded;
+    private LiquidityFloorService floor;
 
     @BeforeEach
     void setUp() {
@@ -57,6 +59,10 @@ class ValueListPerformanceServiceTest {
         loader = mock(DailyCloseLoader.class);
         redis = mock(RedisCacheService.class);
         status = mock(StockStatusService.class);
+        floor = mock(LiquidityFloorService.class);
+        when(floor.floorOrNull()).thenReturn(5.0);
+        traded = mock(ValueTradedHistory.class);
+        tradable("300001", "100001", "300002", "900001");
         when(status.isActive(anyString())).thenReturn(false);          // 오늘의 거래정지 목록은 지난 날의 순위에 쓰지 않는다
         when(status.shareCountRatioOf(any())).thenReturn(BigDecimal.ONE);
         recommendation = mock(RecommendationService.class, CALLS_REAL_METHODS);
@@ -64,12 +70,31 @@ class ValueListPerformanceServiceTest {
         when(loader.load(any(), any())).thenAnswer(i -> new DailyCloses(stocks, kospi));
     }
 
+    /** 하한을 넘게 거래된 종목 — 받은 순위에서 이 종목만 위에서부터 고른다. */
+    private void tradable(String... codes) {
+        try {
+            org.mockito.Mockito.doAnswer(i -> {
+                java.util.NavigableMap<LocalDate, Map<Integer, List<String>>> rankings = i.getArgument(0);
+                Map<LocalDate, Map<Integer, List<String>>> out = new HashMap<>();
+                rankings.forEach((day, views) -> {
+                    Map<Integer, List<String>> chosen = new HashMap<>();
+                    views.forEach((cap, ranked) -> chosen.put(cap, ranked.stream().filter(List.of(codes)::contains)
+                            .limit(i.<Integer>getArgument(2)).toList()));
+                    out.put(day, chosen);
+                });
+                return new ValueTradedHistory.Picks(out, true, 0, 0);
+            }).when(traded).picks(any(), org.mockito.ArgumentMatchers.anyDouble(), org.mockito.ArgumentMatchers.anyInt());
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private LocalDate day(int n) {
         return n >= 0 ? calendar.plusTradingDays(FIRST, n) : calendar.minusTradingDays(FIRST, -n);
     }
 
     private ValueListPerformanceService service(LocalDateTime now) {
-        return new ValueListPerformanceService(recommendation, financials, loader, new ListPerformanceStore(redis), calendar,
+        return new ValueListPerformanceService(recommendation, financials, loader, traded, floor, new ListPerformanceStore(redis), calendar,
                 Clock.fixed(now.atZone(KST).toInstant(), KST));
     }
 
@@ -121,18 +146,18 @@ class ValueListPerformanceServiceTest {
         ValueListPerformanceService s = service(day(24).atTime(16, 37, 20));
         s.measureValueListPerformance();
 
-        Horizon large = month(s.of(10000));
+        Horizon large = month(s.of(10000, false));
         assertThat(large.holdingDays()).isEqualTo(20);
         assertThat(large.listPct()).isEqualByComparingTo("6.00");
         assertThat(large.peerPct()).isEqualByComparingTo("3.00");            // 15조 두 종목의 평균
-        assertThat(month(s.of(3000)).listPct()).isEqualByComparingTo("-2.00");   // −10 과 +6
-        assertThat(month(s.of(0)).listPct()).isEqualByComparingTo("5.33");
-        assertThat(month(s.of(0)).peerPct()).isEqualByComparingTo("4.00");       // 네 종목 전체
+        assertThat(month(s.of(3000, false)).listPct()).isEqualByComparingTo("-2.00");   // −10 과 +6
+        assertThat(month(s.of(0, false)).listPct()).isEqualByComparingTo("5.33");
+        assertThat(month(s.of(0, false)).peerPct()).isEqualByComparingTo("4.00");       // 네 종목 전체
         assertThat(large.startDays()).isEqualTo(4);                          // 판 날이 24거래일 뒤까지인 시작일 0~3
-        assertThat(s.of(10000).through()).isEqualTo(day(24));
-        assertThat(s.of(10000).horizons()).extracting(Horizon::holdingDays).containsExactly(20, 40, 60);
-        assertThat(s.of(10000).horizons().get(2).startDays()).isZero();
-        assertThat(s.of(10000).horizons().get(2).firstResultDay()).isEqualTo(day(61));
+        assertThat(s.of(10000, false).through()).isEqualTo(day(24));
+        assertThat(s.of(10000, false).horizons()).extracting(Horizon::holdingDays).containsExactly(20, 40, 60);
+        assertThat(s.of(10000, false).horizons().get(2).startDays()).isZero();
+        assertThat(s.of(10000, false).horizons().get(2).firstResultDay()).isEqualTo(day(61));
         verify(status, never()).isActive(anyString());
     }
 
@@ -147,8 +172,8 @@ class ValueListPerformanceServiceTest {
         ValueListPerformanceService s = service(day(24).atTime(16, 37, 20));
         s.measureValueListPerformance();
 
-        assertThat(month(s.of(3000)).listPct()).isEqualByComparingTo("10.00");
-        assertThat(month(s.of(3000)).peerPct()).isEqualByComparingTo("10.00");
+        assertThat(month(s.of(3000, false)).listPct()).isEqualByComparingTo("10.00");
+        assertThat(month(s.of(3000, false)).peerPct()).isEqualByComparingTo("10.00");
     }
 
     @Test
@@ -158,24 +183,87 @@ class ValueListPerformanceServiceTest {
         rowsEveryDay(List.of(row("300001", "5000", "4.0")));
         ValueListPerformanceService s = service(day(24).atTime(17, 20));
         s.measureValueListPerformanceOnBoot();
-        assertThat(month(s.of(3000)).startDays()).isEqualTo(4);
+        assertThat(month(s.of(3000, false)).startDays()).isEqualTo(4);
         s.measureValueListPerformanceOnBoot();
         verify(loader, times(1)).load(any(), any());
     }
 
     @Test
-    @DisplayName("목록 응답에 그 보기의 성적을 싣는다 — '거래되는 종목만' 보기에는 다른 목록의 성적을 대신 주지 않는다")
+    @DisplayName("'거래되는 종목만' 골랐을 때의 성적을 따로 잰다 — 순위 전체에서 골라 상위 10 밖의 종목도 들어오고, 견줄 전체는 같다")
+    void measuresTheTradableViewSeparately() {
+        // 상위 10종목은 하루 몇천만 원도 거래되지 않고 +20%, 11위(거래되는 종목)는 −10% — 12/28 실측의 모양
+        List<StockFinancialData> rows = new java.util.ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            String code = "80000" + i;
+            prices(code, 100, 120);
+            rows.add(row(code, "5000", "2." + i));
+        }
+        prices("300001", 100, 90);
+        rows.add(row("300001", "5000", "4.0"));
+        rowsEveryDay(rows);
+        tradable("300001");
+
+        ValueListPerformanceService s = service(day(24).atTime(16, 37, 20));
+        s.measureValueListPerformance();
+
+        assertThat(month(s.of(3000, false)).listPct()).isEqualByComparingTo("20.00");
+        assertThat(month(s.of(3000, true)).listPct()).isEqualByComparingTo("-10.00");
+        assertThat(month(s.of(3000, true)).peerPct()).isEqualByComparingTo(month(s.of(3000, false)).peerPct());
+        assertThat(month(s.of(3000, true)).startDays()).isEqualTo(4);
+        assertThat(month(s.of(10000, true)).startDays()).isZero();                 // 1조 이상 종목이 없다 — 0% 로 지어내지 않는다
+    }
+
+    @Test
+    @DisplayName("지난 거래대금을 다 받지 못했으면 그 보기만 앞서 잰 값을 둔다 — 순위 그대로의 성적은 그대로 낸다")
+    void tradableViewKeepsTheOldReportWhenIncomplete() throws Exception {
+        prices("300001", 100, 110);
+        rowsEveryDay(List.of(row("300001", "5000", "4.0")));
+        org.mockito.Mockito.doReturn(new ValueTradedHistory.Picks(Map.of(), false, 11, 10)).when(traded)
+                .picks(any(), org.mockito.ArgumentMatchers.anyDouble(), org.mockito.ArgumentMatchers.anyInt());
+        ValueListPerformanceService s = service(day(24).atTime(16, 37, 20));
+        s.measureValueListPerformance();
+
+        assertThat(month(s.of(3000, false)).listPct()).isEqualByComparingTo("10.00");
+        assertThat(s.of(3000, true)).isNull();
+        tradable("300001");
+        s.measureValueListPerformanceOnBoot();                                     // 한쪽이 비었으면 부팅 뒤 다시 잰다
+        assertThat(month(s.of(3000, true)).listPct()).isEqualByComparingTo("10.00");
+    }
+
+    @Test
+    @DisplayName("거래대금 하한을 끄면 두 보기가 같은 목록이다 — 거래대금을 묻지 않는다")
+    void floorOffMeansTheSameList() {
+        when(floor.floorOrNull()).thenReturn(null);
+        prices("300001", 100, 110);
+        rowsEveryDay(List.of(row("300001", "5000", "4.0")));
+        ValueTradedHistory untouched = mock(ValueTradedHistory.class);
+        traded = untouched;
+        ValueListPerformanceService s = service(day(24).atTime(16, 37, 20));
+        s.measureValueListPerformance();
+
+        assertThat(s.of(3000, true)).isEqualTo(s.of(3000, false)).isNotNull();
+        verifyNoInteractions(untouched);
+    }
+
+    @Test
+    @DisplayName("목록 응답에 그 보기의 성적을 싣는다 — 순위 그대로의 보기에는 거래되는 종목만 골랐을 때의 성적도 같이")
     void responseCarriesThePerformanceOfThatView() {
         ValueListPerformanceService performance = mock(ValueListPerformanceService.class);
         Report report = new Report(FIRST, List.of());
-        when(performance.of(3000)).thenReturn(report);
+        Report tradable = new Report(FIRST.plusDays(1), List.of());
+        when(performance.of(3000, false)).thenReturn(report);
+        when(performance.of(3000, true)).thenReturn(tradable);
         RecommendationService service = mock(RecommendationService.class);
         when(service.getValueTop10View(org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyBoolean()))
                 .thenReturn(new RecommendationService.Top5Response(List.of(), "10:00 기준", true, Map.of()));
         var controller = new com.myplatform.backend.controller.RecommendationController(service, mock(JudgmentBoardService.class), performance, mock(RecentNetBuyService.class));
 
-        assertThat(((Map<?, ?>) controller.getValueTop10(3000, false).getBody()).get("performance")).isSameAs(report);
-        assertThat(((Map<?, ?>) controller.getValueTop10(3000, true).getBody()).get("performance")).isNull();
+        Map<?, ?> all = (Map<?, ?>) controller.getValueTop10(3000, false).getBody();
+        assertThat(all.get("performance")).isSameAs(report);
+        assertThat(all.get("tradablePerformance")).isSameAs(tradable);
+        Map<?, ?> only = (Map<?, ?>) controller.getValueTop10(3000, true).getBody();
+        assertThat(only.get("performance")).isSameAs(tradable);
+        assertThat(only.get("tradablePerformance")).isNull();                       // 같은 말을 두 번 하지 않는다
         assertThat(((Map<?, ?>) controller.getValueTop10(0, false).getBody()).get("performance")).isNull();     // 아직 재지 않음
     }
 

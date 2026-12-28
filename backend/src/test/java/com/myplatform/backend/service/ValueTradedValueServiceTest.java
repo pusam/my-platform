@@ -22,7 +22,9 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -48,9 +50,11 @@ class ValueTradedValueServiceTest {
     private RedisCacheService redis;
     private LiquidityFloorService floor;
     private RecommendationService recommendation;
+    private ValueTradedHistory history;
 
     @BeforeEach
     void setUp() {
+        history = mock(ValueTradedHistory.class);
         kis = mock(KoreaInvestmentService.class);
         redis = mock(RedisCacheService.class);
         floor = mock(LiquidityFloorService.class);
@@ -62,7 +66,7 @@ class ValueTradedValueServiceTest {
     private ValueTradedValueService service(LocalDateTime now) {
         ObjectProvider<RecommendationService> provider = mock(ObjectProvider.class);
         when(provider.getObject()).thenReturn(recommendation);
-        ValueTradedValueService s = new ValueTradedValueService(kis, redis, floor, calendar, provider,
+        ValueTradedValueService s = new ValueTradedValueService(kis, redis, floor, calendar, provider, history,
                 Clock.fixed(now.atZone(KST).toInstant(), KST));
         s.pauseMillis = 0;
         return s;
@@ -267,5 +271,30 @@ class ValueTradedValueServiceTest {
         verify(kis, times(ValueTradedValueService.WANTED_PER_VIEW)).getDailyOhlcvRange(anyString(), any(), any());
         assertThat(s.isTradable(code(1))).isTrue();
         assertThat(s.isTradable(code(99))).isTrue();
+    }
+
+    @Test
+    @DisplayName("잰 값은 그 기준일로 기록한다(지난 성적용) — 기록하지 못해도 오늘 화면의 값은 그대로다")
+    void recordsTheDayForPastPerformance() {
+        kisGives(code(1), bars(7.5));
+        rankings(List.of(code(1)), List.of(code(1)), List.of(code(1)));
+        doThrow(new IllegalStateException("DB 끊김")).when(history).record(any(), any());
+        ValueTradedValueService s = service(NOW);
+
+        assertThat(s.measureIfNeeded("CRON")).isEqualTo(ValueTradedValueService.Outcome.MEASURED);
+
+        verify(history).record(eq(BASIS), argThat(m -> m.keySet().equals(java.util.Set.of(code(1)))
+                && m.get(code(1)).compareTo(new BigDecimal("7.5")) == 0));
+        assertThat(s.avgEok(code(1))).isEqualByComparingTo("7.5");
+    }
+
+    @Test
+    @DisplayName("재지 못한 날은 기록하지 않는다")
+    void nothingRecordedWhenAborted() {
+        List<String> all = new ArrayList<>();
+        for (int i = 1; i <= 30; i++) all.add(code(i));       // 전부 빈 응답
+        rankings(all, List.of(), List.of());
+        assertThat(service(NOW).measureIfNeeded("CRON")).isEqualTo(ValueTradedValueService.Outcome.FAILED);
+        verify(history, never()).record(any(), any());
     }
 }

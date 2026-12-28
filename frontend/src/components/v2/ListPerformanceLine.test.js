@@ -26,7 +26,7 @@ describe('ListPerformanceLine', () => {
 
   it('펼치면 기간별 표와, 어떻게 잰 값인지·겹치지 않는 시험이 몇 번인지·비용을 말한다', () => {
     const t = text(line({ performance: { through: '2026-12-28', horizons: [month, pending] }, note: '위험 공시 감점은 넣지 못했습니다' }))
-    expect(t).toContain('26일 중 15일')
+    expect(t).toContain('15/26일')
     expect(t).toContain('10/13~11/25에 나온 목록 26개')
     expect(t).toContain('다음 거래일 종가')
     expect(t).toContain('따로 시험한 것은 2번뿐')
@@ -59,5 +59,27 @@ describe('ListPerformanceLine', () => {
     const t = text(line({ performance: { through: '2026-12-28', horizons: [one] } }))
     expect(t).toContain('11/18에 나온 목록을')
     expect(t).toContain('따로 시험한 것은 1번뿐')
+  })
+
+  // 12/28 실측: 순위 그대로 +0.28% · 전 종목 −0.58% 인데 하루 5억 원 이상 거래되는 종목만 고르면 −2.93% — 앞선 만큼은 살 수 없는 종목에서 나왔다
+  it('달리 골랐을 때의 성적이 다르면 첫 줄 바로 아래와 표에 같이 보인다', () => {
+    const alternative = { label: '하루 5억 원 이상 거래되는 종목만 골랐다면', column: '거래되는 종목만',
+      performance: { through: '2026-12-28', horizons: [{ ...month, listPct: -2.93 }, pending] } }
+    const w = line({ performance: { through: '2026-12-28', horizons: [month, pending] }, alternative })
+    expect(w.find('.list-perf-alt').text().replace(/\s+/g, ' ')).toBe('하루 5억 원 이상 거래되는 종목만 골랐다면 -2.9%')
+    expect(w.find('.list-perf-alt strong').classes()).toContain('negative')
+    expect(w.findAll('thead th').map(th => th.text())).toEqual(['보유', '이 목록', '거래되는 종목만', '전 종목', '코스피', '앞선 날'])
+    expect(w.findAll('tbody tr')[0].findAll('td').map(td => td.text())).toEqual(['+0.3%', '-2.9%', '-0.6%', '-5.0%', '15/26일'])
+    expect(w.find('.list-perf-pending').attributes('colspan')).toBe('5')
+  })
+
+  it('달리 골라도 같은 결과이거나 아직 재지 못했으면 같은 숫자를 되풀이하지 않는다', () => {
+    const performance = { through: '2026-12-28', horizons: [month, pending] }
+    for (const alternative of [null, { label: 'x', column: 'y', performance }, { label: 'x', column: 'y', performance: null },
+      { label: 'x', column: 'y', performance: { through: null, horizons: [{ ...pending, holdingDays: 20 }] } }]) {
+      const w = line({ performance, alternative })
+      expect(w.find('.list-perf-alt').exists()).toBe(false)
+      expect(w.findAll('thead th')).toHaveLength(5)
+    }
   })
 })

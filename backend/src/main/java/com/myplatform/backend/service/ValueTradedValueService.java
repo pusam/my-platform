@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p><b>어떻게</b>: 저장된 봉({@code stock_price_history})은 추천 후보 풀에만 있어 이 종목들엔 거의 없다. 매일 아침 재무 수집 뒤(08:52:40) 순위 위에서부터
  * KIS 일봉을 받아 재고, 보기(전체·3천억·1조)마다 하한을 넘는 종목 {@value #WANTED_PER_VIEW}개를 찾으면 멈춘다(하루 190번 안팎).
  * <b>받은 봉은 저장하지 않는다</b> — 그 표는 추천 기술 점수·낙폭과대·거래정지 감지의 입력이다(주도주 목록과 같은 규칙). 결과는 메모리에 두고
- * 재시작을 넘기려고 Redis 에 사본을 남긴다.
+ * 재시작을 넘기려고 Redis 에 사본을 남긴다. 종목별 평균만 날마다 표에 남겨({@link ValueTradedHistory}) 지난 목록의 성적을 잴 때 쓴다.
  */
 @Service
 @Slf4j
@@ -65,6 +65,7 @@ public class ValueTradedValueService implements SupplyDisplaySource {
     private final MarketCalendarService marketCalendar;
     /** 순환 참조라 필요할 때 꺼낸다 — 추천 서비스가 이 값을 카드에 붙이고, 이 서비스는 그 순위대로 잰다. */
     private final ObjectProvider<RecommendationService> recommendationProvider;
+    private final ValueTradedHistory history;
     private final Clock clock;
 
     /** 호출 사이 쉬는 시간(ms). 테스트는 0. */
@@ -92,12 +93,14 @@ public class ValueTradedValueService implements SupplyDisplaySource {
     @Autowired
     public ValueTradedValueService(KoreaInvestmentService koreaInvestmentService, RedisCacheService redisCacheService,
                                    LiquidityFloorService liquidityFloorService, MarketCalendarService marketCalendar,
-                                   ObjectProvider<RecommendationService> recommendationProvider, Clock clock) {
+                                   ObjectProvider<RecommendationService> recommendationProvider, ValueTradedHistory history,
+                                   Clock clock) {
         this.koreaInvestmentService = koreaInvestmentService;
         this.redisCacheService = redisCacheService;
         this.liquidityFloorService = liquidityFloorService;
         this.marketCalendar = marketCalendar;
         this.recommendationProvider = recommendationProvider;
+        this.history = history;
         this.clock = clock;
     }
 
@@ -229,11 +232,21 @@ public class ValueTradedValueService implements SupplyDisplaySource {
         Snapshot now = new Snapshot(basis, true, measured, depth);
         snapshot = now;
         redisCacheService.put(CACHE, CACHE_KEY, now, CACHE_TTL);
+        recordForPerformance(basis, measured);
         long tradable = floor == null ? 0 : measured.values().stream()
                 .filter(v -> LiquidityFloor.judge(v, floor) == LiquidityFloor.Verdict.PASS).count();
         log.info("[저평가 거래대금] {} 기준 {}종목 측정({}) — 하루 평균 {}억 이상 {}종목 · 순위 깊이(시총 하한별) {} · 못 받음 {} ({}초)",
                 basis, measured.size(), trigger, floor, tradable, depth, failed, (System.currentTimeMillis() - t0) / 1000);
         return Outcome.MEASURED;
+    }
+
+    /** 지난 성적을 잴 때 쓸 그날 값(V82). 남기지 못해도 오늘 화면의 값은 그대로다 — 빠진 칸은 성적을 잴 때 다시 채운다. */
+    private void recordForPerformance(LocalDate basis, Map<String, BigDecimal> measured) {
+        try {
+            history.record(basis, measured);
+        } catch (Exception e) {
+            log.warn("[저평가 거래대금] {} 기준 값을 기록하지 못했다 — 성적을 잴 때 다시 채운다: {}", basis, e.getMessage());
+        }
     }
 
     /** 일봉 조회 — 실패·빈 응답은 빈 목록. 응답은 저장하지 않는다. */
@@ -249,7 +262,7 @@ public class ValueTradedValueService implements SupplyDisplaySource {
     }
 
     /** 평균은 매수 후보의 하한과 같은 정의로 — 기준일 뒤의 봉(값이 아직 굳지 않은 날)은 쓰지 않는다. */
-    private static BigDecimal average(List<KoreaInvestmentService.OhlcvData> bars, LocalDate basis) {
+    static BigDecimal average(List<KoreaInvestmentService.OhlcvData> bars, LocalDate basis) {
         List<StockPriceHistory> rows = new ArrayList<>(bars.size());
         for (KoreaInvestmentService.OhlcvData b : bars) {
             if (b == null || b.getTradeDate() == null || b.getTradeDate().isAfter(basis)) continue;

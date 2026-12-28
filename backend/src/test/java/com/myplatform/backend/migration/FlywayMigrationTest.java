@@ -309,6 +309,13 @@ class FlywayMigrationTest {
         assertThat(isColumnNullable("investor_stock_daily", "display_only"))
                 .as("V81 display_only NOT NULL — 모르는 행이 순위에 끼거나 빠지지 않는다").isFalse();
 
+        // --- 검증 29 (V82): 저평가 순위 종목의 지난 날 '하루 거래' — 같은 날 같은 종목은 한 행, 봉이 모자라면 비워 둔다 ---
+        validateEntityClassesAgainstSchema(com.myplatform.backend.entity.ValueTradedAverage.class);
+        assertThat(uniqueConstraintCount("value_traded_average", "uq_vta_basis_stock"))
+                .as("V82 value_traded_average UNIQUE(basis_date, stock_code)").isEqualTo(1);
+        assertThat(isColumnNullable("value_traded_average", "avg_eok"))
+                .as("V82 avg_eok NULL 허용 — 모르는 값을 0 으로 적지 않는다").isTrue();
+
         // --- 검증 19 (V68): 끊긴 KIS 분기로 만든 값만 비운다 — 그날엔 최신이던 행·정상 종목·네이버 행은 그대로 ---
         assertThat(scalarLong("SELECT COUNT(*) FROM stock_financial_data WHERE stock_code = 'S00001' AND report_date = '2026-11-04' "
                 + "AND revenue IS NULL AND operating_profit IS NULL AND net_income IS NULL AND operating_margin IS NULL "
