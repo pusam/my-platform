@@ -98,6 +98,9 @@
                      :title="catalysts[c.stockCode].headline || '근거 기사 보기'" @click.stop>📰</a>
                 </span>
                 <span v-for="(tag, ti) in displayTags(c)" :key="ti" class="cc-tag" :class="{ 'cc-tag-warn': isWarnTag(tag) }">{{ tag }}</span>
+                <!-- 외국인+기관 20거래일 순매수(2026-12-28) — 표시 전용. 후보 대부분은 수급 순위 밖이라 카드가 수급을 아무 말도 안 했다 -->
+                <span v-if="valueNetLine(c, netBuy)" class="cc-net">{{ valueNetLine(c, netBuy).label }}
+                  <b :class="valueNetLine(c, netBuy).sign">{{ valueNetLine(c, netBuy).amount }}</b></span>
               </div>
             </div>
             <div class="cc-price">
@@ -138,6 +141,7 @@
         <p v-if="candidateTotalNote" class="ts-total">{{ candidateTotalNote }}</p>
         <p v-if="liquidityNote" class="ts-liquidity-note">{{ liquidityNote }}</p>
         <p v-if="hasTradedValue">하루 거래는 최근 20거래일 평균 거래대금입니다.</p>
+        <p v-if="valueNetNote(netBuy)">{{ valueNetNote(netBuy) }}</p>
       </div>
       <!-- 유튜브 참고 범위 — 목록 전체에 한 줄(후보마다 '없음'을 반복하지 않는다). 조회 실패·분석 영상 없음·
            언급 없음을 구분해서 말한다(§4c). 기능이 꺼져 있으면 아무것도 안 그린다. -->
@@ -233,7 +237,7 @@ import apiClient, { recommendationAPI, paperTradingAPI, youtubeOpinionAPI } from
 import YoutubeOpinionList from './YoutubeOpinionList.vue';
 import { summaryText, formatKst, coverageText } from '../../utils/youtubeOpinion';
 import { closeBasisLabel, todayKstIso, cardTags, isWarnTag } from '../../utils/stockFormat';
-import { overnightTiltLabel, signedPercentOrDash } from '../../utils/marketDataLabels';
+import { overnightTiltLabel, signedPercentOrDash, valueNetLine, valueNetNote } from '../../utils/marketDataLabels';
 
 const props = defineProps({
   marketData: { type: Object, default: null }
@@ -263,6 +267,7 @@ const candidateCount = ref(null);    // 컷·하한 통과 후보 수(10건으�
 const liquidityFloor = ref(null);    // 하한(억 원) — 꺼져 있으면 null
 const belowFloorCount = ref(null);   // 하한 미달로 뺀 컷 통과 종목 수
 const listedCount = ref(0);          // 응답 목록 중 컷 이상 후보 수(최대 10건) — 화면은 이 중 5건만 보인다
+const netBuy = ref(null);            // 후보들의 외국인+기관 20거래일 순매수(표시 전용 — 점수·순서와 무관). 응답에 없으면 null
 // 후보는 점수 상위 10건(응답 목록 = 스냅샷·시그널로 기록되는 것)이다. 컷 통과 수(candidateCount)를 '매수 후보 N건'이라 쓰면
 // 후보가 100건 넘게 있는 것처럼 읽힌다(2026-11-11 저녁 139) — 둘을 따로 말한다(2026-11-12). 컷(55)은 그대로다.
 const candidateTotalNote = computed(() => {
@@ -377,6 +382,7 @@ const loadCandidates = async () => {
     candidateCount.value = Number.isFinite(data?.candidateCount) ? data.candidateCount : null;
     liquidityFloor.value = Number.isFinite(data?.minAvgTradedValueEok) ? data.minAvgTradedValueEok : null;
     belowFloorCount.value = Number.isFinite(data?.belowLiquidityFloorCount) ? data.belowLiquidityFloorCount : null;
+    netBuy.value = data?.netBuy ?? null;
     const aboveCut = items.filter(r => Number(r.totalScore) >= BUY_CUT);
     listedCount.value = aboveCut.length;
     buyCandidates.value = aboveCut.slice(0, MAX_CANDIDATES);
@@ -393,6 +399,7 @@ const loadCandidates = async () => {
     listedCount.value = 0;
     liquidityFloor.value = null;
     belowFloorCount.value = null;
+    netBuy.value = null;
     candidatesFailed.value = true;
   } finally {
     candidatesLoading.value = false;
@@ -775,6 +782,11 @@ onMounted(() => {
   background: rgba(255, 255, 255, 0.07);
   opacity: 0.8;
 }
+/* 외국인+기관 순매수 — 꼬리표가 아니라 값이라 바탕 없이, 부호 색은 저평가 카드와 같게 */
+.cc-net { font-size: 11px; line-height: 20px; color: rgba(255, 255, 255, 0.65); font-variant-numeric: tabular-nums; }
+.cc-net b { font-weight: 600; white-space: nowrap; }
+.cc-net b.positive { color: var(--stock-up, #f87171); }
+.cc-net b.negative { color: var(--stock-down, #60a5fa); }
 /* ⚠ 경고 태그(리스크공시·신규급등 등) — 일반 태그와 구분되는 적색 톤 */
 .cc-tag-warn {
   color: #fca5a5;

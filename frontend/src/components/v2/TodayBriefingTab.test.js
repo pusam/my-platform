@@ -850,6 +850,36 @@ describe('TodayBriefingTab — 거래대금 하한(2026-11-11)', () => {
     expect(w2.find('.cc-liq').exists()).toBe(false)
   })
 
+  // 2026-12-28 — 오늘 후보 10종목 중 8종목은 수급 점수가 없어(순위 밖) 카드가 수급을 아무 말도 안 했다. 💎저평가 카드와 같은 값을 보인다.
+  it('후보 카드에 외국인+기관 20거래일 순매수를 보인다 — 표에 없는 종목은 줄이 없고, 언제까지인지는 목록 아래', async () => {
+    stubAll()
+    const netBuy = { available: true, windowDays: 20, from: '2026-11-27', through: '2026-12-24',
+      byCode: { '036710': { sumEok: 1134.4, days: 20 }, '010640': { sumEok: -5.3, days: 20 }, '053800': { sumEok: 0.33, days: 11 } } }
+    recommendationAPI.getTop5.mockResolvedValue({ data: { ...liquidResponse.data, netBuy } })
+    const w = await mountTab()
+    const net = w.findAll('.candidate-card').map(c => c.find('.cc-net'))
+    expect(net[0].text().replace(/\s+/g, ' ')).toBe('외국인+기관 20일 +1,134억')
+    expect(net[0].find('b').classes()).toContain('positive')
+    expect(net[1].text().replace(/\s+/g, ' ')).toBe('외국인+기관 20일 -5.3억')
+    expect(net[1].find('b').classes()).toContain('negative')
+    expect(net[2].text().replace(/\s+/g, ' ')).toBe('외국인+기관 20일 +3,300만원 (11일치)')
+    expect(net[3].exists()).toBe(false)
+    expect(w.find('.ts-foot').text()).toContain('외국인+기관은 20거래일 순매수 합(장 마감 확정치, 12/24까지)')
+  })
+
+  it('순매수를 조회하지 못했으면 줄을 만들지 않고 목록 아래에 그렇게 적는다 — 옛 응답(칸 없음)이면 아무 말도 안 한다', async () => {
+    stubAll()
+    recommendationAPI.getTop5.mockResolvedValue({ data: { ...liquidResponse.data, netBuy: { available: false, windowDays: 20, byCode: {} } } })
+    const w = await mountTab()
+    expect(w.find('.cc-net').exists()).toBe(false)
+    expect(w.find('.ts-foot').text()).toContain('외국인+기관 순매수는 조회하지 못했습니다')
+    stubAll()
+    recommendationAPI.getTop5.mockResolvedValue(liquidResponse)
+    const w2 = await mountTab()
+    expect(w2.find('.cc-net').exists()).toBe(false)
+    expect(w2.find('.ts-foot').text()).not.toContain('외국인+기관')
+  })
+
   it('값이 없으면 숨긴다 — 뺀 수 0·하한 꺼짐·DB 스냅샷(모름)·후보 5건 이하', async () => {
     for (const extra of [
       { minAvgTradedValueEok: 5, belowLiquidityFloorCount: 0, candidateCount: 2 },
