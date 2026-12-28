@@ -886,14 +886,19 @@ public class ChartPatternService {
         return out;
     }
 
-    /** 머리 위 매물벽 — Volume Profile(캐시) 재사용. 데이터 없으면 null(섹션 생략). */
+    /** 머리 위 매물벽 — Volume Profile(캐시) 재사용. 데이터가 없거나 그 일봉을 못 받았으면 null(이 섹션만 생략 — 해설 전체를 실패로 만들지 않는다). */
     private PullbackEntryCalculator.OverheadSupply resolveOverheadSupply(String stockCode,
                                                                         List<Candle> candles) {
         if (candles.isEmpty()) return null;
         BigDecimal lastClose = candles.get(candles.size() - 1).close;
         if (lastClose == null || lastClose.signum() <= 0) return null;
 
-        VolumeProfileDto vp = self.computeVolumeProfile(stockCode);
+        VolumeProfileDto vp;
+        try {
+            vp = self.computeVolumeProfile(stockCode);
+        } catch (BarsUnavailableException e) {
+            return null;
+        }
         if (vp == null || vp.getBins() == null || vp.getBins().isEmpty()) return null;
 
         List<PullbackEntryCalculator.SupplyBin> supplyBins = new ArrayList<>();
