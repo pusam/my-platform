@@ -484,8 +484,8 @@ public final class ControllingEarnings {
     // ==================== 조회 계획 ====================
 
     /**
-     * 조회 후보 — 제출 기한이 지난 가장 최근 보고서부터 거꾸로 {@code count} 개. 기한 전에 미리 낸
-     * 회사는 기한 다음 회차에 잡힌다(기한 전 반복 조회로 호출을 낭비하지 않는다).
+     * 조회 후보 — 제출 기한이 지난 가장 최근 보고서부터 거꾸로 {@code count} 개. 기한 전에 미리 낸 회사는 공시 목록이 알려 준다
+     * ({@link PeriodicFilings#withFiledEarly}, §4c.71) — 접수됐는지 모르는 보고서를 기한 전에 반복해 묻지 않는다.
      */
     public static List<ReportKey> candidates(LocalDate today, int count, int fiscalMonth) {
         List<ReportKey> out = new ArrayList<>();

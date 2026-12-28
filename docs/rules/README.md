@@ -112,6 +112,7 @@
 | §4c.68 | `docs/rules/4c-financial.md` | 비지배지분이 큰데 지배주주 순이익을 모르면 PER 도 모른다(2026-12-24) |
 | §4c.69 | `docs/rules/4c-financial.md` | DART 보고서는 그 회사의 회계연도로 · 다음 분기가 나온 지난 분기로 실적 점수를 주지 않는다(2026-12-24) |
 | §4c.70 | `docs/rules/4c-financial.md` | 비지배지분이 없던 기간의 지배주주 순이익은 당기순이익(2026-12-28) |
+| §4c.71 | `docs/rules/4c-financial.md` | 정기보고서는 접수되면 읽고 정정되면 다시 읽는다(2026-12-28) |
 | §4d.1 | `CLAUDE.md` | 재시작 reconciliation |
 | §4d.2 | `CLAUDE.md` | 매도 체결 확인 |
 | §4d.2-1 | `CLAUDE.md` | 불변식 |

@@ -25,6 +25,7 @@ import java.net.URI;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -38,8 +39,9 @@ import java.util.stream.Collectors;
  * DART 정기보고서에서 지배주주 순이익·지배지분 자본을 받아 {@code dart_controlling_financial} 에 쌓는다(2026-09-30).
  * 수집기({@code StockFinancialDataCollector})가 이 표로 PER·PBR·ROE 를 지배주주 기준으로 만든다 — {@link ControllingEarnings}.
  *
- * <p><b>호출 예산</b>: 종목당 "최신 분·반기 보고서 + 직전 사업보고서" 두 건이면 TTM 이 나온다. 이미 받은 보고서는 다시 받지
- * 않고(정기보고서는 한 번 나오면 그대로다), 제출 기한이 지난 보고서만 조회한다. 연결 자료가 없으면(013) 별도로 한 번 더.
+ * <p><b>호출 예산</b>: 종목당 "최신 분·반기 보고서 + 직전 사업보고서" 두 건이면 TTM 이 나온다. 제출 기한이 지난 보고서와
+ * <b>공시 목록이 '접수됐다'고 말하는 보고서</b>만 조회한다(2026-12-28, §4c.71) — 기한 전에 낸 사업보고서는 그날 읽고, 이미 받은 보고서는
+ * 정정됐을 때만 다시 읽는다({@link #recentFilings}·{@link #rereadAmended}). 연결 자료가 없으면(013) 별도로 한 번 더.
  * DART 일일 한도(보통 2만 건)를 다른 기능과 나눠 쓰므로 회차당 {@link #MAX_CALLS_PER_RUN} 에서 멈추고 다음 회차가 잇는다.
  *
  * <p><b>분기 채우기(2026-11-05)</b>: KIS 분기 손익은 연결재무제표 회사만 이어서 준다 — 나머지 약 490종목은 매출·영업이익·순이익을
@@ -61,6 +63,14 @@ public class DartControllingFinancialService {
     static final String BASE_URL = "https://opendart.fss.or.kr/api/fnlttSinglAcntAll.json";
     /** 기업개황 — 결산월(acc_mt). 보고서를 그 회사의 회계연도로 이어 붙이는 데 쓴다. */
     static final String COMPANY_URL = "https://opendart.fss.or.kr/api/company.json";
+    /** 공시 목록 — 새로 접수되거나 정정된 정기보고서를 찾는다(§4c.71). */
+    static final String LIST_URL = "https://opendart.fss.or.kr/api/list.json";
+    /** 며칠 전 접수분까지 훑나 — 서버가 꺼져 있던 기간까지 덮는다. 회사를 지정하지 않은 조회는 3개월까지다. */
+    static final int FILING_LOOKBACK_DAYS = 45;
+    /** 시장마다 읽는 최대 쪽수(쪽당 100건) — 분기보고서가 몰리는 날에도 약 20쪽이다. */
+    static final int FILING_MAX_PAGES = 60;
+    /** 접수 뒤 며칠까지 다시 묻나 — DART 가 정정분을 재무제표 API 에 싣지 않으면 그만 묻는다. */
+    static final int FILING_REREAD_DAYS = 2;
     static final int CANDIDATE_COUNT = 4;
     /** 최신 보고서를 찾으려 종목당 한 회차에 거슬러 올라가는 최대 보고서 수. */
     static final int MAX_LATEST_FETCHES_PER_STOCK = 2;
@@ -218,6 +228,7 @@ public class DartControllingFinancialService {
         for (Object[] row : stockFinancialDataRepository.findLatestMarketCaps()) {
             run.marketCaps.put((String) row[0], (java.math.BigDecimal) row[1]);
         }
+        Map<String, List<PeriodicFilings.Filing>> filings = recentFilings(run);
         for (String code : new LinkedHashSet<>(stockFinancialDataRepository.findAllStockCodes())) {
             if (run.abortReason != null) break;
             if (run.calls >= MAX_CALLS_PER_RUN) {
@@ -241,7 +252,11 @@ public class DartControllingFinancialService {
             int month = cycleMonth == null ? 12 : cycleMonth;
             Map<ReportKey, DartControllingFinancial> reports = new HashMap<>();
             for (DartControllingFinancial row : rows) reports.put(row.key(month), row);
-            collectStock(run, code, corpCode, reports, ControllingEarnings.candidates(today, CANDIDATE_COUNT, month));
+            // 공시 목록이 말하는 새 접수 — 기한 전에 낸 보고서는 후보 맨 앞에, 정정된 보고서는 다시 읽는다(§4c.71)
+            Map<ReportKey, LocalDate> filed = cycleMonth == null ? Map.of()
+                    : PeriodicFilings.latestByReport(filings.getOrDefault(code, List.of()), month);
+            collectStock(run, code, corpCode, reports,
+                    PeriodicFilings.withFiledEarly(ControllingEarnings.candidates(today, CANDIDATE_COUNT, month), filed), filed);
 
             // ★ KIS 가 분기를 주지 않는 종목은 DART 로 채운다.
             //   전 종목 채우기(2026-11-16, 기본 켬)면 KIS 분기가 다 있어도 채운다 — KIS 재무 API 가 끝나 새 분기가 안 들어온다
@@ -249,7 +264,7 @@ public class DartControllingFinancialService {
             List<StockQuarterlyFinancial> stockQuarters = quarters.getOrDefault(code, List.of());
             if (run.abortReason == null && cycleMonth != null
                     && (fillAll || DartQuarterly.needsFill(stockQuarters, fillKeys, today))) {
-                fillQuarters(run, code, corpCode, reports, fillKeys, stockQuarters);
+                fillQuarters(run, code, corpCode, reports, PeriodicFilings.withFiledEarly(fillKeys, filed), stockQuarters, filed);
             }
         }
 
@@ -264,6 +279,8 @@ public class DartControllingFinancialService {
                     run.abortReason == null ? "완료" : "예산 소진(다음 회차가 잇는다)",
                     s.stocks(), s.calls(), s.ok(), s.noData(), s.failed(), s.skippedNoCorp());
         }
+        log.info("[DART 분기] 최근 {}일 접수된 정기보고서 {}건 — 기한 전에 읽은 것 {} · 정정돼 다시 읽은 것 {}(값이 바뀐 것 {})",
+                FILING_LOOKBACK_DAYS, run.filings, run.filedEarly, run.reread, run.amended);
         log.info("[DART 분기] 채운 종목 {} · 분기 행 저장 {} · 지운 행 {} · 받은 보고서 {}건 중 매출 없음 {} · 영업이익 없음 {} · 이름으로 찾음 {} · 단위 의심 {}",
                 run.fillStocks, run.quarterRows, run.quarterRowsRemoved, run.statements, run.noRevenue, run.noOperatingProfit, run.byName, run.badScale);
         log.info("[DART 분기] 나중 보고서 기준 {} — 3개월 칸을 다시 받은 보고서 {}(값 있음 {} · 그사이 누적이 바뀌어 붙이지 않음 {} · 보고서 없음 {}) · "
@@ -276,28 +293,35 @@ public class DartControllingFinancialService {
     }
 
     /**
-     * 보고서 {@link DartQuarterly#REPORTS_TO_KEEP} 건을 최신부터 받고 개별 분기를 저장한다. 이미 읽은 보고서는 다시 받지 않는다.
+     * 보고서 {@link DartQuarterly#REPORTS_TO_KEEP} 건을 최신부터 받고 개별 분기를 저장한다. 이미 읽은 보고서는 정정됐을 때만 다시 받는다.
      * 없는 보고서를 만나면 멈춘다 — 그보다 옛 보고서도 없고(상장 전), 연속 분기가 끊겨 어차피 못 쓴다. 단위가 틀린 보고서는 그것만 건너뛴다.
      */
     private void fillQuarters(Run run, String code, String corpCode, Map<ReportKey, DartControllingFinancial> reports,
-                              List<ReportKey> keys, List<StockQuarterlyFinancial> existing) {
+                              List<ReportKey> keys, List<StockQuarterlyFinancial> existing, Map<ReportKey, LocalDate> filed) {
         run.fillStocks++;
         for (ReportKey key : keys) {
             DartControllingFinancial row = reports.get(key);
             boolean ok = row != null && DartControllingFinancial.STATUS_OK.equals(row.getStatus());
+            // 기한 전에 접수된 보고서가 재무제표 API 에 아직 없는 것은 '그보다 옛 보고서도 없다'는 뜻이 아니다 — 멈추지 않는다
+            boolean early = key.dueDate().isAfter(run.today);
             if (ok && row.isIncomeParsed()) {
+                if (newerFiling(row, filed.get(key), run.today)) {
+                    Outcome reread = rereadAmended(run, code, corpCode, key, row);
+                    if (reread == Outcome.ABORT || reread == Outcome.FAILED) break;
+                    continue;
+                }
                 if (row.isQuarterParsed() || !DartQuarterly.hasThreeMonthColumn(key.code())) continue;
                 // V77 이전에 받은 반기·3분기 보고서 — 3개월 칸만 한 번 더 받는다. 못 받으면 이 종목은 다음 회차에(있던 금액은 그대로)
                 Outcome refetched = refetchThreeMonth(run, corpCode, key, row);
                 if (refetched == Outcome.ABORT || refetched == Outcome.FAILED) break;
                 continue;
             }
-            if (row != null && !ok && !retryDue(row, run.today)) {
-                if (DartControllingFinancial.STATUS_BAD_SCALE.equals(row.getStatus())) continue;
+            if (row != null && !ok && !retryDue(row, run.today) && !newerFiling(row, filed.get(key), run.today)) {
+                if (early || DartControllingFinancial.STATUS_BAD_SCALE.equals(row.getStatus())) continue;
                 break;
             }
             Outcome out = fetchAndStore(run, code, corpCode, key, preferredFsDiv(reports, key), row, reports);
-            if (out == Outcome.UNUSABLE) continue;
+            if (out == Outcome.UNUSABLE || (early && out == Outcome.NO_DATA)) continue;
             if (out != Outcome.OK) break;
         }
         saveQuarters(run, code, reports, existing);
@@ -459,7 +483,7 @@ public class DartControllingFinancialService {
     }
 
     private void collectStock(Run run, String code, String corpCode, Map<ReportKey, DartControllingFinancial> stored,
-                              List<ReportKey> candidates) {
+                              List<ReportKey> candidates, Map<ReportKey, LocalDate> filed) {
         ReportKey latest = null;
         int fetches = 0;
         for (ReportKey key : candidates) {
@@ -468,7 +492,7 @@ public class DartControllingFinancialService {
                 latest = key;
                 break;
             }
-            if (row != null && !retryDue(row, run.today)) continue;
+            if (row != null && !retryDue(row, run.today) && !newerFiling(row, filed.get(key), run.today)) continue;
             if (fetches++ >= MAX_LATEST_FETCHES_PER_STOCK) return;
             Outcome out = fetchAndStore(run, code, corpCode, key, preferredFsDiv(stored, key), row, stored);
             if (out == Outcome.OK) {
@@ -490,6 +514,100 @@ public class DartControllingFinancialService {
         return (DartControllingFinancial.STATUS_NO_DATA.equals(row.getStatus())
                         || DartControllingFinancial.STATUS_BAD_SCALE.equals(row.getStatus()))
                 && !row.getCollectedAt().toLocalDate().plusDays(NO_DATA_RETRY_DAYS).isAfter(today);
+    }
+
+    /**
+     * 저장된 행이 그 접수분을 읽은 것이 아닌가 — 접수일이 저장된 접수일보다 뒤고, 접수 뒤 며칠({@value #FILING_REREAD_DAYS}일)이 지나도록 물어본
+     * 적이 없을 때만. 재무제표 API 에 정정분이 실리지 않는 회사를 목록에 남아 있는 동안 매일 묻지 않는다. 같은 날 두 번 묻지 않는다.
+     * 외화 재무제표는 바뀌지 않는다.
+     */
+    static boolean newerFiling(DartControllingFinancial row, LocalDate receivedOn, LocalDate today) {
+        if (receivedOn == null || DartControllingFinancial.STATUS_NON_KRW.equals(row.getStatus())) return false;
+        if (row.getFiledOn() != null && !row.getFiledOn().isBefore(receivedOn)) return false;
+        LocalDate asked = row.getCollectedAt().toLocalDate();
+        return asked.isBefore(today) && !asked.isAfter(receivedOn.plusDays(FILING_REREAD_DAYS));
+    }
+
+    /**
+     * 최근 접수된 정기보고서 — 종목코드별(2026-12-28, §4c.71). 유가증권·코스닥만 따로 묻는다(비상장 법인의 보고서가 훨씬 많다).
+     * 못 읽으면 읽은 데까지 — 그 보고서들은 종전처럼 기한이 지난 뒤에 읽고, 목록은 45일을 덮으므로 다음 회차가 잇는다.
+     */
+    private Map<String, List<PeriodicFilings.Filing>> recentFilings(Run run) {
+        Map<String, List<PeriodicFilings.Filing>> byStock = new HashMap<>();
+        for (String market : List.of("Y", "K")) {
+            for (int page = 1; page <= FILING_MAX_PAGES; page++) {
+                JsonNode root = request(run, UriComponentsBuilder.fromUriString(LIST_URL)
+                        .queryParam("crtfc_key", dartApiKey)
+                        .queryParam("bgn_de", run.today.minusDays(FILING_LOOKBACK_DAYS).format(DateTimeFormatter.BASIC_ISO_DATE))
+                        .queryParam("end_de", run.today.format(DateTimeFormatter.BASIC_ISO_DATE))
+                        .queryParam("pblntf_ty", "A").queryParam("corp_cls", market)
+                        .queryParam("page_no", page).queryParam("page_count", 100).build().toUri());
+                String status = root == null ? "응답 없음" : root.path("status").asText();
+                if ("013".equals(status)) break;   // 접수가 없다
+                if (!"000".equals(status)) {
+                    log.warn("[DART 분기] 새로 접수된 정기보고서 목록을 받지 못했다({} {}쪽: {}) — 못 읽은 보고서는 기한이 지난 뒤에 읽는다",
+                            market, page, status);
+                    break;
+                }
+                for (PeriodicFilings.Filing f : PeriodicFilings.parse(root.path("list"))) {
+                    byStock.computeIfAbsent(f.stockCode(), k -> new ArrayList<>()).add(f);
+                    run.filings++;
+                }
+                if (page >= root.path("total_page").asInt(1)) break;
+            }
+        }
+        return byStock;
+    }
+
+    /**
+     * 정정된 보고서를 다시 읽어 값을 바꾼다 — 저장된 구분(연결/별도)으로 한 번 묻는다. 정정분을 쓸 수 없으면(없음·외화·단위 이상) <b>있던 값을
+     * 그대로 두고</b> 물어본 시각만 적는다. 네트워크 실패는 시각도 적지 않는다(다음 회차에 다시).
+     */
+    private Outcome rereadAmended(Run run, String code, String corpCode, ReportKey key, DartControllingFinancial row) {
+        if (run.calls >= MAX_CALLS_PER_RUN) {
+            run.abortReason = "CALL_BUDGET";
+            return Outcome.ABORT;
+        }
+        JsonNode root = call(run, corpCode, key, row.getFsDiv());
+        if (root == null) {
+            if (run.abortReason != null) return Outcome.ABORT;
+            run.failed++;
+            return Outcome.FAILED;
+        }
+        String status = root.path("status").asText();
+        if (!"000".equals(status) && !"013".equals(status)) {
+            run.abortReason = "DART status " + status + " " + root.path("message").asText();
+            return Outcome.ABORT;
+        }
+        run.reread++;
+        JsonNode list = root.path("list");
+        boolean usable = "000".equals(status) && ControllingEarnings.foreignCurrency(list) == null
+                && !DartQuarterly.scaleSuspect(ControllingEarnings.parse(list, key.code(), "CFS".equals(row.getFsDiv())).totalEquity(),
+                        run.marketCaps.get(code));
+        if (usable) {
+            List<java.math.BigDecimal> before = figuresOf(row);
+            applyReport(run, row, code, key, row.getFsDiv(), list);
+            List<java.math.BigDecimal> after = figuresOf(row);
+            if (!sameAll(before, after)) {
+                run.amended++;
+                if (run.rereadSamples++ < MISSING_ACCOUNT_SAMPLES) {
+                    log.info("[DART 분기] {} {}/{} 정정 — [매출, 영업이익, 순이익, 지배주주 순이익, 지배지분 자본] {} → {}",
+                            code, key.bsnsYear(), key.code().code, before, after);
+                }
+            }
+        }
+        row.setCollectedAt(LocalDateTime.now(clock));
+        repository.save(row);
+        return Outcome.OK;
+    }
+
+    private static List<java.math.BigDecimal> figuresOf(DartControllingFinancial r) {
+        return java.util.Arrays.asList(r.getRevenue(), r.getOperatingProfit(), r.getTotalNetIncome(), r.getCtrlNetIncome(), r.getCtrlEquity());
+    }
+
+    private static boolean sameAll(List<java.math.BigDecimal> a, List<java.math.BigDecimal> b) {
+        for (int i = 0; i < a.size(); i++) if (!same(a.get(i), b.get(i))) return false;
+        return true;
     }
 
     private Outcome fetchAndStore(Run run, String code, String corpCode, ReportKey key, String preferredFs,
@@ -523,34 +641,14 @@ public class DartControllingFinancialService {
                     run.badScale++;
                     return Outcome.UNUSABLE;
                 }
-                ControllingEarnings.Statement statement = ControllingEarnings.parseStatement(root.path("list"), key.code());
-                tallyStatement(run, code, key, root.path("list"), statement);
                 DartControllingFinancial row = existing != null ? existing : new DartControllingFinancial();
                 row.setStockCode(code);
                 row.setCorpCode(corpCode);
                 row.setBsnsYear(key.bsnsYear());
                 row.setReprtCode(key.code().code);
-                row.setFsDiv(fs);
-                row.setStatus(DartControllingFinancial.STATUS_OK);
-                row.setFiledOn(f.filedOn());
-                row.setCtrlNetIncome(f.ctrlNetIncome());
-                row.setCtrlNetIncomePrev(f.ctrlNetIncomePrev());
-                row.setTotalNetIncome(f.totalNetIncome());
-                row.setCtrlEquity(f.ctrlEquity());
-                row.setTotalEquity(f.totalEquity());
-                row.setRevenue(statement.revenue());
-                row.setOperatingProfit(statement.operatingProfit());
-                row.setTotalAssets(statement.totalAssets());
-                row.setTotalLiabilities(statement.totalLiabilities());
-                row.setRevenuePrev(statement.revenuePrev());
-                row.setOperatingProfitPrev(statement.operatingProfitPrev());
-                row.setTotalNetIncomePrev(statement.netIncomePrev());
-                row.setRevenueQ(statement.revenueQuarter());
-                row.setOperatingProfitQ(statement.operatingProfitQuarter());
-                row.setTotalNetIncomeQ(statement.netIncomeQuarter());
-                row.setQuarterParsed(true);
-                row.setIncomeParsed(true);
+                applyReport(run, row, code, key, fs, root.path("list"));
                 row.setCollectedAt(LocalDateTime.now(clock));
+                if (key.dueDate().isAfter(run.today)) run.filedEarly++;
                 stored.put(key, repository.save(row));
                 run.ok++;
                 return Outcome.OK;
@@ -564,6 +662,33 @@ public class DartControllingFinancialService {
         saveWithoutFigures(code, corpCode, key, null, DartControllingFinancial.STATUS_NO_DATA, existing, stored);
         run.noData++;
         return Outcome.NO_DATA;
+    }
+
+    /** 정상 응답의 값을 행에 적는다 — 처음 받을 때와 정정분을 다시 읽을 때가 같은 규칙이다. */
+    private void applyReport(Run run, DartControllingFinancial row, String code, ReportKey key, String fs, JsonNode list) {
+        Figures f = ControllingEarnings.parse(list, key.code(), "CFS".equals(fs));
+        ControllingEarnings.Statement statement = ControllingEarnings.parseStatement(list, key.code());
+        tallyStatement(run, code, key, list, statement);
+        row.setFsDiv(fs);
+        row.setStatus(DartControllingFinancial.STATUS_OK);
+        row.setFiledOn(f.filedOn());
+        row.setCtrlNetIncome(f.ctrlNetIncome());
+        row.setCtrlNetIncomePrev(f.ctrlNetIncomePrev());
+        row.setTotalNetIncome(f.totalNetIncome());
+        row.setCtrlEquity(f.ctrlEquity());
+        row.setTotalEquity(f.totalEquity());
+        row.setRevenue(statement.revenue());
+        row.setOperatingProfit(statement.operatingProfit());
+        row.setTotalAssets(statement.totalAssets());
+        row.setTotalLiabilities(statement.totalLiabilities());
+        row.setRevenuePrev(statement.revenuePrev());
+        row.setOperatingProfitPrev(statement.operatingProfitPrev());
+        row.setTotalNetIncomePrev(statement.netIncomePrev());
+        row.setRevenueQ(statement.revenueQuarter());
+        row.setOperatingProfitQ(statement.operatingProfitQuarter());
+        row.setTotalNetIncomeQ(statement.netIncomeQuarter());
+        row.setQuarterParsed(true);
+        row.setIncomeParsed(true);
     }
 
     /** 금액 없는 행 — 데이터 없음(재조회 판단용)·원화가 아닌 재무제표. */
@@ -643,6 +768,11 @@ public class DartControllingFinancialService {
 
     private JsonNode get(Run run, URI uri) {
         run.calls++;
+        return request(run, uri);
+    }
+
+    /** DART 한 번 부르기 — {@code calls} 에 세지 않는다(보고서 예산이 아닌 접수 목록 몇 쪽). */
+    private JsonNode request(Run run, URI uri) {
         try {
             if (callIntervalMillis > 0) Thread.sleep(callIntervalMillis);
             String body = SecretRedaction.redactingErrors(
@@ -664,6 +794,7 @@ public class DartControllingFinancialService {
         int fillStocks, quarterRows, quarterRowsRemoved, statements, noRevenue, noOperatingProfit, byName, missingSamples, badScale;
         int threeMonthRefetched, threeMonthFilled, threeMonthAmended, threeMonthMissing, amendedSamples;
         int basisStocks, basisChanged, basisAdded, basisRemoved;
+        int filings, filedEarly, reread, amended, rereadSamples;
         final Map<String, java.math.BigDecimal> marketCaps = new HashMap<>();
         String abortReason;
 
