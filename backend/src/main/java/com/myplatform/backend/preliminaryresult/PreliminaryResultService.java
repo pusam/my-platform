@@ -315,7 +315,7 @@ public class PreliminaryResultService {
     }
 
     /**
-     * @param received 답을 받았는가 — false 면 네트워크 실패(다음 회차에 다시)
+     * @param received 답을 받았는가 — false 면 네트워크 실패나 이 공시의 오류(다음 회차에 다시)
      * @param html     원문 — 받았는데 null 이면 DART 가 파일이 없다고 했다
      * @param stop     이 회차를 그만둘 이유(한도 초과·키 오류·점검) — 없으면 null
      */
@@ -333,6 +333,7 @@ public class PreliminaryResultService {
             if (!status.find()) return new Fetched(false, null, null);
             return switch (status.group(1)) {
                 case "013", "014" -> new Fetched(true, null, null);
+                case "100", "900" -> new Fetched(false, null, null);   // 이 공시 하나의 오류일 수 있다 — 뒤의 공시를 읽는다(연달아면 멈춘다)
                 default -> new Fetched(true, null, "DART 응답 " + status.group(1));
             };
         } catch (InterruptedException e) {

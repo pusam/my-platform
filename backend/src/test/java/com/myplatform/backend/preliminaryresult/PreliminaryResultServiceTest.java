@@ -317,6 +317,27 @@ class PreliminaryResultServiceTest {
     }
 
     @Test
+    @DisplayName("재현: 공시 하나에 DART 가 '부적절한 값'(100)·'정의되지 않은 오류'(900)를 주면 그 공시만 건너뛴다 — 매 회차 거기서 멈추면 뒤의 공시를 영영 못 읽는다")
+    void anErrorAboutOneFilingDoesNotStopTheRun() {
+        listed(filing("20270108800003", CONSOLIDATED), filing("20270108800002", CONSOLIDATED), filing("20270108800001", CONSOLIDATED));
+        answers("20270108800003", error("900"));
+        answers("20270108800002", error("100"));
+        answers("20270108800001", zip(form("억원", "200", "1,200", "1,000")));
+
+        service().readNew();
+
+        assertThat(saved).extracting(PreliminaryResult::getRceptNo).containsExactly("20270108800001");
+
+        // 모든 공시가 그러면 DART 쪽 장애다 — 연달아 열 번이면 그만둔다
+        saved.clear();
+        listed(IntStream.range(0, 40).mapToObj(i -> filing(String.format("202701088%05d", i), CONSOLIDATED)).toArray(EarningsDisclosure[]::new));
+        when(restTemplate.getForObject(any(URI.class), eq(byte[].class))).thenReturn(error("900"));
+        service().readNew();
+        verify(restTemplate, times(3 + PreliminaryResultService.FAILURE_TRIP)).getForObject(any(URI.class), eq(byte[].class));
+        assertThat(saved).isEmpty();
+    }
+
+    @Test
     @DisplayName("갓 접수돼 원본 파일이 아직 없는 공시가 이어져도 멈추지 않는다 — 그 뒤의 공시를 읽는다")
     void freshFilingsWithoutAFileDoNotStopTheRun() {
         List<EarningsDisclosure> rows = new ArrayList<>(IntStream.range(0, 15)
