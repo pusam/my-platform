@@ -290,6 +290,7 @@ export default {
   .leaders-item .c-cap,
   .leaders-item .c-value,
   .leaders-item .c-per { text-align: left; }
+  .leaders-item .c-per { white-space: normal; }   /* 순매수 칸에 '(19일치)'가 붙으면 자리가 모자라 글자가 겹쳤다 */
   .leaders-item .c-num::before {
     content: attr(data-label) ' ';
     color: var(--text-muted, #8a95a3);

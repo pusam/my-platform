@@ -93,7 +93,7 @@
                 <b :class="direction(s.averageChangeRate)">{{ signedPercentOrDash(s.averageChangeRate) }}</b>
               </div>
               <button v-if="s.leadingStockCode" type="button" class="ti-stock" @click="$router.push(`/stock/${s.leadingStockCode}`)">
-                가장 많이 오른 종목 <span>{{ s.leadingStockName }}</span>
+                등락률이 가장 높은 종목 <span>{{ s.leadingStockName }}</span>
                 <span :class="direction(s.leadingStockChange)">{{ signedPercentOrDash(s.leadingStockChange) }}</span>
               </button>
             </div>
@@ -138,15 +138,18 @@ const sectorColumns = computed(() => [
   { key: 'bottom', title: '하위', rows: sectors.data?.bottomSectors ?? [] }
 ])
 
-/** 한 칸을 읽는다 — 실패는 그 칸만 실패로 둔다. 받았으면 true. */
+/** 한 칸을 읽는다 — 실패는 그 칸만 실패로 둔다. 받았으면 true. 다시 물은 뒤 늦게 온 앞의 답은 버린다. */
 const load = async (target, request, usable = (d) => d != null) => {
+  const turn = target.turn = (target.turn || 0) + 1
   try {
     const { data } = await request()
+    if (turn !== target.turn) return false
     if (!data?.success || !usable(data.data)) throw new Error('응답이 비었다')
     target.data = data.data
     target.state = 'ready'
     return true
   } catch (error) {
+    if (turn !== target.turn) return false
     console.error('트레이딩 지표 조회 실패:', error)
     target.data = null
     target.state = 'failed'

@@ -113,6 +113,18 @@ describe('이 종목', () => {
     await flushPromises()
     expect(api.detectDivergenceByStock).toHaveBeenLastCalledWith('105630', 60)
   })
+
+  it('재현: 기간을 바꾼 뒤 늦게 온 앞 기간의 답은 버린다 — 60거래일을 골랐는데 40거래일 글이 남았다', async () => {
+    let answerFirst
+    api.detectDivergenceByStock.mockImplementationOnce(() => new Promise(r => { answerFirst = r }))
+    const w = await mountTab()
+    api.detectDivergenceByStock.mockResolvedValue(ok(divergence({ interpretation: '최근 60거래일 안에서는 다이버전스가 없습니다.' })))
+    await w.find('[data-test="divergence"] select').setValue(60)
+    await flushPromises()
+    answerFirst(ok(divergence()))
+    await flushPromises()
+    expect(w.find('[data-test="divergence"]').text()).toMatch(/최근 60거래일 안에서는/)
+  })
 })
 
 describe('판단은 결론 카드 하나', () => {
@@ -152,13 +164,14 @@ describe('미국 지수 · 섹터', () => {
     expect(text).not.toMatch(/\+|%|NaN|undefined/)
   })
 
-  it('하락장의 상위 섹터도 부호대로 — 가장 많이 오른 종목은 눌러서 볼 수 있다', async () => {
-    api.getLeadingSectors.mockResolvedValue(ok(sectors({ topSectors: [sector('반도체', -0.85)] })))
+  it("하락장의 상위 섹터도 부호대로 — 섹터가 다 내린 날 '가장 많이 오른 종목 -1.30%' 라고 하지 않는다. 종목은 눌러서 볼 수 있다", async () => {
+    api.getLeadingSectors.mockResolvedValue(ok(sectors({ topSectors: [sector('반도체', -0.85, { leadingStockChange: -0.3 })] })))
     const w = await mountTab()
     const top = w.find('[data-test="sector-top"]')
     expect(top.text()).toMatch(/반도체\s*-0\.85%/)
     expect(top.find('.ti-down').exists()).toBe(true)
-    expect(top.text()).not.toMatch(/대장주/)
+    expect(top.text()).not.toMatch(/대장주|가장 많이 오른/)
+    expect(top.text()).toMatch(/등락률이 가장 높은 종목\s*SK하이닉스\s*-0\.30%/)
     await top.find('button').trigger('click')
     expect(push).toHaveBeenCalledWith('/stock/000660')
   })

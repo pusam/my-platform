@@ -149,7 +149,7 @@ export default {
 /* 칸이 하나 더 붙으면(거래되는 종목만) 폰에서 표가 상자 밖으로 나간다 */
 @media (max-width: 480px) {
   .list-perf th,
-  .list-perf td { padding-left: 2px; padding-right: 2px; }
+  .list-perf td { padding-left: 2px; padding-right: 2px; font-size: 0.72rem; letter-spacing: 0; }
   .list-perf th:first-child { padding-left: 0; }
 }
 
