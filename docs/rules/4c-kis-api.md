@@ -11,6 +11,8 @@
 
 #### §4c.14
 
+추가(2026-12-28): **하루 거래대금은 KIS 가 준다** — 현재가(`FHKST01010100`)의 `acml_tr_pbmn`, 분봉(`FHKST03010200`)의 `output1.acml_tr_pbmn`·`acml_vol`(공식 샘플의 응답 항목 목록으로 확인). 그 전 코드는 '직접 제공하지 않는다'며 현재가 × 거래량으로 만들었다(12/28 장중 `stock_price` 3,603행이 전부 그 곱과 같았다). 섹터 5분·30분 거래대금은 두 시점의 차라, 거래가 아니라 가격이 움직인 만큼으로 채워졌다. 지금은 `util/DayTradedValue.measuredOrEstimate` — 실측을 쓰고, 없거나 단위가 다르면(거래대금 ÷ 거래량이 현재가의 20배 밖) 곱으로 돌아간다. 추천 산식은 거래대금을 읽지 않는다(표본 경계 아님). 회귀 `StockPriceTradedValueTest`.
+
 - **KIS 분봉 API(FHKST03010200)는 `FID_ETC_CLS_CODE` 를 빈값이라도 반드시 보낸다(2026-09-02)**: 빠지면 HTTP 200 + rt_cd≠0 `INPUT FIELD NOT FOUND [FID_ETC_CLS_CODE]` 로 답한다 — 예외가 아니라서 VWAP(`VwapService`)는 WARN 5줄/일로만 새고, 같은 메서드를 쓰는 종목상세 '1일' 탭(`IntradayChartService`)은 `isKisError` 에서 끊겨 **로그 없이** 빈 차트가 됐다. 컨테이너 재생성(9/1) 이후 로그만 남아 "9/1 부터"로 보였을 뿐 언제부터였는지는 모른다. URL 은 `KoreaInvestmentService.buildMinuteChartUrl` 단일 출처(순수 함수, `KoreaInvestmentMinuteChartUrlTest` 가 공식 샘플 5개 파라미터를 고정). ⚠ 재무 API tr_id 건과 같은 부류 — **KIS 는 틀린 요청에도 200 을 준다.** 새 KIS 호출을 붙일 땐 공식 샘플(`koreainvestment/open-trading-api`)의 파라미터 목록을 그대로 옮기고, `rt_cd≠0` 을 조용히 삼키는 소비자가 없는지 볼 것.
 
 #### §4c.15
