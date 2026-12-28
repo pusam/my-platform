@@ -39,7 +39,7 @@ class RecentQuarterResultServiceTest {
     private final PreliminaryResultService preliminary = mock(PreliminaryResultService.class);
 
     private RecentQuarterResultService service(LocalDate today) {
-        return new RecentQuarterResultService(repository, companies, preliminary, Clock.fixed(today.atTime(12, 0).atZone(KST).toInstant(), KST));
+        return new RecentQuarterResultService(repository, companies, preliminary, new MarketCalendarService(), Clock.fixed(today.atTime(12, 0).atZone(KST).toInstant(), KST));
     }
 
     private RecentQuarterResultService service() {
@@ -257,7 +257,7 @@ class RecentQuarterResultServiceTest {
         assertThat(own.nextResultAround()).as("목요일에 냈으니 올해도 그 주 목요일").isEqualTo(LocalDate.of(2027, 1, 7));
         assertThat(own.nextResultOn()).as("회사가 말한 날짜가 아니다").isNull();
         assertThat(service().historyOf("005930").latest().nextResultYearAgoOn()).isEqualTo(samsung);
-        verify(preliminary, times(2)).firstAnnouncedOf(List.of("005930"), LocalDate.of(2025, 7, 28), LocalDate.of(2026, 4, 28));
+        verify(preliminary, times(2)).firstAnnouncedOf(List.of("005930"), LocalDate.of(2025, 7, 28), LocalDate.of(2026, 12, 28));
 
         assertThat(service(LocalDate.of(2027, 1, 7)).of(List.of("005930")).byCode().get("005930").nextResultYearAgoOn()).isEqualTo(samsung);
         assertThat(service(LocalDate.of(2027, 1, 8)).of(List.of("005930")).byCode().get("005930")).satisfies(q -> {
@@ -282,6 +282,40 @@ class RecentQuarterResultServiceTest {
         assertThat(own.nextResultOn()).isEqualTo(LocalDate.of(2027, 1, 22));
         assertThat(own.nextResultAround()).isNull();
         assertThat(own.nextResultYearAgoOn()).isNull();
+    }
+
+    @Test
+    @DisplayName("재현: 실적이 이미 나왔으면(작년을 다시 적어 우리가 숫자를 못 쓰거나 별도 기준이어도) '2/11쯤'이라 하지 않는다 — 회사가 따로 말한 날짜는 그대로")
+    void noEstimateOnceTheResultIsOut() {
+        stored(row("005930", LocalDate.of(2025, 9, 30), "90", "80"), row("005930", SEP, "130", "100"));
+        when(preliminary.firstAnnouncedOf(anyCollection(), any(), any())).thenReturn(Map.of("005930",
+                Map.of(YearMonth.of(2025, 12), LocalDate.of(2026, 2, 12), YearMonth.of(2026, 12), LocalDate.of(2027, 2, 4))));
+        LocalDate day = LocalDate.of(2027, 2, 5);
+
+        assertThat(service(day).of(List.of("005930")).byCode().get("005930")).satisfies(q -> {
+            assertThat(q.periodEnd()).isEqualTo(SEP);
+            assertThat(q.nextResultAround()).isNull();
+            assertThat(q.nextResultYearAgoOn()).isNull();
+        });
+        assertThat(service(day).historyOf("005930").latest().nextResultAround()).isNull();
+
+        when(preliminary.upcomingOf(anyCollection())).thenReturn(Map.of("005930", PreliminaryResult.builder().stockCode("005930")
+                .status(PreliminaryResult.NOTICE).periodEnd(LocalDate.of(2026, 12, 31)).expectedOn(LocalDate.of(2027, 2, 18)).build()));
+        assertThat(service(day).of(List.of("005930")).byCode().get("005930").nextResultOn()).as("별도를 먼저 내고 연결은 2/18 에 낸다고 했다")
+                .isEqualTo(LocalDate.of(2027, 2, 18));
+    }
+
+    @Test
+    @DisplayName("재현: 52주 뒤가 휴장일이면 다음 거래일 — SK 는 1년 전 2/10 에 냈고 2027-02-09 는 설 대체공휴일이다. 그대로 두면 어느 주의 일정에도 안 든다")
+    void aClosedDayMovesToTheNextTradingDay() {
+        stored(row("034730", LocalDate.of(2025, 9, 30), "90", "80"), row("034730", SEP, "130", "100"));
+        when(preliminary.firstAnnouncedOf(anyCollection(), any(), any())).thenReturn(Map.of("034730",
+                Map.of(YearMonth.of(2025, 12), LocalDate.of(2026, 2, 10))));
+
+        for (LocalDate day : List.of(LocalDate.of(2027, 2, 1), LocalDate.of(2027, 2, 10))) {
+            assertThat(service(day).of(List.of("034730")).byCode().get("034730").nextResultAround()).as("%s", day).isEqualTo(LocalDate.of(2027, 2, 10));
+        }
+        assertThat(service(LocalDate.of(2027, 2, 11)).of(List.of("034730")).byCode().get("034730").nextResultAround()).isNull();
     }
 
     // ===== 종목 상세의 분기 실적 표(최근 다섯 분기) =====

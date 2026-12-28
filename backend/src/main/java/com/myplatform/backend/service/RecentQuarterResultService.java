@@ -45,6 +45,7 @@ public class RecentQuarterResultService {
     private final StockQuarterlyFinancialRepository repository;
     private final DartCompanyRepository companyRepository;
     private final PreliminaryResultService preliminaryResults;
+    private final MarketCalendarService marketCalendar;
     private final Clock clock;
 
     /**
@@ -52,19 +53,26 @@ public class RecentQuarterResultService {
      *
      * @param preliminaryOn 회사가 먼저 낸 잠정실적이면 그 공시일, 정기보고서 값이면 null
      * @param nextResultOn  회사가 다음 분기 실적을 내겠다고 예고한 날('결산실적공시예고') — 예고가 없거나 이미 냈으면 null
-     * @param nextResultAround    예고가 없을 때 어림한 날 — {@code nextResultYearAgoOn} 의 52주 뒤(같은 요일). 모르거나 지났으면 둘 다 null
+     * @param nextResultAround    예고가 없을 때 어림한 날 — {@code nextResultYearAgoOn} 의 52주 뒤(같은 요일, 휴장일이면 다음 거래일). 모르거나 지났거나
+     *                            이미 냈으면 둘 다 null
      * @param nextResultYearAgoOn 다음 분기와 같은 1년 전 분기의 실적이 처음 나온 날 — 어림의 근거로 같이 보인다
      */
     public record Quarter(LocalDate periodEnd, BigDecimal operatingProfitEok, BigDecimal yearAgoOperatingProfitEok,
                           BigDecimal netIncomeEok, BigDecimal yearAgoNetIncomeEok, LocalDate preliminaryOn, LocalDate nextResultOn,
                           LocalDate nextResultAround, LocalDate nextResultYearAgoOn) {
 
-        /** 다음 실적의 날짜를 붙인다 — 예고한 그 분기의 숫자가 이미 여기 있으면 지난 이야기라 보지 않는다. */
-        private Quarter expecting(PreliminaryResult notice, Map<YearMonth, LocalDate> yearAgoDays, LocalDate today) {
+        /**
+         * 다음 실적의 날짜를 붙인다 — 예고한 그 분기의 숫자가 이미 여기 있으면 지난 이야기라 보지 않는다.
+         *
+         * @param resultDays 분기마다 실적이 처음 나온 날(우리가 숫자를 쓰지 못한 공시까지) — 다음 분기가 여기 있으면 이미 나온 것이라 어림하지 않는다
+         */
+        private Quarter expecting(PreliminaryResult notice, Map<YearMonth, LocalDate> resultDays, MarketCalendarService calendar, LocalDate today) {
             boolean noticed = notice != null && (notice.getPeriodEnd() == null || notice.getPeriodEnd().isAfter(periodEnd));
-            LocalDate yearAgo = noticed || yearAgoDays == null ? null : yearAgoDays.get(YearMonth.from(periodEnd).minusMonths(9));
+            YearMonth next = YearMonth.from(periodEnd).plusMonths(3);
+            LocalDate yearAgo = noticed || resultDays == null || resultDays.containsKey(next) ? null : resultDays.get(next.minusYears(1));
             // 같은 날짜가 아니라 같은 요일로 — 1년 뒤 같은 날짜는 주말일 수 있고, 실적일은 주 단위로 돈다(2026년 삼성전자 확정 실적은 네 번 모두 목요일)
-            LocalDate around = yearAgo == null ? null : yearAgo.plusWeeks(52);
+            // 휴장일이면 그다음 거래일이다 — 2027-02-09 는 설 대체공휴일인데 SK 가 1년 전 2/10(화)에 냈다
+            LocalDate around = yearAgo == null ? null : calendar.plusTradingDays(yearAgo.plusWeeks(52).minusDays(1), 1);
             boolean ahead = around != null && !around.isBefore(today);
             return new Quarter(periodEnd, operatingProfitEok, yearAgoOperatingProfitEok, netIncomeEok, yearAgoNetIncomeEok, preliminaryOn,
                     noticed ? notice.getExpectedOn() : null, ahead ? around : null, ahead ? yearAgo : null);
@@ -104,11 +112,11 @@ public class RecentQuarterResultService {
             Map<String, Integer> fiscalMonths = fiscalMonths(codes);
             Map<String, PreliminaryResult> announced = preliminaryResults.latestOf(codes, today.minusMonths(LOOKBACK_MONTHS));
             Map<String, PreliminaryResult> notices = preliminaryResults.upcomingOf(codes);
-            Map<String, Map<YearMonth, LocalDate>> yearAgoDays = yearAgoDays(codes, today);
+            Map<String, Map<YearMonth, LocalDate>> resultDays = resultDays(codes, today);
             Map<String, Quarter> byCode = new HashMap<>();
             rows.forEach((code, own) -> {
                 Quarter q = latest(own, announced.get(code), fiscalMonths.get(code), today);
-                if (q != null) byCode.put(code, q.expecting(notices.get(code), yearAgoDays.get(code), today));
+                if (q != null) byCode.put(code, q.expecting(notices.get(code), resultDays.get(code), marketCalendar, today));
             });
             return new Quarters(true, byCode);
         } catch (Exception e) {
@@ -126,16 +134,17 @@ public class RecentQuarterResultService {
             PreliminaryResult announced = preliminaryResults.latestOf(one, today.minusMonths(LOOKBACK_MONTHS)).get(code);
             Quarter latest = latest(own, announced, fiscalMonths(one).get(code), today);
             return new History(true, latest == null ? null
-                    : latest.expecting(preliminaryResults.upcomingOf(one).get(code), yearAgoDays(one, today).get(code), today), rows(own, announced));
+                    : latest.expecting(preliminaryResults.upcomingOf(one).get(code), resultDays(one, today).get(code), marketCalendar, today),
+                    rows(own, announced));
         } catch (Exception e) {
             log.warn("[분기 실적] {} 조회 실패: {}", code, e.getMessage());
             return new History(false, null, List.of());
         }
     }
 
-    /** 다음 분기와 같은 1년 전 분기들 — 최근 분기가 묵었다고 보기 직전(200일)이어도, 방금 끝난 분기를 벌써 냈어도 든다. */
-    private Map<String, Map<YearMonth, LocalDate>> yearAgoDays(Collection<String> codes, LocalDate today) {
-        return preliminaryResults.firstAnnouncedOf(codes, today.minusMonths(17), today.minusMonths(8));
+    /** 분기마다 실적이 처음 나온 날 — 다음 분기의 1년 전(최근 분기가 묵었다고 보기 직전 200일이어도 든다)부터 방금 끝난 분기까지. */
+    private Map<String, Map<YearMonth, LocalDate>> resultDays(Collection<String> codes, LocalDate today) {
+        return preliminaryResults.firstAnnouncedOf(codes, today.minusMonths(17), today);
     }
 
     private static List<QuarterRow> rows(List<StockQuarterlyFinancial> own, PreliminaryResult announced) {
