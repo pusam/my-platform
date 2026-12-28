@@ -131,6 +131,9 @@ describe('SectionLeaders', () => {
     expect(LEADERS_LIST_BASIS).toContain('사라는 신호가 아니')
     expect(LEADERS_LIST_BASIS).toContain('검증 전')
     expect(w.text()).toContain('순위를 매긴 281종목 중 위 3개')
+    // 폰에선 머리 줄이 없다 — 하루 거래·순매수가 며칠 값인지는 아래 문장이 말한다(2026-12-28)
+    expect(w.find('.leaders-foot').text()).toContain('하루 거래는 20거래일 평균')
+    expect(w.find('.leaders-foot').text()).toContain('외국인+기관 20거래일')
   })
 
   it('갱신이 이틀 넘게 밀렸으면 기준일 옆에 "갱신 지연"', async () => {

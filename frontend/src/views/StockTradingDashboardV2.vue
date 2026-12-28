@@ -49,8 +49,8 @@
                     <span class="sig-reason">{{ sig.reason }}</span>
                   </div>
                   <div class="sig-right" v-if="sig.changeRate != null">
-                    <span :class="Number(sig.changeRate) >= 0 ? 'positive' : 'negative'">
-                      {{ Number(sig.changeRate) >= 0 ? '+' : '' }}{{ Number(sig.changeRate).toFixed(2) }}%
+                    <span :class="signClass(sig.changeRate)">
+                      {{ signedPercentOrDash(sig.changeRate) }}
                     </span>
                   </div>
                 </div>
@@ -80,8 +80,8 @@
                   <button type="button" class="wl-name wl-open" @click.stop="goToStock(item.stockCode)">{{ item.stockName }}</button>
                   <span class="wl-price" v-if="item.currentPrice">{{ Number(item.currentPrice).toLocaleString() }}</span>
                   <span class="wl-change" v-if="item.changeRate != null"
-                        :class="item.changeRate >= 0 ? 'positive' : 'negative'">
-                    {{ item.changeRate >= 0 ? '+' : '' }}{{ Number(item.changeRate).toFixed(2) }}%
+                        :class="signClass(item.changeRate)">
+                    {{ signedPercentOrDash(item.changeRate) }}
                   </span>
                   <!-- 목표 매수가 알림(선택) — 현재가가 목표가 '이하' 도달 시 텔레그램(기존 checkWatchlistAlerts 파이프). @click.stop=행 이동 방지 -->
                   <span class="wl-target" @click.stop>
@@ -201,7 +201,7 @@
                     :aria-pressed="valueTradableOnly ? 'true' : 'false'"
                     @click="toggleValueTradable">{{ valueTradableOnly ? '✓ ' : '' }}거래되는 종목만</button>
           </div>
-          <p v-if="valueTradedNote" class="value-basis">{{ valueTradedNote }}</p>
+          <p v-if="valueTradedNote" class="value-basis value-warn">{{ valueTradedNote }}</p>
           <!-- 이 목록의 지난 성적(2026-12-28) — 사실만, 판정하지 않는다 -->
           <ListPerformanceLine :performance="valuePerformance" :peer-label="valuePeerLabel" :unmeasured="valuePerformanceUnmeasured"
                                note="지금의 순위 규칙을 그날 자료에 적용해 뽑았고, 위험 공시 감점은 넣지 못했습니다." />
@@ -241,8 +241,8 @@
                 <div class="rec-price-area">
                   <span v-if="rec.currentPrice" class="rec-current-price">{{ Number(rec.currentPrice).toLocaleString('ko-KR') }}원</span>
                   <span v-if="rec.changeRate != null" class="rec-change"
-                        :class="Number(rec.changeRate) >= 0 ? 'positive' : 'negative'">
-                    {{ Number(rec.changeRate) >= 0 ? '+' : '' }}{{ Number(rec.changeRate).toFixed(2) }}%
+                        :class="signClass(rec.changeRate)">
+                    {{ signedPercentOrDash(rec.changeRate) }}
                   </span>
                 </div>
               </div>
@@ -255,6 +255,8 @@
           <!-- 크기를 고른 목록이 비면 '수집 중'이 아니다 — 그 크기에 점수를 받은 종목이 없는 것 -->
           <div v-else-if="valueMinCapEok > 0" class="empty-signal">이 크기에서 점수를 받은 종목이 없습니다<br><small>'전체'를 눌러 보세요</small></div>
           <div v-else class="empty-signal">저평가 종목 데이터 수집 중<br><small>PBR·ROE·부채비율 기반 가치주만 산정 (분기 단위 갱신)</small></div>
+          <!-- 나머지 규칙·정의는 목록 아래(2026-12-28) — 위에 다 적으니 폰 첫 화면에 종목이 하나도 안 보였다 -->
+          <p v-if="!valueTopLoading && valueTop10.length" class="value-basis value-foot">{{ valueListFoot }}</p>
         </div>
 
         <!-- ②-a2 주도주 TOP 20 (시가총액 1조 이상, 20거래일 평균 거래대금 순 — 표시 전용) -->
@@ -298,8 +300,8 @@
                 <div class="rec-price-area">
                   <span v-if="rec.currentPrice" class="rec-current-price">{{ Number(rec.currentPrice).toLocaleString('ko-KR') }}원</span>
                   <span v-if="rec.changeRate != null" class="rec-change"
-                        :class="Number(rec.changeRate) >= 0 ? 'positive' : 'negative'">
-                    {{ Number(rec.changeRate) >= 0 ? '+' : '' }}{{ Number(rec.changeRate).toFixed(2) }}%
+                        :class="signClass(rec.changeRate)">
+                    {{ signedPercentOrDash(rec.changeRate) }}
                   </span>
                 </div>
               </div>
@@ -345,8 +347,8 @@
                 <div class="rec-price-area">
                   <span v-if="rec.currentPrice" class="rec-current-price">{{ Number(rec.currentPrice).toLocaleString('ko-KR') }}원</span>
                   <span v-if="rec.changeRate != null" class="rec-change"
-                        :class="Number(rec.changeRate) >= 0 ? 'positive' : 'negative'">
-                    {{ Number(rec.changeRate) >= 0 ? '+' : '' }}{{ Number(rec.changeRate).toFixed(2) }}%
+                        :class="signClass(rec.changeRate)">
+                    {{ signedPercentOrDash(rec.changeRate) }}
                   </span>
                 </div>
               </div>
@@ -382,8 +384,8 @@
                 <div class="rec-price-area">
                   <span v-if="rec.currentPrice" class="rec-current-price">{{ Number(rec.currentPrice).toLocaleString('ko-KR') }}원</span>
                   <span v-if="rec.changeRate != null" class="rec-change"
-                        :class="Number(rec.changeRate) >= 0 ? 'positive' : 'negative'">
-                    {{ Number(rec.changeRate) >= 0 ? '+' : '' }}{{ Number(rec.changeRate).toFixed(2) }}%
+                        :class="signClass(rec.changeRate)">
+                    {{ signedPercentOrDash(rec.changeRate) }}
                   </span>
                 </div>
               </div>
@@ -419,8 +421,8 @@
                 <div class="rec-price-area">
                   <span v-if="rec.currentPrice" class="rec-current-price">{{ Number(rec.currentPrice).toLocaleString('ko-KR') }}원</span>
                   <span v-if="rec.changeRate != null" class="rec-change"
-                        :class="Number(rec.changeRate) >= 0 ? 'positive' : 'negative'">
-                    {{ Number(rec.changeRate) >= 0 ? '+' : '' }}{{ Number(rec.changeRate).toFixed(2) }}%
+                        :class="signClass(rec.changeRate)">
+                    {{ signedPercentOrDash(rec.changeRate) }}
                   </span>
                 </div>
               </div>
@@ -676,8 +678,8 @@ import {
 } from '../utils/api'
 import { botSummarySignal, investorReason, withUnifiedChange, signalCodes } from '../utils/phaseSignals'
 import {
-  topNetSum, supplyBasisLabel, supplyTotalNote, consecutiveThroughLabel, VALUE_LIST_BASIS, valueMultiplesLine,
-  VALUE_SIZE_CHOICES, normalizeValueSize, valueTradedLine, isThinTraded
+  topNetSum, supplyBasisLabel, supplyTotalNote, consecutiveThroughLabel, VALUE_LIST_BASIS, VALUE_LIST_RULES, valueMultiplesLine,
+  VALUE_SIZE_CHOICES, normalizeValueSize, valueTradedLine, isThinTraded, signClass, signedPercentOrDash
 } from '../utils/marketDataLabels'
 
 /** 발굴 심화 화면 키 — 이 값이 ?sub= 로 오면 심화(종합판단 등)로, 그 밖엔 목록(💎저평가·👑주도주)으로 연다. */
@@ -1009,20 +1011,24 @@ export default {
     showValueTradable() {
       return this.valueTraded.floor != null || !this.valueTraded.basisDate
     },
-    // 하루 거래대금이 무엇인지와, 이 목록에서 몇 종목이 하한에 못 미치는지(2026-12-28). 아직 재지 않았으면 만들지 않는다.
+    // 이 목록에서 몇 종목이 하루 거래대금 하한에 못 미치는지(2026-12-28) — 목록 위 경고 한 줄. 아직 재지 않았거나 없으면 만들지 않는다.
     valueTradedNote() {
-      const { floor, basisDate, depth } = this.valueTraded
-      if (!basisDate) return null
-      const day = `${Number(String(basisDate).slice(5, 7))}/${Number(String(basisDate).slice(8, 10))}`
-      const avg = `20거래일 평균 거래대금(KRX, ${day}까지)`
-      if (this.valueTradableOnly && floor != null) {
-        return `${avg}이 ${floor}억 원 이상인 종목만` + (depth ? ` · 순위 ${depth}위까지 확인` : '') + ' · 점수와 순서는 그대로입니다'
-      }
+      const { floor, basisDate } = this.valueTraded
+      if (!basisDate || this.valueTradableOnly) return null
       const thin = this.valueTop10.filter(r => isThinTraded(r, this.valueTraded)).length
-      const base = `하루 거래 = ${avg}`
-      if (!thin) return base
-      return `${base} · 이 목록 ${this.valueTop10.length}종목 중 ${thin}종목은 ${floor}억 원이 안 돼 화면 가격으로 사고팔기 어려울 수 있습니다`
-        + " — '거래되는 종목만'을 누르면 빼고 봅니다"
+      return thin
+        ? `${this.valueTop10.length}종목 중 ${thin}종목은 하루 거래가 ${floor}억 원이 안 돼 화면 가격으로 사고팔기 어려울 수 있습니다`
+        : null
+    },
+    // 목록 아래 한 문단 — 순서 규칙과 '하루 거래'의 정의, 거래되는 종목만 볼 때는 어디까지 확인했는지.
+    valueListFoot() {
+      const { floor, basisDate, depth } = this.valueTraded
+      if (!basisDate) return VALUE_LIST_RULES
+      const day = `${Number(String(basisDate).slice(5, 7))}/${Number(String(basisDate).slice(8, 10))}`
+      const only = this.valueTradableOnly && floor != null
+        ? ` · ${floor}억 원 이상인 종목만 보는 중` + (depth ? `(순위 ${depth}위까지 확인)` : '') + ' — 점수와 순서는 그대로입니다'
+        : ''
+      return `${VALUE_LIST_RULES} · 하루 거래는 20거래일 평균 거래대금(KRX, ${day}까지)${only}`
     },
     // '거래되는 종목만'을 골랐는데 목록이 빈 이유 — 아직 못 쟀는지, 그런 종목이 없는지 가른다(§4c).
     valueTradableEmpty() {
@@ -1163,6 +1169,8 @@ export default {
     }
   },
   methods: {
+    signClass,
+    signedPercentOrDash,
     valueMultiplesLine,
     valueTradedLine,
     cardTags,
@@ -2076,8 +2084,8 @@ export default {
   margin-bottom: 20px;
   overflow-x: auto;
 }
-/* 발굴 2단 네비 — 목록/심화 두 줄을 상단에 모음 */
-.discover-nav { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+/* 발굴 네비 — 목록·심화 단추를 한 줄에(2026-12-28, 예전엔 두 줄이라 목록이 그만큼 아래로 밀렸다) */
+.discover-nav { display: flex; gap: 6px; }
 .discover-nav .sub-tabs { margin-bottom: 0; }
 .sub-group-label {
   flex: 0 0 auto; align-self: center; white-space: nowrap;
@@ -2127,7 +2135,7 @@ export default {
 }
 /* 크기(하나만 고른다)와 다른 축(켜고 끈다)이라 조금 띄운다 */
 .value-tradable-chip { margin-left: 8px; }
-.rec-traded-thin { color: #fbbf24; }
+.rec-multiples.rec-traded-thin { color: #fbbf24; }   /* .rec-multiples 가 뒤에 있어 한 클래스로는 회색으로 덮인다 */
 .value-size-chip:focus-visible { outline: 2px solid var(--primary-start, #8b93ff); outline-offset: 1px; }
 .embedded-content {
   min-height: 400px;
@@ -2282,15 +2290,28 @@ export default {
 .rec-data-time.is-cached {
   background: rgba(245,158,11,0.1); color: #f59e0b;
 }
+/* 목록 카드 안쪽 여백(2026-12-28) — 공용 .section-card 는 배경·테두리만 준다. 여백이 없어 제목과 줄이 테두리에 붙어 있었다.
+   SectionLeaders 의 바깥 요소도 이 규칙을 받는다(scoped 는 자식 컴포넌트의 뿌리까지 닿는다) */
+.top-rec.section-card,
+.today-signals.section-card,
+.watchlist-summary.section-card,
+.supply-panel.section-card,
+.strong-sectors.section-card,
+.chart-signals.section-card { padding: 16px 18px; }
+/* 접힌 관심종목 — 제목 한 줄뿐이라 밑줄과 아래 여백이 빈 칸으로 보인다 */
+.watchlist-summary .section-title-row:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
 .rec-list { display: flex; flex-direction: column; gap: 6px; }
+/* 순위 · 이름과 배수 · 항목 점수 · 점수와 가격을 옆으로 놓는다(2026-12-28) — 점수 칸에 전부 세로로 쌓아 한 종목이 180px 였다 */
 .rec-card {
-  display: flex; align-items: center; gap: 12px;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-rows: auto 1fr;
+  align-items: center; column-gap: 14px; row-gap: 2px;
   padding: 10px 14px; border-radius: 10px; cursor: pointer;
   background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);
   transition: all 0.15s;
 }
 .rec-card:hover { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.12); }
 .rec-rank {
+  grid-area: 1 / 1 / 3 / 2;
   font-size: 14px; font-weight: 800; color: #f59e0b;
   min-width: 28px; text-align: center;
   position: relative;
@@ -2314,7 +2335,7 @@ export default {
   font-size: 11px; color: rgba(255,255,255,0.5);
   font-weight: 500; margin-left: 4px; white-space: nowrap;
 }
-.rec-info { flex: 1; min-width: 0; }
+.rec-info { grid-area: 1 / 2 / 3 / 3; min-width: 0; }
 .rec-name { font-size: 14px; font-weight: 600; color: rgba(255,255,255,0.9); display: block; }
 .rec-multiples { display: block; font-size: 12px; color: rgba(255,255,255,0.65); margin-top: 2px; font-variant-numeric: tabular-nums; }
 .rec-tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 3px; }
@@ -2324,8 +2345,8 @@ export default {
 }
 /* ⚠ 경고 꼬리표(위험 공시·과열) — '오늘' 카드(.cc-tag-warn)와 같은 적색 톤 */
 .rec-tag-warn { background: rgba(248,113,113,0.14); color: #fca5a5; }
-.rec-score-area { min-width: 160px; text-align: right; }
-.rec-score-head { display: flex; align-items: baseline; justify-content: flex-end; gap: 3px; margin-bottom: 4px; flex-wrap: wrap; }
+.rec-score-area { display: contents; }   /* 안의 세 덩이(점수·항목·가격)를 카드 격자에 바로 놓는다 */
+.rec-score-head { grid-area: 1 / 4 / 2 / 5; min-width: 104px; display: flex; align-items: baseline; justify-content: flex-end; gap: 3px; line-height: 1.3; }
 .rec-delta { font-size: 11px; font-weight: 700; padding: 0 3px; border-radius: 3px; }
 .rec-delta.positive { color: #ef4444; background: rgba(239,68,68,0.1); }
 .rec-delta.negative { color: #3b82f6; background: rgba(59,130,246,0.1); }
@@ -2352,16 +2373,16 @@ export default {
 .rec-bar-fill.grade-hold { background: rgba(255,255,255,0.2); }
 .rec-bar-fill.grade-exclude { background: rgba(59,130,246,0.3); }
 /* 세부 항목별 바 */
-.rec-detail-bars { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
+.rec-detail-bars { grid-area: 1 / 3 / 3 / 4; width: 190px; display: flex; flex-direction: column; gap: 2px; }
 .rec-detail-row { display: flex; align-items: center; gap: 4px; }
-.rec-detail-label { font-size: 11px; color: rgba(255,255,255,0.55); width: 32px; text-align: right; flex-shrink: 0; }
+.rec-detail-label { font-size: 11px; color: rgba(255,255,255,0.55); width: 52px; text-align: right; flex-shrink: 0; white-space: nowrap; }
 .rec-detail-track { flex: 1; height: 3px; background: rgba(255,255,255,0.06); border-radius: 2px; min-width: 40px; }
 .rec-detail-fill { height: 100%; border-radius: 2px; transition: width 0.4s ease; }
-.rec-detail-score { font-size: 11px; font-weight: 700; width: 20px; text-align: right; flex-shrink: 0; }
+.rec-detail-score { font-size: 11px; font-weight: 700; width: 24px; text-align: right; flex-shrink: 0; white-space: nowrap; }
 .rec-detail-track.na { opacity: 0.3; }
 .rec-detail-na-line { height: 1px; margin-top: 1px; background: repeating-linear-gradient(90deg, rgba(255,255,255,0.2) 0, rgba(255,255,255,0.2) 3px, transparent 3px, transparent 6px); }
 .na-text { color: rgba(255,255,255,0.6); font-size: 11px; }
-.rec-price-area { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.rec-price-area { grid-area: 2 / 4 / 3 / 5; align-self: start; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .rec-current-price { font-size: 12px; color: rgba(255,255,255,0.7); font-weight: 500; }
 .rec-change { font-size: 12px; font-weight: 600; display: block; text-align: right; }
 
@@ -2421,8 +2442,8 @@ export default {
 /* 종목명 버튼 — 글자 그대로 보이게 버튼 모양만 지운다(포커스 테두리는 전역 :focus-visible) */
 .wl-open { background: none; border: 0; padding: 0; margin: 0; cursor: pointer; text-align: left; min-width: 0; }
 .wl-open:hover { text-decoration: underline; }
-.wl-price { font-size: 13px; color: rgba(255,255,255,0.6); font-family: monospace; }
-.wl-change { font-size: 12px; font-weight: 700; width: 55px; text-align: right; }
+.wl-price { font-size: 13px; color: rgba(255,255,255,0.6); font-variant-numeric: tabular-nums; }
+.wl-change { font-size: 12px; font-weight: 700; min-width: 64px; text-align: right; white-space: nowrap; }
 /* 목표 매수가 알림 (선택) */
 .wl-target { display: inline-flex; align-items: center; gap: 4px; }
 .wl-target-btn {
@@ -2583,15 +2604,26 @@ export default {
 /* ───── 모바일 대응: 480~600px ───── */
 @media (max-width: 600px) {
   /* AI 추천 TOP5 — 점수 영역 공간 압축 */
-  .rec-card { padding: 8px 10px; gap: 8px; }
+  .top-rec.section-card,
+  .today-signals.section-card,
+  .watchlist-summary.section-card,
+  .supply-panel.section-card,
+  .strong-sectors.section-card,
+  .chart-signals.section-card { padding: 12px 10px; }
+  /* 한 종목이 세로 240px 라 한 화면에 셋만 보였다(2026-12-28) — 왼쪽 이름·배수, 오른쪽 점수·가격, 항목 점수는 아래 한 줄 */
+  .rec-card {
+    grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto auto;
+    column-gap: 8px; row-gap: 0; align-items: start; padding: 8px 10px;
+  }
   .rec-rank { min-width: 22px; font-size: 13px; }
   .rec-name { font-size: 13px; }
-  .rec-score-area { min-width: 110px; }
+  .rec-score-head { grid-area: 1 / 3 / 2 / 4; min-width: 0; line-height: 1.2; }
+  .rec-price-area { grid-area: 2 / 3 / 3 / 4; }
+  .rec-detail-bars { grid-area: 3 / 1 / 4 / 4; width: auto; flex-flow: row wrap; justify-content: space-between; gap: 2px 10px; margin-top: 5px; }
   .rec-score-num { font-size: 17px; }
   .rec-score-basis { display: none; }       /* 5/5항목 라벨 모바일 숨김 */
-  .rec-detail-label { font-size: 11px; width: 26px; }
-  .rec-detail-score { font-size: 11px; width: 16px; }
-  .rec-detail-track { min-width: 24px; }
+  .rec-detail-label, .rec-detail-score { width: auto; }
+  .rec-detail-track { display: none; }
   .rec-tag:not(.rec-tag-warn) { display: none; }   /* 일반 태그 숨김 — 점수에 집중. ⚠ 경고는 폰에서도 보인다(2026-12-24) */
   .rec-current-price { font-size: 11px; }
   .rec-change { font-size: 11px; }
@@ -2618,18 +2650,21 @@ export default {
   .wl-row { padding: 7px 8px; gap: 6px; }
   .wl-name { font-size: 12px; }
   .wl-price { font-size: 12px; }
-  .wl-change { font-size: 11px; width: 50px; }
+  .wl-change { font-size: 11px; min-width: 58px; }
 
   /* 분석 sub-tabs — 화면 가득 채우지 말고 가로 스크롤 */
   .sub-tab-btn { padding: 7px 12px; font-size: 12px; }
+  /* 칸 사이를 좁혀 첫 화면에서 종목이 보이게(2026-12-28) */
+  .tab-panel { gap: 12px; }
+  .discover-nav .sub-tabs { min-width: 0; gap: 2px; }
+  .discover-nav .sub-tab-btn { padding: 7px 8px; }
+  .value-tradable-chip { margin-left: 0; }   /* 줄이 바뀌면 띄운 만큼 들여 쓴 것처럼 보인다 */
   /* 모바일: 그룹 라벨(목록/심화) 숨기고 아이콘 탭만 — 두 줄로 이미 구분됨 */
   .sub-group-label { display: none; }
 }
 
 /* ───── 매우 작은 화면(아이폰 mini 등): 380px 이하 ───── */
 @media (max-width: 380px) {
-  .rec-detail-bars { gap: 1px; }
-  .rec-score-area { min-width: 95px; }
   .rec-grade { display: none; }             /* 강력매수/매수고려 라벨 숨김 — 색깔로 구분 */
 }
 
@@ -2651,8 +2686,8 @@ export default {
   border: 1px solid rgba(255,255,255,0.08);
   background: rgba(255,255,255,0.03);
 }
-.phase-strip-icon { font-size: 14px; }
-.phase-strip-label { font-weight: 700; color: rgba(255,255,255,0.92); }
+.phase-strip-icon { font-size: 14px; flex-shrink: 0; }
+.phase-strip-label { font-weight: 700; color: rgba(255,255,255,0.92); white-space: nowrap; }
 .phase-strip-hint { font-size: 12px; color: rgba(255,255,255,0.55); }
 /* 장중: 실시간 강조(초록 펄스) */
 .phase-strip.phase-during {
@@ -2702,6 +2737,7 @@ export default {
 }
 .section-icon { margin-right: 6px; }
 .more-link { font-size: 13px; color: var(--primary-start); text-decoration: none; }
+button.more-link { padding: 4px 8px; background: none; border: 0; cursor: pointer; }   /* 브라우저 기본 회색 단추로 보였다 */
 .more-link:hover { color: #8b9cf7; }
 
 .news-row {
@@ -2758,4 +2794,6 @@ export default {
   word-break: keep-all;
   overflow-wrap: break-word;
 }
+.value-warn { color: #fbbf24; }
+.value-foot { margin: 10px 0 0; }
 </style>

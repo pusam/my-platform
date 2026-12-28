@@ -30,19 +30,19 @@
               <span class="leaders-name">{{ it.stockName }}</span>
               <span v-if="it.market" class="leaders-market">{{ it.market }}</span>
             </span>
-            <span class="c-num" data-label="시가총액">{{ eokLabel(it.marketCapEok) }}</span>
-            <span class="c-num" data-label="PER · PBR">{{ leadersMultiplesCell(it) }}</span>
-            <span class="c-num c-value" data-label="20일 평균 거래대금">{{ eokLabel(it.avgTradedValueEok) }}</span>
-            <span class="c-num" data-label="20거래일" :class="signClass(it.return20d)">{{ signedPctLabel(it.return20d) }}</span>
-            <span class="c-num" data-label="60거래일" :class="signClass(it.return60d)">{{ signedPctLabel(it.return60d) }}</span>
-            <span class="c-num c-net" :data-label="netHeader" :class="signClass(it.netBuyEok)">{{ netCell(it) }}</span>
+            <span class="c-num c-cap" data-label="시총">{{ eokLabel(it.marketCapEok) }}</span>
+            <span class="c-num c-per" data-label="PER · PBR">{{ leadersMultiplesCell(it) }}</span>
+            <span class="c-num c-value" data-label="하루 거래">{{ eokLabel(it.avgTradedValueEok) }}</span>
+            <span class="c-num c-r20" data-label="20거래일" :class="signClass(it.return20d)">{{ signedPctLabel(it.return20d) }}</span>
+            <span class="c-num c-r60" data-label="60거래일" :class="signClass(it.return60d)">{{ signedPctLabel(it.return60d) }}</span>
+            <span class="c-num c-net" data-label="외국인+기관" :class="signClass(it.netBuyEok)">{{ netCell(it) }}</span>
           </button>
         </li>
       </ol>
       <p class="leaders-foot">
-        순위를 매긴 {{ rankedCount }}종목 중 위 {{ items.length }}개 · PER 은 최근 4분기 이익, PBR 은 최근 분기 자본으로 나눈 값(재무 수집 때 주가,
+        순위를 매긴 {{ rankedCount }}종목 중 위 {{ items.length }}개(우선주·ETF 제외, 거래대금은 KRX 정규장) · PER 은 최근 4분기 이익, PBR 은 최근 분기 자본으로 나눈 값(재무 수집 때 주가,
         일부는 최근 결산 기준) · 등락은 기준일 종가를 20·60거래일 전 종가와 견준 값(수정주가) ·
-        외국인+기관은 수급 확정치 표의 순매수 합이며 표에 없는 종목은 '-' 입니다<template v-if="!closeFinal"> ·
+        하루 거래는 20거래일 평균 · {{ netHeader }} 값은 수급 확정치 표의 순매수 합이며 표에 없는 종목은 '-' 입니다<template v-if="!closeFinal"> ·
         기준일 값은 저녁 시세이고 다음 거래일 아침에 정규장 종가로 다시 계산합니다</template>
       </p>
     </template>
@@ -267,22 +267,29 @@ export default {
 .c-num.positive { color: var(--stock-up, #f87171); }
 .c-num.negative { color: var(--stock-down, #60a5fa); }
 
-/* 좁은 화면 — 머리 줄을 숨기고 종목마다 이름 한 줄 + 이름표를 단 값들로 접는다(가로 스크롤 없음) */
+/* 좁은 화면 — 머리 줄을 숨기고 종목마다 세 줄로 접는다(가로 스크롤 없음). 등락·순매수는 오른쪽 끝에 맞춰 위아래로 견준다.
+   예전엔 값들이 이어 붙어 줄바꿈돼 종목마다 네 줄이었고 등락률의 자리가 서로 달랐다(2026-12-28) */
 @media (max-width: 760px) {
   .leaders-head { display: none; }
   .leaders-item {
-    display: flex;
-    flex-wrap: wrap;
+    grid-template-columns: 22px auto minmax(0, 1fr) auto;
+    grid-template-areas: 'rank name name r20' '. cap value r60' '. per per net';
     align-items: baseline;
-    gap: 4px 12px;
-    padding: 10px 6px;
+    gap: 2px 6px;
+    padding: 9px 4px;
   }
-  .leaders-item .c-rank { flex: 0 0 24px; text-align: left; }
-  .leaders-item .c-name { flex: 1 1 calc(100% - 40px); }
-  .leaders-item .c-num {
-    text-align: left;
-    font-size: 12px;
-  }
+  .leaders-item .c-rank { grid-area: rank; text-align: left; }
+  .leaders-item .c-name { grid-area: name; }
+  .leaders-item .c-cap { grid-area: cap; }
+  .leaders-item .c-value { grid-area: value; font-weight: 500; }
+  .leaders-item .c-per { grid-area: per; }
+  .leaders-item .c-r20 { grid-area: r20; }
+  .leaders-item .c-r60 { grid-area: r60; }
+  .leaders-item .c-net { grid-area: net; }
+  .leaders-item .c-num { font-size: 12px; }
+  .leaders-item .c-cap,
+  .leaders-item .c-value,
+  .leaders-item .c-per { text-align: left; }
   .leaders-item .c-num::before {
     content: attr(data-label) ' ';
     color: var(--text-muted, #8a95a3);

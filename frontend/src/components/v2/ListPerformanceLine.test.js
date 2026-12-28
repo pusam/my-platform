@@ -31,7 +31,7 @@ describe('ListPerformanceLine', () => {
     expect(t).toContain('다음 거래일 종가')
     expect(t).toContain('따로 시험한 것은 2번뿐')
     expect(t).toContain('왕복 약 0.23%')
-    expect(t).toContain('위험 공시 감점은 넣지 못했습니다')
+    expect(t).toContain('참고만 하세요. 위험 공시 감점은 넣지 못했습니다')   // 문장 사이 빈칸이 사라져 '하세요.위험' 으로 붙었다
   })
 
   it('아직 결과가 없는 기간은 숫자 대신 첫 결과가 나오는 날을 말한다 — 0% 로 보이지 않는다', () => {

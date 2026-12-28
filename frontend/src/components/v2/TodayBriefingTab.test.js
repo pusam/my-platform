@@ -828,7 +828,7 @@ describe('TodayBriefingTab — 거래대금 하한(2026-11-11)', () => {
     recommendationAPI.getTop5.mockResolvedValue({ data: { success: true, data: [card('A00006', 58, null)],
       minAvgTradedValueEok: 5, belowLiquidityFloorCount: 0, candidateCount: 1 } })
     const w = await mountTab()
-    expect(w.find('.cc-liq').text()).toBe('거래대금 확인 불가')
+    expect(w.find('.cc-liq').text()).toBe('하루 거래 확인 불가')
   })
 
   it('후보 카드에 20일 평균 거래대금 — 모르면(null) 표시하지 않는다', async () => {
@@ -836,9 +836,14 @@ describe('TodayBriefingTab — 거래대금 하한(2026-11-11)', () => {
     recommendationAPI.getTop5.mockResolvedValue(liquidResponse)
     const w = await mountTab()
     const liq = w.findAll('.candidate-card').map(c => c.find('.cc-liq'))
-    expect(liq[0].text()).toBe('거래대금 20일 평균 19.7억')
-    expect(liq[2].text()).toBe('거래대금 20일 평균 536억')
-    expect(liq[4].text()).toBe('거래대금 20일 평균 5.25억')
+    expect(liq[0].text()).toBe('하루 거래 19.7억')
+    expect(liq[2].text()).toBe('하루 거래 536억')
+    expect(liq[4].text()).toBe('하루 거래 5.25억')
+    expect(w.find('.ts-foot').text()).toContain('하루 거래는 최근 20거래일 평균 거래대금입니다')
+    // 설명은 목록 아래 — 위에 두니 폰 첫 화면에 후보가 하나도 안 보였다(2026-12-28)
+    const html = w.html()
+    expect(html.indexOf('ts-foot')).toBeGreaterThan(html.lastIndexOf('candidate-card'))
+    expect(html.indexOf('ts-total')).toBeGreaterThan(html.lastIndexOf('candidate-card'))
     stubAll()
     recommendationAPI.getTop5.mockResolvedValue({ data: { success: true, data: [card('A00006', 58, null)] } })
     const w2 = await mountTab()

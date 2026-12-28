@@ -431,6 +431,7 @@ export default {
 .filter-item {
   display: flex; align-items: center; gap: 8px;
   font-size: 12px; color: rgba(255,255,255,0.6);
+  white-space: nowrap;
 }
 .filter-item select {
   padding: 5px 10px;
@@ -544,7 +545,7 @@ export default {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .card-stock-code {
-  font-family: monospace; font-size: 11px;
+  font-variant-numeric: tabular-nums; font-size: 11px;
   color: rgba(255,255,255,0.6);
 }
 .rank-info {
@@ -585,12 +586,26 @@ export default {
 .empty-msg .hint { margin-top: 6px; font-size: 11px; opacity: 0.8; }
 
 @media (max-width: 600px) {
-  .section-card { padding: 14px 16px; }
-  .section-title-row h2 { font-size: 15px; }
+  .section-card { padding: 14px 12px; }
+  .section-title-row { align-items: flex-start; gap: 8px; }
+  .section-title-row h2 { font-size: 15px; flex-wrap: wrap; gap: 0 6px; }
+  .section-title-row h2 .cadence { flex-basis: 100%; margin-left: 0; }
+  .meta { flex-shrink: 0; }
+  .auto-refresh-badge { white-space: nowrap; }   /* '자동 / 갱신 / (24s)' 세 줄로 쪼개졌다 */
   /* 1fr 의 자동 최소값은 min-content 라 카드가 셀보다 넓어져 화면을 넘는다
      (2026-09-21 실측 315px 에서 셀 234px · 카드 290px). minmax(0,1fr) 로 최소값을 0 으로 내린다. */
   .stocks-grid { grid-template-columns: minmax(0, 1fr); }
+  /* 카드 한 장이 205px 라 여섯 장이 1,200px 였다(2026-12-28) — 배지·이름·순위를 한 줄에, 값 넷은 두 줄에 둘씩 */
+  .stock-card { display: flex; flex-wrap: wrap; align-items: center; padding: 10px 12px; }
+  .surge-badge-label, .trend-badge { margin: 0 6px 0 0; }
+  .stock-header { flex: 1 1 170px; align-items: center; margin-bottom: 0; }
+  .stock-info { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+  .rank-info { flex-direction: row; align-items: center; gap: 6px; }
+  .stock-details {
+    flex: 1 1 100%; margin-top: 6px;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 16px;
+  }
   .card-stock-name { font-size: 13px; }
-  .detail-row { font-size: 11.5px; }
+  .detail-row { font-size: 11.5px; flex-wrap: wrap; }
 }
 </style>

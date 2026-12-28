@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Comp from '../StockTradingDashboardV2.vue'
-import { VALUE_LIST_BASIS } from '../../utils/marketDataLabels'
+import { VALUE_LIST_BASIS, VALUE_LIST_RULES } from '../../utils/marketDataLabels'
 
 vi.mock('../../utils/api', async (orig) => {
   const real = await orig()
@@ -85,7 +85,8 @@ describe('발굴 탭 💎저평가 목록', () => {
     const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8')
     expect(src).toContain('{{ VALUE_LIST_BASIS }}')
     expect(VALUE_LIST_BASIS).toContain('검증 전')
-    expect(VALUE_LIST_BASIS).toContain('PER 낮은 순')
+    expect(VALUE_LIST_RULES).toContain('PER 낮은 순')
+    expect(VALUE_LIST_RULES).toContain('일회성 이익')
     expect(src).toContain('저평가 목록을 불러오지 못했습니다')
   })
 })
@@ -278,14 +279,26 @@ describe('💎저평가 하루 거래대금 · 거래되는 종목만', () => {
     localStorage.removeItem('discover.valueTradableOnly')
   })
 
-  it('목록 위에 무엇이 5억이 안 되는지 센다 — 전체 보기에서 고를 이유를 말하고, 고른 뒤엔 어디까지 확인했는지 말한다', () => {
-    const note = (over) => Comp.computed.valueTradedNote.call({ valueTradableOnly: false, valueTraded: traded, valueTop10: [], ...over })
+  it('목록 위엔 5억이 안 되는 종목이 몇인지만 말하고, 정의와 규칙은 목록 아래에 적는다(폰 첫 화면에 종목이 보이게)', () => {
+    const base = { valueTradableOnly: false, valueTraded: traded, valueTop10: [] }
+    const note = (over) => Comp.computed.valueTradedNote.call({ ...base, ...over })
+    const foot = (over) => Comp.computed.valueListFoot.call({ ...base, ...over })
     const items = [{ avgTradedValueEok: 0.33 }, { avgTradedValueEok: 1.47 }, { avgTradedValueEok: 8.03 }, { avgTradedValueEok: null }]
-    expect(note({ valueTop10: items })).toBe("하루 거래 = 20거래일 평균 거래대금(KRX, 12/24까지) · 이 목록 4종목 중 2종목은 5억 원이 안 돼 화면 가격으로 사고팔기 어려울 수 있습니다 — '거래되는 종목만'을 누르면 빼고 봅니다")
-    expect(note({ valueTop10: [{ avgTradedValueEok: 9 }] })).toBe('하루 거래 = 20거래일 평균 거래대금(KRX, 12/24까지)')
-    expect(note({ valueTradableOnly: true, valueTop10: items })).toBe('20거래일 평균 거래대금(KRX, 12/24까지)이 5억 원 이상인 종목만 · 순위 125위까지 확인 · 점수와 순서는 그대로입니다')
-    expect(note({ valueTraded: { floor: 5, basisDate: null, depth: null } })).toBeNull()
-    expect(src).toContain('v-if="valueTradedNote"')
+    expect(note({ valueTop10: items })).toBe('4종목 중 2종목은 하루 거래가 5억 원이 안 돼 화면 가격으로 사고팔기 어려울 수 있습니다')
+    expect(note({ valueTop10: [{ avgTradedValueEok: 9 }] })).toBeNull()
+    expect(note({ valueTradableOnly: true, valueTop10: items })).toBeNull()
+    expect(note({ valueTop10: items, valueTraded: { floor: 5, basisDate: null, depth: null } })).toBeNull()
+
+    expect(foot()).toBe(`${VALUE_LIST_RULES} · 하루 거래는 20거래일 평균 거래대금(KRX, 12/24까지)`)
+    expect(foot({ valueTradableOnly: true })).toContain('5억 원 이상인 종목만 보는 중(순위 125위까지 확인) — 점수와 순서는 그대로입니다')
+    expect(foot({ valueTraded: { floor: 5, basisDate: null, depth: null } })).toBe(VALUE_LIST_RULES)   // 아직 재지 않았으면 정의를 말하지 않는다
+    expect(src.indexOf('{{ valueTradedNote }}')).toBeLessThan(src.indexOf('v-else-if="valueTop10.length" class="rec-list"'))
+    expect(src.indexOf('{{ valueListFoot }}')).toBeGreaterThan(src.indexOf('v-else-if="valueTop10.length" class="rec-list"'))
+  })
+
+  it("재현 방지: '거래 적음' 경고색이 카드 글자색(.rec-multiples)에 덮이지 않는다", () => {
+    const css = src.slice(src.indexOf('<style scoped>'))
+    expect(css).toContain('.rec-multiples.rec-traded-thin {')
   })
 
   it('서버가 하한을 껐으면(null) 단추를 감춘다 — 고를 기준이 없다', () => {
@@ -534,6 +547,20 @@ describe('💎저평가 카드의 위험 공시 표시', () => {
     expect(Comp.methods.cardTags(tags, 4)).toEqual(['⚠리스크공시', 'PBR저평가', '우량+저평가', '저부채'])
     expect(src).not.toMatch(/rec\.tags \|\| \[\]\)\.slice/)
     expect(src).toContain("'rec-tag-warn': isWarnTag(tag)")
+  })
+
+  it('재현: 경고 꼬리표가 일반 꼬리표와 같은 회색이었다 — 공용 회색 규칙이 화면의 빨간색을 덮었다(9/10~12/28)', () => {
+    const ws = readFileSync(join(process.cwd(), 'src/assets/css/workstation.css'), 'utf8').replace(/\r/g, '')
+    const grey = ws.indexOf('.v2-dashboard .rec-tag,')
+    const warn = ws.search(/\.v2-dashboard \.rec-tag-warn,\n\.v2-dashboard \.cc-tag-warn \{[^}]*color: #fca5a5 !important;/)
+    expect(grey).toBeGreaterThan(-1)
+    expect(warn).toBeGreaterThan(grey)   // 같은 무게라 뒤에 와야 이긴다
+  })
+
+  it('등락률 0% 를 오른 것처럼 빨간색으로 칠하지 않는다 — 목록·관심종목·시간대 카드', () => {
+    expect(src).not.toMatch(/(rec|item|sig)\.changeRate\)? >= 0 \? 'positive'/)
+    expect(Comp.methods.signClass(0)).toBe('')
+    expect(Comp.methods.signedPercentOrDash(0)).toBe('0.00%')
   })
 
   it('재현: 폰 화면에서도 경고 꼬리표는 보인다 — 숨기는 건 일반 꼬리표만', () => {

@@ -305,7 +305,7 @@ export default {
   color: rgba(255,255,255,0.55); font-weight: 600;
   min-width: 80px;
 }
-.risk-score { font-weight: 800; font-family: monospace; }
+.risk-score { font-weight: 800; font-variant-numeric: tabular-nums; }
 .risk-score.status-safe { color: #22c55e; }
 .risk-score.status-warning { color: #fbbf24; }
 .risk-score.status-danger { color: #ef4444; }
@@ -337,7 +337,7 @@ export default {
 }
 .disclosure-name { flex: 1; color: rgba(255,255,255,0.85); }
 .disclosure-date {
-  font-family: monospace;
+  font-variant-numeric: tabular-nums;
   color: rgba(255,255,255,0.6);
   font-size: 11px;
 }
@@ -349,7 +349,7 @@ export default {
 .news-item .news-link { text-decoration: none; }
 .news-item .news-link:hover { color: #a5b4fc; text-decoration: underline; }
 .news-date {
-  font-family: monospace; color: rgba(255,255,255,0.6);
+  font-variant-numeric: tabular-nums; color: rgba(255,255,255,0.6);
   font-size: 11px;
 }
 

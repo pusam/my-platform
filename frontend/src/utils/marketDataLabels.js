@@ -320,8 +320,7 @@ export function normalizeValueSize(raw) {
  * 👑주도주 목록 머리말(2026-11-19) — 무엇으로 세웠는지·무엇이 아닌지. 거래가 많이 몰리는 큰 회사를 보여 줄 뿐 '사라'는 신호가 아니고,
  * 이 목록대로 샀을 때의 성과는 재 본 적이 없다.
  */
-export const LEADERS_LIST_BASIS = '시가총액 1조 원 이상 종목을 최근 20거래일 평균 거래대금(KRX 정규장)이 큰 순서로 세운 목록 · '
-  + '우선주·ETF 제외 · 사라는 신호가 아니며 실제 성과는 아직 검증 전입니다'
+export const LEADERS_LIST_BASIS = '시가총액 1조 원 이상을 20거래일 평균 거래대금이 큰 순서로 · 사라는 신호가 아니며 실제 성과는 아직 검증 전입니다'
 
 /**
  * 주도주 목록의 기준 — '11.18 종가 기준'. 갱신이 이틀 넘게 밀리면 '· 갱신 지연'. 기준일을 모르면 ''.
@@ -575,5 +574,6 @@ export function netIncomeChangeLabel(previous, rate) {
  * PER 낮은 순, 순이익이 영업이익으로 설명되지 않는 종목은 뺀다(RecommendationService.VALUE_ORDER·EarningsQuality). 실제 성과는
  * 재 본 적이 없다 — '매수 추천'으로 읽히지 않게 그렇게 적는다.
  */
-export const VALUE_LIST_BASIS = 'PBR·이익 대비 주가(PER)·부채비율·흑자로 매긴 규칙 점수 · 동점은 PER 낮은 순 · '
-  + '순이익이 영업이익으로 설명되지 않는(일회성 이익) 종목 제외 · 실제 성과는 아직 검증 전입니다'
+export const VALUE_LIST_BASIS = 'PBR·PER·부채비율·흑자로 매긴 규칙 점수 순서 · 실제 성과는 아직 검증 전입니다'
+/** 목록 아래에 적는 나머지 규칙(2026-12-28) — 위에 다 적으니 폰 첫 화면에 종목이 하나도 안 보였다. */
+export const VALUE_LIST_RULES = '같은 점수는 PER 낮은 순 · 순이익이 영업이익으로 설명되지 않는(일회성 이익) 종목은 뺐습니다'

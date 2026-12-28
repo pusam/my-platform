@@ -700,6 +700,13 @@ textarea {
   color: #aeb7c3 !important;
 }
 
+/* ⚠ 경고 꼬리표(위험 공시·급등) — 위 규칙이 색까지 회색으로 덮어 일반 꼬리표와 구분되지 않았다(9/10~12/28) */
+.v2-dashboard .rec-tag-warn,
+.v2-dashboard .cc-tag-warn {
+  background: rgba(248, 113, 113, 0.14) !important;
+  color: #fca5a5 !important;
+}
+
 .v2-dashboard .briefing-scroll-flash {
   animation: none !important;
   border-color: var(--primary-start) !important;

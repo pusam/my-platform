@@ -47,5 +47,6 @@ describe('investorReason — 외국인 순매수에 집계 기준일', () => {
   it('주말·장전엔 지난 거래일 값이라 날짜를 붙인다', () => {
     expect(investorReason({ netBuyAmount: 731.5, tradeDate: '2026-10-02' })).toBe('순매수 731.5억 · 10.02 집계')
     expect(investorReason({ netBuyAmount: 731.5 })).toBe('순매수 731.5억')
+    expect(investorReason({ netBuyAmount: 1320.44 })).toBe('순매수 1,320.4억')   // 천 단위 쉼표
   })
 })

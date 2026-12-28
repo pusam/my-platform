@@ -526,7 +526,7 @@ const invHasAmountChange = (value) => {
 }
 
 .inv-detail-row .label { color: var(--text-muted, #7878a0); font-size: 0.85rem; }
-.inv-detail-row .value { font-weight: 600; color: #ddd; font-family: monospace; }
+.inv-detail-row .value { font-weight: 600; color: #ddd; font-variant-numeric: tabular-nums; }
 
 .inv-detail-row.highlight {
   background: rgba(255,255,255,0.04);
@@ -610,7 +610,7 @@ const invHasAmountChange = (value) => {
 }
 
 .inv-amount-row .label { color: var(--text-muted, #7878a0); }
-.inv-amount-row .value { font-weight: 600; font-family: monospace; color: #ddd; }
+.inv-amount-row .value { font-weight: 600; font-variant-numeric: tabular-nums; color: #ddd; }
 .inv-amount-row.net { margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.08); }
 .inv-amount-row.net .label { font-weight: 700; }
 

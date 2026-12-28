@@ -40,9 +40,6 @@
       <div class="ts-title-row">
         <h2>📌 오늘의 매수 후보</h2>
         <span class="ts-hint">종합추천 중 BUY 컷(55점) 이상만</span>
-        <!-- 10건까지 받아 5건만 보인다 — 몇 건 중 몇 건인지 말한다(2026-11-11).
-             컷 통과 수(100건이 넘기도 한다)는 '후보 수'가 아니다 — 후보는 점수 상위 10건(목록)이고 컷 통과 수는 따로 말한다(2026-11-12) -->
-        <span v-if="candidateTotalNote" class="ts-hint ts-total">{{ candidateTotalNote }}</span>
         <span v-if="recDataTime" class="ts-asof">{{ recDataTime }}</span>
         <span v-if="!recRealtime && !candidatesFailed" class="ts-stale">실시간 아님 · 마지막 계산 스냅샷</span>
       </div>
@@ -69,9 +66,6 @@
         </div>
         <div v-if="trustCaution" class="tt-caution">⚠ {{ trustCaution }}</div>
       </div>
-
-      <!-- 거래대금 하한(2026-11-11) — 화면 가격으로 사고팔 수 없는 저유동 종목은 점수가 높아도 후보에서 뺀다. 숫자는 응답 값. -->
-      <div v-if="liquidityNote && !candidatesLoading && !candidatesFailed && buyCandidates.length > 0" class="ts-liquidity-note">{{ liquidityNote }}</div>
 
       <div v-if="candidatesLoading" class="ts-state">후보 분석 중...</div>
       <div v-else-if="candidatesFailed" class="ts-state failed">
@@ -109,7 +103,7 @@
             <div class="cc-price">
               <span v-if="c.currentPrice" class="cc-price-num">{{ Number(c.currentPrice).toLocaleString('ko-KR') }}원</span>
               <span v-if="c.changeRate != null" class="cc-change" :class="changeClass(c.changeRate)">
-                {{ signed(c.changeRate) }}%
+                {{ signedPercentOrDash(c.changeRate) }}
               </span>
               <!-- 마지막 확정 봉 기준이면 그 날짜(실시간 시세가 없을 때) — 다른 날 등락률을 '오늘'처럼 보이지 않게(2026-10-19) -->
               <span v-if="c.changeRate != null && c.changeRateBasisDate" class="cc-basis">{{ closeBasisLabel(c.changeRateBasisDate) }}</span>
@@ -135,6 +129,15 @@
             <YoutubeOpinionList v-else-if="ytDetail[c.stockCode]" :view="ytDetail[c.stockCode]" compact />
           </div>
         </div>
+      </div>
+      <!-- 목록 아래 설명(2026-12-28) — 예전엔 목록 위에 있어 폰 첫 화면에 후보가 하나도 안 보였다.
+           ① 10건까지 받아 5건만 보인다 — 몇 건 중 몇 건인지(2026-11-11). 컷 통과 수(100건이 넘기도 한다)는 '후보 수'가 아니다 —
+              후보는 점수 상위 10건(목록)이고 컷 통과 수는 따로 말한다(2026-11-12)
+           ② 거래대금 하한(2026-11-11) — 화면 가격으로 사고팔 수 없는 저유동 종목은 점수가 높아도 후보에서 뺀다. 숫자는 응답 값 -->
+      <div v-if="!candidatesLoading && !candidatesFailed && buyCandidates.length > 0" class="ts-foot">
+        <p v-if="candidateTotalNote" class="ts-total">{{ candidateTotalNote }}</p>
+        <p v-if="liquidityNote" class="ts-liquidity-note">{{ liquidityNote }}</p>
+        <p v-if="hasTradedValue">하루 거래는 최근 20거래일 평균 거래대금입니다.</p>
       </div>
       <!-- 유튜브 참고 범위 — 목록 전체에 한 줄(후보마다 '없음'을 반복하지 않는다). 조회 실패·분석 영상 없음·
            언급 없음을 구분해서 말한다(§4c). 기능이 꺼져 있으면 아무것도 안 그린다. -->
@@ -230,7 +233,7 @@ import apiClient, { recommendationAPI, paperTradingAPI, youtubeOpinionAPI } from
 import YoutubeOpinionList from './YoutubeOpinionList.vue';
 import { summaryText, formatKst, coverageText } from '../../utils/youtubeOpinion';
 import { closeBasisLabel, todayKstIso, cardTags, isWarnTag } from '../../utils/stockFormat';
-import { overnightTiltLabel } from '../../utils/marketDataLabels';
+import { overnightTiltLabel, signedPercentOrDash } from '../../utils/marketDataLabels';
 
 const props = defineProps({
   marketData: { type: Object, default: null }
@@ -286,11 +289,12 @@ const allBelowFloorNote = computed(() => {
 const tradedValueLabel = (c) => {
   const v = c?.avgTradedValueEok;
   // 하한이 켜져 있는데 평균을 모르면(봉 부족·노후) 하한 판정 없이 통과한 후보다 — 그렇게 보인다(2026-11-11)
-  if (v == null) return liquidityFloor.value != null ? '거래대금 확인 불가' : null;
+  if (v == null) return liquidityFloor.value != null ? '하루 거래 확인 불가' : null;
   if (!Number.isFinite(Number(v))) return null;
   const n = Number(v);
-  return `거래대금 20일 평균 ${n.toLocaleString('ko-KR', { maximumFractionDigits: n >= 10 ? 1 : 2 })}억`;
+  return `하루 거래 ${n.toLocaleString('ko-KR', { maximumFractionDigits: n >= 10 ? 1 : 2 })}억`;
 };
+const hasTradedValue = computed(() => buyCandidates.value.some(c => c?.avgTradedValueEok != null));
 const portfolio = ref([]);
 const portfolioError = ref(false);
 // 평가손익의 시세 기준 시각 = 행 갱신 시각 중 가장 최근(서버가 현재가로 갱신할 때 같이 바뀐다). 모르면 생략.
@@ -669,8 +673,8 @@ onMounted(() => {
 .ts-title-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .ts-title-row h2 { margin: 0; font-size: 16px; }
 .ts-hint { font-size: 11px; opacity: 0.5; }
-.ts-total { opacity: 0.75; }
-.ts-liquidity-note { margin: 6px 0 2px; font-size: 12px; color: var(--text-muted); }
+.ts-foot { margin-top: 10px; font-size: 11.5px; line-height: 1.5; color: var(--text-muted, #8a95a3); }
+.ts-foot p { margin: 0 0 2px; }
 .ts-asof { margin-left: auto; font-size: 11px; opacity: 0.55; }
 .ts-stale {
   font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 4px;
@@ -863,6 +867,25 @@ onMounted(() => {
 .negative { color: var(--stock-down, #60a5fa); }
 
 @media (max-width: 600px) {
+  .today-tab { gap: 10px; }
+  .today-overnight, .today-macro { padding: 2px 4px; gap: 4px 10px; }
+  .today-section { padding: 14px 12px; }
+  .ts-title-row { gap: 4px 8px; }
+  .ts-title-row h2 { font-size: 15px; }
+  .ts-hint { order: 1; flex-basis: 100%; }   /* 제목과 계산 시각을 한 줄에, 설명은 그 아래 */
+  /* 후보 카드 — 가격 칸이 폭을 차지해 이름과 꼬리표가 좁은 칸에서 한 개씩 줄바꿈됐다(한 종목 150~200px, 2026-12-28).
+     첫 줄은 이름·점수와 가격, 꼬리표는 그 아래 온 폭으로 */
+  .candidate-card {
+    display: grid; grid-template-columns: 22px minmax(0, 1fr) auto;
+    grid-template-areas: 'rank head price' '. tags tags';
+    align-items: start; gap: 5px 8px; padding: 10px 2px;
+  }
+  .cc-main { display: contents; }
+  .cc-rank { grid-area: rank; min-width: 0; line-height: 24px; }
+  .cc-head { grid-area: head; gap: 2px 6px; }
+  .cc-tags { grid-area: tags; margin-top: 0; gap: 4px; }
+  .cc-price { grid-area: price; }
+  .cc-price-num { display: inline; margin-right: 6px; }
   .today-market { gap: 10px; font-size: 12px; }
   .tm-status { flex-basis: 100%; margin-left: 0; }
   /* 간밤·매크로: "라벨 · 판정 · 미검증 참고" 한 줄 + 근거 한 줄. 배지가 오른쪽 끝(margin-left:auto)에 있으면

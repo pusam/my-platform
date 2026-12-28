@@ -29,7 +29,8 @@ export function botSummarySignal(stats) {
 /** 외국인 순매수 카드 문구 — 집계 기준일을 붙인다(주말·장전엔 지난 거래일 값이다). */
 export function investorReason(trade) {
   const day = toMonthDay(trade && trade.tradeDate)
-  const amount = trade && trade.netBuyAmount != null ? `순매수 ${trade.netBuyAmount}억` : '순매수 -'
+  const n = trade && trade.netBuyAmount != null && trade.netBuyAmount !== '' ? Number(trade.netBuyAmount) : NaN
+  const amount = Number.isFinite(n) ? `순매수 ${n.toLocaleString('ko-KR', { maximumFractionDigits: 1 })}억` : '순매수 -'
   return day ? `${amount} · ${day} 집계` : amount
 }
 

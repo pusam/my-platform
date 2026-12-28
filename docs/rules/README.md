@@ -181,3 +181,5 @@
 | §ia.8 | `docs/rules/ia-frontend.md` | 내 사이트 바로가기(/sites)는 주식 화면이 아니라 운영 편의 화면이다(2026-11-12) |
 | §ia.9 | `docs/rules/ia-frontend.md` | 💎저평가 목록의 시가총액 크기 보기(2026-11-19) |
 | §ia.10 | `docs/rules/ia-frontend.md` | 👑주도주 목록(2026-11-19) |
+| §ia.11 | `docs/rules/ia-frontend.md` | '이 목록대로 샀다면' — 발굴 두 목록의 지난 성적(2026-12-28) |
+| §ia.12 | `docs/rules/ia-frontend.md` | '오늘'·'발굴' 폰 화면(2026-12-28) |
