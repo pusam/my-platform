@@ -56,7 +56,15 @@ public class AiStockAnalysisService {
 
     // 분석 결과 캐시
     private volatile AiAnalysisResponseDto cachedAnalysis;
-    private volatile LocalDateTime lastAnalysisTime;
+    /** 이 시각이 지나면 조회 때 다시 분석한다 — null 이면 아직 한 번도 안 돌았다. */
+    private volatile LocalDateTime nextAnalysisAt;
+    private volatile boolean onHold;               // 시세가 모자라 미룬 상태 — 로그는 상태가 바뀔 때만(§5.9)
+
+    private static final int REFRESH_MINUTES = 60;
+    private static final int RETRY_MINUTES = 10;
+    /** 마지막으로 성립한 결과의 사본 — 저녁 배포로 재시작해도 그날 결과가 남게(Redis, 값의 날짜는 {@link #ifCurrent} 가 본다). */
+    private static final String LAST_RESULT_KEY = "last";
+    private static final java.time.Duration LAST_RESULT_TTL = java.time.Duration.ofDays(6);
 
     // 점수 가중치 (TA = DB 일봉 캐시 기반. 데이터 부족 종목은 점수 50으로 폴백되므로 영향 안전)
     private static final double TECHNICAL_WEIGHT = 0.15;   // 기술적 분석 15%
@@ -116,12 +124,11 @@ public class AiStockAnalysisService {
      * 읽어 같은 값을 다시 put 해 TTL 이 계속 연장됐다 — 9·12·15시 정기 분석이 돌아도 화면엔 그날 첫 스냅샷이 남았다.
      */
     public AiAnalysisResponseDto getComputedAnalysis() {
-        // 내부 메모리 캐시 (1시간 이내면 재사용)
-        if (cachedAnalysis == null || lastAnalysisTime == null ||
-            lastAnalysisTime.isBefore(LocalDateTime.now().minusHours(1))) {
+        // 내부 메모리 캐시 (1시간 이내면 재사용). 결과가 없다고 매번 다시 돌지 않는다 — 종합 신호는 종목마다 부른다.
+        if (nextAnalysisAt == null || !LocalDateTime.now().isBefore(nextAnalysisAt)) {
             runAnalysis();
         }
-        return cachedAnalysis;
+        return ifCurrent(cachedAnalysis);
     }
 
     /**
@@ -129,7 +136,7 @@ public class AiStockAnalysisService {
      */
     public AiAnalysisResponseDto refreshAnalysis() {
         runAnalysis();
-        return cachedAnalysis;
+        return ifCurrent(cachedAnalysis);
     }
 
     /**
@@ -144,11 +151,30 @@ public class AiStockAnalysisService {
     }
 
     /**
+     * 시세를 아는 종목이 후보의 5분의 1은 돼야 분석이다(2026-12-28, §4b.11) — 순수. 분석은 KIS 를 부르지 않고 5분 캐시만 읽어서, 캐시가 빈
+     * 09:00 정각(0/50)이나 저녁(1~5/50)에 돌면 '추천할 종목이 없다'가 아니라 '모른다'다.
+     */
+    static boolean enoughPrices(int priced, int candidates) {
+        return priced > 0 && priced * 5 >= candidates;
+    }
+
+    /** 지금 장(그날 거래 시작 전·휴장일엔 직전 거래일)에 낸 결과만 — 그보다 오래된 것은 모름(null)이다. */
+    private AiAnalysisResponseDto ifCurrent(AiAnalysisResponseDto result) {
+        if (result == null || result.getAnalyzedAt() == null) return null;
+        LocalDateTime now = LocalDateTime.now();
+        LocalDate day = now.toLocalDate();
+        boolean started = !marketCalendar.isMarketClosed(day) && !now.toLocalTime().isBefore(marketCalendar.tradingStartOf(day));
+        LocalDate session = started ? day : marketCalendar.minusTradingDays(day, 1);
+        return result.getAnalyzedAt().toLocalDate().isBefore(session) ? null : result;
+    }
+
+    /**
      * 분석 실행
      */
     private synchronized void runAnalysis() {
+        nextAnalysisAt = LocalDateTime.now().plusMinutes(RETRY_MINUTES);     // 미루거나 실패하면 이만큼 뒤에 다시
         try {
-            log.info("AI 주식 분석 시작...");
+            log.debug("AI 주식 분석 시작...");
 
             // 1. 연속 순매수 종목 조회
             List<ConsecutiveBuyDto> foreignConsecutive = investorTradeService.getConsecutiveBuyStocks("FOREIGN", 3);
@@ -181,11 +207,24 @@ public class AiStockAnalysisService {
                     .limit(50)
                     .collect(Collectors.toList());
 
-            log.info("분석 대상 종목 수: {}", stockCodes.size());
+            log.debug("분석 대상 종목 수: {}", stockCodes.size());
 
             // 3. 주가 데이터 캐시에서 일괄 조회 (API 호출 없이)
             Map<String, StockPriceDto> priceMap = stockPriceService.getStockPricesFromCacheOnly(stockCodes);
-            log.info("캐시된 주가 데이터: {}/{}개", priceMap.size(), stockCodes.size());
+            log.debug("캐시된 주가 데이터: {}/{}개", priceMap.size(), stockCodes.size());
+            if (!enoughPrices(priceMap.size(), stockCodes.size())) {
+                if (cachedAnalysis == null) {
+                    cachedAnalysis = redisCacheService.get(
+                            MarketCacheWarmerService.getCacheAiStrategy(), LAST_RESULT_KEY, AiAnalysisResponseDto.class);
+                }
+                if (!onHold) {
+                    AiAnalysisResponseDto kept = ifCurrent(cachedAnalysis);
+                    log.info("AI 분석 보류 — 시세를 아는 종목 {}/{}, {} ({}분마다 다시)", priceMap.size(), stockCodes.size(),
+                            kept == null ? "앞 결과 없음(모름)" : "앞 결과 유지 " + kept.getAnalyzedAt().withNano(0), RETRY_MINUTES);
+                }
+                onHold = true;
+                return;
+            }
 
             // 4. 각 종목 분석 (캐시된 데이터만 사용)
             Map<String, ConsecutiveBuyDto> foreignMap = foreignConsecutive.stream()
@@ -281,13 +320,15 @@ public class AiStockAnalysisService {
                     .ensembleInfo(ensembleInfo)
                     .analyzedAt(LocalDateTime.now())
                     .build();
-            lastAnalysisTime = LocalDateTime.now();
+            nextAnalysisAt = LocalDateTime.now().plusMinutes(REFRESH_MINUTES);
+            onHold = false;
+            redisCacheService.put(MarketCacheWarmerService.getCacheAiStrategy(), LAST_RESULT_KEY, cachedAnalysis, LAST_RESULT_TTL);
 
             // 10. 고득점 종목 텔레그램 알림
             sendHighScoreAlerts(shortTermPicks, longTermPicks);
 
-            log.info("AI 분석 완료 - 단기: {}개, 중장기: {}개",
-                    shortTermPicks.size(), longTermPicks.size());
+            log.info("AI 분석 완료 - 단기: {}개, 중장기: {}개 (시세 {}/{}종목)",
+                    shortTermPicks.size(), longTermPicks.size(), priceMap.size(), stockCodes.size());
 
         } catch (Exception e) {
             log.error("AI 분석 실패: {}", e.getMessage(), e);
