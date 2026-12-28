@@ -14,6 +14,8 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -59,6 +61,23 @@ public class RecentQuarterResultService {
      */
     public record Quarters(boolean available, Map<String, Quarter> byCode) {}
 
+    /** 종목 상세 표의 한 줄 — 금액은 억 원, 모르면 null. {@code preliminaryOn} 은 회사가 먼저 낸 값이면 그 공시일. */
+    public record QuarterRow(LocalDate periodEnd, BigDecimal revenueEok, BigDecimal operatingProfitEok, BigDecimal netIncomeEok,
+                             LocalDate preliminaryOn) {
+        private boolean blank() {
+            return revenueEok == null && operatingProfitEok == null && netIncomeEok == null;
+        }
+    }
+
+    /**
+     * 종목 상세의 분기 실적(2026-12-29).
+     *
+     * @param available 읽었는가 — false 면 조회 실패(빈 표와 다르다)
+     * @param latest    목록 카드와 같은 '최근 분기와 1년 전' — 모르거나 묵었으면 null
+     * @param rows      최근 다섯 분기, 새 것부터 — 맨 위와 맨 아래가 같은 계절이다. 가운데 모르는 분기는 빈 줄로 남긴다
+     */
+    public record History(boolean available, Quarter latest, List<QuarterRow> rows) {}
+
     public Quarters of(Collection<String> codes) {
         if (codes == null || codes.isEmpty()) return new Quarters(true, Map.of());
         LocalDate today = LocalDate.now(clock);
@@ -78,6 +97,63 @@ public class RecentQuarterResultService {
             log.warn("[목록 분기 이익] 조회 실패 — 분기 이익 없이 목록을 준다: {}", e.getMessage());
             return new Quarters(false, Map.of());
         }
+    }
+
+    /** 한 종목의 최근 다섯 분기 — 목록 카드에서 본 '1년 전보다 -51%'를 눌러 들어왔을 때 그 앞뒤 분기를 보인다. 표시 전용. */
+    public History historyOf(String code) {
+        LocalDate today = LocalDate.now(clock);
+        List<String> one = List.of(code);
+        try {
+            List<StockQuarterlyFinancial> own = repository.findByStockCodeInAndPeriodEndGreaterThanEqual(one, today.minusMonths(LOOKBACK_MONTHS));
+            PreliminaryResult announced = preliminaryResults.latestOf(one, today.minusMonths(LOOKBACK_MONTHS)).get(code);
+            return new History(true, latest(own, announced, fiscalMonths(one).get(code), today), rows(own, announced));
+        } catch (Exception e) {
+            log.warn("[분기 실적] {} 조회 실패: {}", code, e.getMessage());
+            return new History(false, null, List.of());
+        }
+    }
+
+    private static List<QuarterRow> rows(List<StockQuarterlyFinancial> own, PreliminaryResult announced) {
+        List<Figures> individuals = QuarterlyFinancials.usableFromStored(own).stream().filter(f -> f.periodEnd() != null).toList();
+        Figures newest = individuals.stream().max(Comparator.comparing(Figures::periodEnd)).orElse(null);
+        if (newest == null) return List.of();
+        Map<YearMonth, QuarterRow> byMonth = new HashMap<>();
+        for (Figures f : individuals) byMonth.put(YearMonth.from(f.periodEnd()), rowOf(f));
+
+        YearMonth top = YearMonth.from(newest.periodEnd());
+        Figures yearAgo;
+        if (announced != null && announced.getPeriodEnd().isAfter(newest.periodEnd())) {
+            top = YearMonth.from(announced.getPeriodEnd());
+            byMonth.put(top, new QuarterRow(announced.getPeriodEnd(), announced.getRevenue(), announced.getOperatingProfit(),
+                    announced.getNetIncome(), announced.getAnnouncedOn()));
+            yearAgo = new Figures(null, top.minusYears(1).atEndOfMonth(), announced.getRevenueYearAgo(),
+                    announced.getOperatingProfitYearAgo(), announced.getNetIncomeYearAgo(), false);
+            QuarterRow filed = byMonth.get(top.minusYears(1));
+            if (filed != null) {
+                yearAgo = new Figures(null, filed.periodEnd(), orElse(yearAgo.revenue(), filed.revenueEok()),
+                        orElse(yearAgo.operatingProfit(), filed.operatingProfitEok()), orElse(yearAgo.netIncome(), filed.netIncomeEok()), false);
+            }
+        } else {
+            yearAgo = QuarterlyFinancials.comparableYearAgo(own, individuals, newest);
+        }
+        // 작년 칸은 머리 줄이 견준 바로 그 값 — 회사가 다시 적은 숫자 옆에 옛 숫자를 두면 말과 표가 어긋난다
+        if (yearAgo != null) byMonth.put(top.minusYears(1), rowOf(yearAgo));
+
+        List<QuarterRow> out = new ArrayList<>();
+        for (int back = 0; back <= 12; back += 3) {
+            YearMonth month = top.minusMonths(back);
+            out.add(byMonth.getOrDefault(month, new QuarterRow(month.atEndOfMonth(), null, null, null, null)));
+        }
+        while (!out.isEmpty() && out.get(out.size() - 1).blank()) out.remove(out.size() - 1);
+        return out;
+    }
+
+    private static QuarterRow rowOf(Figures f) {
+        return new QuarterRow(f.periodEnd(), f.revenue(), f.operatingProfit(), f.netIncome(), null);
+    }
+
+    private static BigDecimal orElse(BigDecimal value, BigDecimal other) {
+        return value != null ? value : other;
     }
 
     private static Quarter latest(List<StockQuarterlyFinancial> own, PreliminaryResult announced, Integer fiscalMonth, LocalDate today) {

@@ -2,6 +2,7 @@ package com.myplatform.backend.controller;
 
 import com.myplatform.backend.dto.StockDetailDto;
 import com.myplatform.backend.dto.StockDetailDto.*;
+import com.myplatform.backend.service.RecentQuarterResultService;
 import com.myplatform.backend.service.StockDetailService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -15,9 +16,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.mockito.Mockito.when;
@@ -39,6 +42,9 @@ class StockDetailControllerTest {
 
     @Mock
     private StockDetailService stockDetailService;
+
+    @Mock
+    private RecentQuarterResultService recentQuarterResultService;
 
     @InjectMocks
     private StockDetailController stockDetailController;
@@ -62,6 +68,21 @@ class StockDetailControllerTest {
                         .tradingVolume(10000000L)
                         .build())
                 .build();
+    }
+
+    // ========== /quarters ==========
+
+    @Test
+    @DisplayName("GET /api/stock/{code}/quarters — 최근 분기 실적 표")
+    void quarters() throws Exception {
+        when(recentQuarterResultService.historyOf(STOCK_CODE)).thenReturn(new RecentQuarterResultService.History(true, null, List.of(
+                new RecentQuarterResultService.QuarterRow(LocalDate.of(2026, 9, 30), new BigDecimal("860000"), new BigDecimal("121000"), null, null))));
+
+        mockMvc.perform(get("/api/stock/{code}/quarters", STOCK_CODE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.available").value(true))
+                .andExpect(jsonPath("$.data.rows[0].operatingProfitEok").value(121000));
     }
 
     // ========== /summary ==========

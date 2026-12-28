@@ -210,4 +210,86 @@ class RecentQuarterResultServiceTest {
         announced(LocalDate.of(2026, 12, 31), "200", "100");
         assertThat(service(LocalDate.of(2027, 9, 1)).of(List.of("005930")).byCode()).isEmpty();
     }
+
+    // ===== 종목 상세의 분기 실적 표(최근 다섯 분기) =====
+
+    private static List<LocalDate> ends(RecentQuarterResultService.History h) {
+        return h.rows().stream().map(RecentQuarterResultService.QuarterRow::periodEnd).toList();
+    }
+
+    @Test
+    @DisplayName("상세 표 — 최근 다섯 분기를 새 것부터. 맨 위와 맨 아래가 같은 계절이고, 머리 줄은 목록 카드와 같은 값이다")
+    void fiveQuartersNewestFirst() {
+        stored(row("011780", LocalDate.of(2025, 6, 30), "300", "200"), row("011780", LocalDate.of(2025, 9, 30), "844.34", "1069.26"),
+                row("011780", LocalDate.of(2025, 12, 31), "600", "500"), row("011780", LocalDate.of(2026, 3, 31), "550", "450"),
+                row("011780", LocalDate.of(2026, 6, 30), "500", "400"), row("011780", SEP, "-208.28", "-220"));
+
+        RecentQuarterResultService.History h = service().historyOf("011780");
+
+        assertThat(h.available()).isTrue();
+        assertThat(ends(h)).containsExactly(SEP, LocalDate.of(2026, 6, 30), LocalDate.of(2026, 3, 31), LocalDate.of(2025, 12, 31), LocalDate.of(2025, 9, 30));
+        assertThat(h.rows().get(0).operatingProfitEok()).isEqualByComparingTo("-208.28");
+        assertThat(h.rows().get(0).revenueEok()).isEqualByComparingTo("1000");
+        assertThat(h.rows().get(4).netIncomeEok()).isEqualByComparingTo("1069.26");
+        assertThat(h.latest()).isEqualTo(service().of(List.of("011780")).byCode().get("011780"));
+    }
+
+    @Test
+    @DisplayName("작년 같은 분기 칸은 머리 줄이 견준 값이다 — 회사가 다시 적은 1,175억 옆에 옛 225억을 두면 '줄었다'는 말과 표가 어긋난다")
+    void yearAgoRowIsTheValueTheHeadlineCompares() {
+        StockQuarterlyFinancial latest = row("272210", SEP, "991.50", "700");
+        latest.setYearAgoOperatingProfit(new BigDecimal("1175.20"));
+        stored(row("272210", LocalDate.of(2025, 9, 30), "225.21", "300"), row("272210", LocalDate.of(2026, 6, 30), "500", "400"), latest);
+
+        RecentQuarterResultService.History h = service().historyOf("272210");
+
+        RecentQuarterResultService.QuarterRow yearAgo = h.rows().get(4);
+        assertThat(yearAgo.periodEnd()).isEqualTo(LocalDate.of(2025, 9, 30));
+        assertThat(yearAgo.operatingProfitEok()).isEqualByComparingTo("1175.20");
+        assertThat(yearAgo.netIncomeEok()).isEqualByComparingTo("300");
+        assertThat(yearAgo.revenueEok()).as("다시 적지 않은 칸은 작년에 낸 값").isEqualByComparingTo("1000");
+    }
+
+    @Test
+    @DisplayName("가운데 빠진 분기는 '모름' 줄로 남긴다 — 건너뛰면 이어진 분기로 읽힌다. 그 앞이 아예 없으면(새 상장) 줄을 만들지 않는다")
+    void missingQuarterStaysAsUnknown() {
+        stored(row("0011A0", LocalDate.of(2026, 3, 31), "10", "8"), row("0011A0", SEP, "12", "9"));
+
+        RecentQuarterResultService.History h = service().historyOf("0011A0");
+
+        assertThat(ends(h)).containsExactly(SEP, LocalDate.of(2026, 6, 30), LocalDate.of(2026, 3, 31));
+        assertThat(h.rows().get(1).operatingProfitEok()).isNull();
+        assertThat(h.rows().get(1).revenueEok()).isNull();
+        assertThat(h.rows().get(1).netIncomeEok()).isNull();
+    }
+
+    @Test
+    @DisplayName("회사가 먼저 낸 잠정실적은 맨 위 줄 — 발표일을 같이 주고, 작년 칸은 그 공시가 적은 값(없으면 보고서 값)")
+    void preliminaryResultIsTheTopRow() {
+        stored(row("005930", LocalDate.of(2025, 9, 30), "70", "60"), row("005930", LocalDate.of(2025, 12, 31), "90", "80"), row("005930", SEP, "130", "100"));
+        announced(LocalDate.of(2026, 12, 31), "200", "95");
+
+        RecentQuarterResultService.History h = service(LocalDate.of(2027, 1, 11)).historyOf("005930");
+
+        assertThat(h.rows()).hasSize(5);
+        assertThat(h.rows().get(0).periodEnd()).isEqualTo(LocalDate.of(2026, 12, 31));
+        assertThat(h.rows().get(0).operatingProfitEok()).isEqualByComparingTo("200");
+        assertThat(h.rows().get(0).preliminaryOn()).isEqualTo(LocalDate.of(2027, 1, 8));
+        assertThat(h.rows().get(1).periodEnd()).isEqualTo(SEP);
+        assertThat(h.rows().get(1).preliminaryOn()).isNull();
+        assertThat(h.rows().get(4).periodEnd()).isEqualTo(LocalDate.of(2025, 12, 31));
+        assertThat(h.rows().get(4).operatingProfitEok()).isEqualByComparingTo("95");
+        assertThat(h.rows().get(4).netIncomeEok()).isEqualByComparingTo("80");
+        assertThat(h.latest().preliminaryOn()).isEqualTo(LocalDate.of(2027, 1, 8));
+    }
+
+    @Test
+    @DisplayName("분기 실적이 없는 종목은 빈 표, 읽지 못했으면 조회 실패 — 둘을 섞지 않는다")
+    void historyFailureIsNotEmpty() {
+        stored();
+        assertThat(service().historyOf("069500")).isEqualTo(new RecentQuarterResultService.History(true, null, List.of()));
+
+        when(repository.findByStockCodeInAndPeriodEndGreaterThanEqual(anyCollection(), any())).thenThrow(new IllegalStateException("db"));
+        assertThat(service().historyOf("011780").available()).isFalse();
+    }
 }

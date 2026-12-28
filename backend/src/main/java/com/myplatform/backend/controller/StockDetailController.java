@@ -10,6 +10,7 @@ import com.myplatform.backend.service.BuyChecklistService;
 import com.myplatform.backend.service.CatalystHistoryService;
 import com.myplatform.backend.service.IntradayChartService;
 import com.myplatform.backend.service.RecentDisclosureService;
+import com.myplatform.backend.service.RecentQuarterResultService;
 import com.myplatform.backend.service.SignalHistoryService;
 import com.myplatform.backend.service.StockCatalystService;
 import com.myplatform.backend.service.StockConclusionService;
@@ -51,6 +52,7 @@ public class StockDetailController {
     private final IntradayChartService intradayChartService;
     private final SignalHistoryService signalHistoryService;
     private final RecentDisclosureService recentDisclosureService;
+    private final RecentQuarterResultService recentQuarterResultService;
 
     @GetMapping("/{stockCode}/summary")
     @Operation(
@@ -255,6 +257,21 @@ public class StockDetailController {
             response.put("message", "재료 이력 조회에 실패했습니다.");
             return ResponseEntity.internalServerError().body(response);
         }
+    }
+
+    @GetMapping("/{stockCode}/quarters")
+    @Operation(
+        summary = "종목 최근 분기 실적 (다섯 분기)",
+        description = "매출·영업이익·순이익(억 원, DART 공시)을 새 분기부터. 회사가 먼저 낸 잠정실적은 preliminaryOn 에 발표일이 있다. " +
+                     "조회 실패는 available=false, 모르는 칸은 null. 표시 전용, 산식 미편입."
+    )
+    public ResponseEntity<Map<String, Object>> getRecentQuarters(
+            @Parameter(description = "종목코드 (6자리)", example = "005930")
+            @PathVariable String stockCode) {
+        Map<String, Object> response = new HashMap<>();
+        response.put("success", true);
+        response.put("data", recentQuarterResultService.historyOf(stockCode));
+        return ResponseEntity.ok(response);
     }
 
     @GetMapping("/{stockCode}/disclosures")

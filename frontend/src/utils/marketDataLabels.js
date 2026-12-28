@@ -290,6 +290,8 @@ export function quarterResultParts(stockCode, quarters) {
   return parts
 }
 
+const PRELIMINARY_NOTE = '잠정은 그 날짜에 회사가 보고서보다 먼저 발표한 값이라 바뀔 수 있습니다'
+
 /**
  * 목록 아래 한 줄 — 분기 이익을 무엇과 견준 값인지. 못 읽었으면 그렇게 말하고, 보이는 값이 없으면 빈 문자열.
  * '1/8 잠정'이 하나라도 보이면 그 뜻도 적는다(2026-12-29).
@@ -300,7 +302,44 @@ export function quarterResultNote(quarters) {
   const shown = Object.values(quarters.byCode || {})
   if (!shown.length) return ''
   return '분기 이익은 최근 분기를 1년 전 같은 분기와 견준 값(공시)'
-    + (shown.some((q) => q?.preliminaryOn) ? ' · 잠정은 그 날짜에 회사가 보고서보다 먼저 발표한 값이라 바뀔 수 있습니다' : '')
+    + (shown.some((q) => q?.preliminaryOn) ? ` · ${PRELIMINARY_NOTE}` : '')
+}
+
+/** 표 안의 억 원 숫자 — 단위를 섞지 않는다(위아래로 견주는 표). 10 미만은 소수로, 모르면 '-'. */
+function eokCell(v) {
+  const n = v == null || v === '' ? NaN : Number(v)
+  if (!Number.isFinite(n)) return { text: '-', sign: '' }
+  const size = Math.abs(n)
+  const text = n.toLocaleString('ko-KR', { maximumFractionDigits: size >= 10 ? 0 : size >= 1 ? 1 : 2 })
+  return { text: text === '-0' ? '0' : text, sign: n < 0 ? 'negative' : '' }
+}
+
+/**
+ * 종목 상세 분기 실적 표의 줄(2026-12-29) — 기간은 '26년 7~9월'(결산월이 회사마다 달라 '3분기'라 하지 않는다. 해를 넘는 석 달은 시작한
+ * 해로). 회사가 보고서보다 먼저 낸 값이면 early '1/8 잠정'.
+ * @param history 서버 응답 { rows: [{ periodEnd, revenueEok, operatingProfitEok, netIncomeEok, preliminaryOn }] } — 억 원, 새 분기부터
+ */
+export function quarterHistoryRows(history) {
+  return (history?.rows || []).filter((r) => quarterMonths(r?.periodEnd)).map((r) => {
+    const month = Number(r.periodEnd.slice(5, 7))
+    const year = Number(r.periodEnd.slice(0, 4)) - (month < 3 ? 1 : 0)
+    return {
+      key: r.periodEnd,
+      period: `${String(year).slice(2)}년 ${quarterMonths(r.periodEnd)}`,
+      early: r.preliminaryOn ? `${shortDay(r.preliminaryOn)} 잠정` : '',
+      cells: [eokCell(r.revenueEok), eokCell(r.operatingProfitEok), eokCell(r.netIncomeEok)]
+    }
+  })
+}
+
+/** 표 아래 한 줄 — 어디서 온 값이고 무엇과 견주면 되는지. 줄이 없으면 빈 문자열. */
+export function quarterHistoryNote(history) {
+  const rows = quarterHistoryRows(history)
+  if (!rows.length) return ''
+  return ['DART 공시',
+    rows.length === 5 && '맨 위와 맨 아래가 같은 석 달(1년 차이)',
+    rows.some((r) => r.early) && PRELIMINARY_NOTE,
+    rows.some((r) => r.cells.some((c) => c.text === '-')) && "'-'는 모르는 값"].filter(Boolean).join(' · ')
 }
 
 /** 하루 평균 거래대금(억 원) → '3,300만원'·'4.96억'·'12.3억'·'909억'(2026-12-28). 작은 값이 '0억'으로 뭉개지지 않게 — 모르면 '-'. */

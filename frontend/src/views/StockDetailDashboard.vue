@@ -313,6 +313,7 @@
           <div class="data-source-note" v-if="financial?.forwardPer || financial?.forwardPbr">
             *Forward 지표: EPS 성장률 기반 자체 추정 | 목표주가: 네이버 금융 (FnGuide)
           </div>
+          <QuarterHistoryTable v-if="stockCode" :stock-code="stockCode" />
         </div>
 
         <!-- Peer Group 비교 → 심화존(DetailSection)으로 이동 (P-IA) -->
@@ -601,6 +602,7 @@ import PeerComparisonCard from '../components/v2/PeerComparisonCard.vue';
 import DetailSection from '../components/v2/DetailSection.vue';
 import SignalHistorySection from '../components/v2/SignalHistorySection.vue';
 import CatalystHistorySection from '../components/v2/CatalystHistorySection.vue';
+import QuarterHistoryTable from '../components/v2/QuarterHistoryTable.vue';
 import RecentDisclosuresSection from '../components/v2/RecentDisclosuresSection.vue';
 import YoutubeOpinionSection from '../components/v2/YoutubeOpinionSection.vue';
 import InvestorTrendTab from '../components/v2/InvestorTrendTab.vue';
