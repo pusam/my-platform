@@ -52,6 +52,25 @@ export function eokCell(v) {
   return (num > 0 ? '+' : '-') + text
 }
 
+/** KRX 호가 단위(2023-01-25~) — 계산으로 나온 가격(매물대 가운데 값 등)을 실제로 있는 가격으로 맞출 때 쓴다. */
+export function tickSize(price) {
+  const p = Number(price)
+  if (p < 2000) return 1
+  if (p < 5000) return 5
+  if (p < 20000) return 10
+  if (p < 50000) return 50
+  if (p < 200000) return 100
+  return p < 500000 ? 500 : 1000
+}
+
+/** 호가 단위로 맞춘 가격 — '7,570'. 숫자가 아니면 '-'. */
+export function priceAtTick(price) {
+  const p = Number(price)
+  if (price == null || price === '' || !Number.isFinite(p)) return '-'
+  const t = tickSize(p)
+  return (Math.round(p / t) * t).toLocaleString('ko-KR')
+}
+
 /**
  * 지표 기준 종가 라벨 — 'MM/DD 종가'(2026-10-07). 종목 진단의 RSI·20일선은 마감이 확정된 봉까지로 계산하므로(장중엔 직전 거래일)
  * 같은 화면의 차트 해설(오늘 시세 기준)과 값이 다를 수 있다 — 그 기준을 칸에 적는다. 모르면 ''(줄을 숨긴다).

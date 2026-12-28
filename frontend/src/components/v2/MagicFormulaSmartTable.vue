@@ -278,7 +278,7 @@ function generateInsight(stock) {
   if (stock.dividendYield != null && stock.dividendYield > 3) p.push('배당 매력 보유')
   if (stock.profitGrowth != null && stock.profitGrowth > 30) p.push('가파른 이익 성장세')
   if (stock.pbr != null && stock.pbr < 0.7) p.push('순자산 대비 할인 거래 중')
-  return p.length > 0 ? p.slice(0, 2).join(', ') : '실적 대비 저평가 구간, 배당 매력 보유'
+  return p.slice(0, 2).join(', ') || '-'   // 근거가 없으면 말하지 않는다 — 예전엔 '저평가 구간, 배당 매력 보유'를 지어냈다(2026-12-28)
 }
 
 // Smart Score 계산

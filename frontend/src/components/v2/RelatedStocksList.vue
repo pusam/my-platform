@@ -3,11 +3,10 @@
     <div class="related-header">
       <span class="related-icon">🔗</span>
       <h3 class="related-title">함께 움직이는 종목</h3>
-      <InfoTooltip title="관련 종목 (correlation)">
-        <p>같은 섹터 종목 중 최근 60일 일변화율이 비슷한 패턴을 보인 top 5.</p>
-        <p><strong>상관 0.5+</strong>: 같이 움직이는 경향. <strong>0.7+</strong>: 매우 강함.</p>
-        <p>왜 유용? <em>한 종목 보유 시 같이 움직이는 종목도 영향 받을 수 있음.</em>
-          분산투자 / 동반 매수·매도 결정에 참고.</p>
+      <InfoTooltip title="하루 등락이 비슷했던 종목">
+        <p>같은 섹터에서 하루 등락률이 가장 비슷하게 움직인 종목입니다(상관 0.5 이상, 많아야 다섯). 두 종목의 일봉이 함께 있는
+          최근 40~60거래일로 셉니다.</p>
+        <p>1에 가까울수록 같은 날 같은 방향으로 움직였다는 뜻입니다. 같이 들고 있으면 같이 내릴 수 있습니다.</p>
       </InfoTooltip>
     </div>
     <div class="related-list">
@@ -41,7 +40,7 @@ const getCorrClass = (c) => {
 
 <style scoped>
 .related-section {
-  margin: 12px 16px;
+  margin: 12px 0;
   padding: 12px 14px;
   background: var(--surface-card-soft, rgba(20, 24, 38, 0.6));
   border-radius: 10px;

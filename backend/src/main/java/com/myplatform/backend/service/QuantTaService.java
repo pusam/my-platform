@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.TreeMap;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -57,6 +58,7 @@ public class QuantTaService {
     private static final int MIN_HISTORY_DAYS = 25;       // 최소 일봉 수 (MA20 + RSI 안정성)
     private static final int LOAD_WINDOW_DAYS = 130;      // 로드 창 (영업일 기준 약 6개월)
     private static final int CORRELATION_DAYS = 60;       // 상관관계 기본 윈도우
+    private static final int MIN_RELATED_DAYS = 40;       // 관련 종목 — 두 종목이 함께 가진 날이 이보다 적으면 말하지 않는다
     private static final int MAX_CORRELATION_STOCKS = 30; // 매트릭스 상한 (n^2 폭증 방지)
     private static final int BULK_COLLECT_RATE_MS = 450;  // KIS 호출 간격 (Rate Limit 보호)
     private static final int BULK_COLLECT_MAX = 1000;     // 단일 작업 상한
@@ -270,7 +272,11 @@ public class QuantTaService {
 
     /**
      * 종목 → 함께 움직이는 관련 종목 top N.
-     * 같은 섹터 종목들과 60일 종가 correlation 계산 → 0.5+ desc 정렬.
+     * 같은 섹터 종목들과 하루 등락률의 상관 → 0.5 이상만 큰 순.
+     *
+     * <p><b>두 종목이 함께 가진 날짜로 잰다</b>(2026-12-28). 매트릭스({@link #correlation})는 모든 종목에 있는 날만 쓰는데, 일봉은
+     * 추천 후보였던 종목만 쌓여 일봉이 적은 종목 하나가 모두의 기간을 줄였다 — 화면은 '최근 60일'인데 중앙값 34일(섹터 156종목 중
+     * 117종목이 40일 미만)이었고 28종목은 카드가 비었다. 함께 있는 날이 {@link #MIN_RELATED_DAYS}일이 안 되면 말하지 않는다.
      *
      * Universe 결정:
      *  - SectorStockConfig 의 모든 섹터 중 입력 종목이 속한 섹터 합집합
@@ -290,44 +296,45 @@ public class QuantTaService {
         }
         if (universe.isEmpty()) return Collections.emptyList();
 
-        // correlation 호출용 universe = 자기 + 비교 후보 (자기 row 가 있어야 매트릭스에서 추출 가능)
         List<String> codes = new ArrayList<>();
         codes.add(stockCode);
         codes.addAll(universe.stream().limit(MAX_CORRELATION_STOCKS - 1).toList());
 
-        Map<String, Object> corrResult = correlation(codes, CORRELATION_DAYS);
-        double[][] matrix = (double[][]) corrResult.get("matrix");
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> stocksList = (List<Map<String, Object>>) corrResult.get("stocks");
-        if (matrix == null || stocksList == null || matrix.length == 0) return Collections.emptyList();
-
-        // stockCode 의 row 인덱스 찾기
-        int myIdx = -1;
-        for (int i = 0; i < stocksList.size(); i++) {
-            if (stockCode.equals(stocksList.get(i).get("stockCode"))) { myIdx = i; break; }
+        Map<String, TreeMap<LocalDate, Double>> closes = new HashMap<>();
+        Map<String, String> names = new HashMap<>();
+        for (StockPriceHistory h : priceHistoryRepository.findByStockCodesSince(codes, LocalDate.now().minusDays(CORRELATION_DAYS + 30L))) {
+            if (h.getClosePrice() == null || h.getClosePrice().signum() <= 0) continue;
+            closes.computeIfAbsent(h.getStockCode(), k -> new TreeMap<>()).put(h.getTradeDate(), h.getClosePrice().doubleValue());
+            if (h.getStockName() != null && !h.getStockName().isBlank()) names.put(h.getStockCode(), h.getStockName());
         }
-        if (myIdx < 0 || myIdx >= matrix.length) return Collections.emptyList();
+        TreeMap<LocalDate, Double> mine = closes.get(stockCode);
+        if (mine == null) return Collections.emptyList();
 
-        // 자기 row 의 다른 종목 correlation 추출 → 0.5+ desc top N
         List<RelatedStockDto> results = new ArrayList<>();
-        double[] myRow = matrix[myIdx];
-        for (int j = 0; j < stocksList.size() && j < myRow.length; j++) {
-            if (j == myIdx) continue;
-            double corr = myRow[j];
+        for (String code : codes) {
+            TreeMap<LocalDate, Double> other = closes.get(code);
+            if (other == null || code.equals(stockCode)) continue;
+            List<LocalDate> shared = mine.keySet().stream().filter(other::containsKey).toList();
+            if (shared.size() > CORRELATION_DAYS + 1) shared = shared.subList(shared.size() - CORRELATION_DAYS - 1, shared.size());
+            int days = shared.size() - 1;
+            if (days < MIN_RELATED_DAYS) continue;
+            double corr = pearson(dailyReturns(mine, shared), dailyReturns(other, shared));
             if (corr < 0.5) continue;
-            Map<String, Object> peer = stocksList.get(j);
-            String code = (String) peer.get("stockCode");
-            String name = (String) peer.get("stockName");
-            if (name == null || name.isBlank()) name = stockMasterService.getNameOrDefault(code, code);
-            results.add(new RelatedStockDto(code, name,
-                    BigDecimal.valueOf(corr).setScale(3, RoundingMode.HALF_UP)));
+            results.add(new RelatedStockDto(code, names.getOrDefault(code, stockMasterService.getNameOrDefault(code, code)),
+                    BigDecimal.valueOf(corr).setScale(3, RoundingMode.HALF_UP), days));
         }
         results.sort((a, b) -> b.correlation().compareTo(a.correlation()));
         return results.stream().limit(Math.max(1, Math.min(limit, 10))).toList();
     }
 
-    /** 관련 종목 결과 DTO. */
-    public record RelatedStockDto(String stockCode, String stockName, BigDecimal correlation) {}
+    private static double[] dailyReturns(Map<LocalDate, Double> closes, List<LocalDate> dates) {
+        double[] r = new double[dates.size() - 1];
+        for (int i = 1; i < dates.size(); i++) r[i - 1] = closes.get(dates.get(i)) / closes.get(dates.get(i - 1)) - 1;
+        return r;
+    }
+
+    /** 관련 종목 결과 DTO — days: 상관을 잰 거래일 수(두 종목이 함께 가진 날). */
+    public record RelatedStockDto(String stockCode, String stockName, BigDecimal correlation, int days) {}
 
     // ==================== 2-2. 강세 섹터 ====================
 

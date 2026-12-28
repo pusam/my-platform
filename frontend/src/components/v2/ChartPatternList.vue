@@ -10,7 +10,7 @@
         <div class="tip-row" style="margin-top:8px"><b>주의</b></div>
         <div class="tip-row">모든 패턴은 <em>참고용</em>. 단독 매수/매도 X</div>
         <div class="tip-row">신뢰도 높음 + 거래량 동반 시 의미</div>
-        <div class="tip-row">지지/저항 + Volume Profile 과 함께 보면 유용</div>
+        <div class="tip-row">이미 벗어난 모양은 빼고 보여 줍니다(지금 가격 기준)</div>
       </InfoTooltip>
       <span class="cps-disclaimer">참고용 · 자동매매 신호 아님</span>
     </div>
@@ -57,7 +57,7 @@ const getCpsSignalLabel = (s) => ({ BULLISH: '상승 신호', BEARISH: '하락 �
 
 <style scoped>
 .chart-patterns-section {
-  margin: 16px;
+  margin: 12px 0;
   padding: 14px 16px;
   background: var(--surface-card-soft, rgba(20, 24, 38, 0.6));
   border-radius: 10px;
@@ -89,8 +89,9 @@ const getCpsSignalLabel = (s) => ({ BULLISH: '상승 신호', BEARISH: '하락 �
   padding: 10px 12px;
   border-left: 3px solid #888;
 }
-.cps-card.sig-bullish { border-left-color: #22c55e; }
-.cps-card.sig-bearish { border-left-color: #ef4444; }
+/* 상승 빨강·하락 파랑 — 같은 화면의 등락률과 같은 색(2026-12-28, 예전엔 하락 신호가 빨강이라 등락률과 반대였다) */
+.cps-card.sig-bullish { border-left-color: var(--stock-up, #f87171); }
+.cps-card.sig-bearish { border-left-color: var(--stock-down, #60a5fa); }
 .cps-card.sig-neutral { border-left-color: #eab308; }
 .cps-card-head {
   display: flex;
@@ -109,8 +110,8 @@ const getCpsSignalLabel = (s) => ({ BULLISH: '상승 신호', BEARISH: '하락 �
 .cf-high   { background: rgba(34, 197, 94, 0.18); color: #86efac; }
 .cf-medium { background: rgba(234, 179, 8, 0.18); color: #fcd34d; }
 .cf-low    { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
-.sg-bullish { background: rgba(34, 197, 94, 0.18); color: #86efac; }
-.sg-bearish { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+.sg-bullish { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+.sg-bearish { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
 .sg-neutral { background: rgba(234, 179, 8, 0.18); color: #fcd34d; }
 .cps-card-desc { margin: 4px 0; font-size: 12px; opacity: 0.85; line-height: 1.4; }
 .cps-dates { font-size: 11px; opacity: 0.6; }

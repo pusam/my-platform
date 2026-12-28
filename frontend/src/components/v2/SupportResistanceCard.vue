@@ -17,7 +17,7 @@
         <div class="tip-row">지지 깨짐 → 다음 지지선까지 추가 하락</div>
         <div class="tip-row">저항 돌파(거래량↑) → 추세 전환 가능</div>
       </InfoTooltip>
-      <span class="sr-disclaimer">최근 90일 피벗 기준</span>
+      <span class="sr-disclaimer">최근 넉 달 일봉 기준</span>
     </div>
     <div class="sr-body">
       <!-- 위 저항선 (가까운 순으로 거꾸로 — 화면 위에서 멀리, 아래로 가까이) -->

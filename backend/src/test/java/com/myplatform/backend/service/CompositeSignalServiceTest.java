@@ -97,6 +97,22 @@ class CompositeSignalServiceTest {
     }
 
     @Test
+    @DisplayName("재현: 매물대 아래를 '저평가'라 하지 않는다 — PER·PBR 의 저평가와 섞인다")
+    void belowValueAreaIsNotCalledCheap() {
+        org.mockito.Mockito.when(chartPatternService.computeVolumeProfile("005930")).thenReturn(
+                com.myplatform.backend.dto.VolumeProfileDto.builder().val(new java.math.BigDecimal("8000")).build());
+        com.myplatform.backend.dto.StockPriceDto price = new com.myplatform.backend.dto.StockPriceDto();
+        price.setCurrentPrice(new java.math.BigDecimal("7570.00"));
+        org.mockito.Mockito.when(stockPriceService.getStockPrice("005930")).thenReturn(price);
+
+        com.myplatform.backend.dto.CompositeSignalDto.Signal s = signal(service.evaluate("005930"), "VALUE_AREA");
+
+        assertThat(s.isMatched()).isTrue();
+        assertThat(s.getLabel()).doesNotContain("저평가").contains("매물대");
+        assertThat(s.getDetail()).isEqualTo("지금 7,570원 · 매물대 아래쪽 끝 8,000원");
+    }
+
+    @Test
     @DisplayName("수급: 한쪽 조회가 실패하고 다른 쪽에 없으면 판정 불가, 다른 쪽에 있으면 매칭")
     void supplyPartialFailure() {
         com.myplatform.backend.dto.ConsecutiveBuyDto inst = new com.myplatform.backend.dto.ConsecutiveBuyDto();

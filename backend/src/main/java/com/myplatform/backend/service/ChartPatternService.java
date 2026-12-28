@@ -31,6 +31,8 @@ import java.util.List;
  *
  * 주의:
  *  - 사용자 참고용 인디케이터로만 사용. 자동매매 신호로 사용 금지.
+ *  - 모양은 지난 꺾임으로 찾지만 <b>살아 있는지는 지금 가격으로 본다</b>(2026-12-28) — 두 고점을 이미 넘은 더블탑, 아래 선이 깨진
+ *    상승 삼각형은 버린다. 신호선(넥라인·저항선)의 가격을 말하고, 이미 넘었으면 '넘으면'이라 하지 않는다.
  *  - 검출은 본질적으로 노이즈가 있어 confidence 와 함께 표시.
  *  - 임계치들은 단순 휴리스틱. 정확도 vs 회수율 trade-off.
  */
@@ -77,10 +79,10 @@ public class ChartPatternService {
         List<Pivot> lows = findPivotLows(candles);
 
         List<ChartPatternDto> results = new ArrayList<>();
-        addIfNotNull(results, detectDoubleTop(highs));
-        addIfNotNull(results, detectDoubleBottom(lows));
-        addIfNotNull(results, detectHeadAndShoulders(highs));
-        addIfNotNull(results, detectInverseHeadAndShoulders(lows));
+        addIfNotNull(results, detectDoubleTop(candles, highs));
+        addIfNotNull(results, detectDoubleBottom(candles, lows));
+        addIfNotNull(results, detectHeadAndShoulders(candles, highs));
+        addIfNotNull(results, detectInverseHeadAndShoulders(candles, lows));
         addIfNotNull(results, detectTriangle(candles, highs, lows));
         addIfNotNull(results, detectCupAndHandle(candles, highs, lows));
         return results;
@@ -90,13 +92,50 @@ public class ChartPatternService {
         if (pattern != null) list.add(pattern);
     }
 
+    // ==================== 지금 가격과 견주기 ====================
+
+    private static BigDecimal lastClose(List<Candle> candles) {
+        return candles.get(candles.size() - 1).close;
+    }
+
+    /** 두 꺾임 사이의 가장 낮은 저가 — 더블탑·헤드앤숄더의 넥라인. */
+    private static BigDecimal lowestBetween(List<Candle> candles, Pivot from, Pivot to) {
+        return candles.subList(from.index, to.index + 1).stream().map(Candle::low).min(BigDecimal::compareTo).orElseThrow();
+    }
+
+    /** 두 꺾임 사이의 가장 높은 고가 — 더블바텀·역헤드앤숄더의 넥라인. */
+    private static BigDecimal highestBetween(List<Candle> candles, Pivot from, Pivot to) {
+        return candles.subList(from.index, to.index + 1).stream().map(Candle::high).max(BigDecimal::compareTo).orElseThrow();
+    }
+
+    /** '넥라인 N원을 넘으면 …' — 이미 넘었으면 넘었다고 한다. */
+    private static String aboveLine(String line, BigDecimal price, BigDecimal last, String meaning) {
+        return last.compareTo(price) > 0
+                ? String.format("%s %,.0f원을 이미 넘었습니다.", line, price)
+                : String.format("%s %,.0f원을 넘으면 %s 신호로 봅니다.", line, price, meaning);
+    }
+
+    /** '넥라인 N원 아래로 내려가면 …' — 이미 내려왔으면 내려왔다고 한다. */
+    private static String belowLine(String line, BigDecimal price, BigDecimal last, String meaning) {
+        return last.compareTo(price) < 0
+                ? String.format("%s %,.0f원 아래로 이미 내려왔습니다.", line, price)
+                : String.format("%s %,.0f원 아래로 내려가면 %s 신호로 봅니다.", line, price, meaning);
+    }
+
     // ==================== 데이터 조회 / 파싱 ====================
+
+    /** 일봉을 못 받았다 — '봉이 모자란 종목'과 다르다. 던져야 30분 캐시에 '없음'으로 남지 않고 화면·5신호가 '조회 실패'라 한다. */
+    public static class BarsUnavailableException extends RuntimeException {
+        BarsUnavailableException(String stockCode, Throwable cause) {
+            super("일봉을 받지 못했습니다 [" + stockCode + "]", cause);
+        }
+    }
 
     private List<Candle> fetchCandles(String stockCode) {
         try {
             JsonNode resp = kisService.getDailyPrices(stockCode, LOOKBACK_DAYS);
             if (resp == null || !resp.has("output2") || !resp.get("output2").isArray()) {
-                return Collections.emptyList();
+                throw new BarsUnavailableException(stockCode, null);   // 원인은 KIS 호출부가 이미 적었다
             }
             List<Candle> out = new ArrayList<>();
             LocalDate today = LocalDate.now(KST);
@@ -122,9 +161,10 @@ public class ChartPatternService {
             // KIS 응답은 최신순 → 시간순(과거→현재)으로 정렬
             out.sort((a, b) -> a.date.compareTo(b.date));
             return out;
+        } catch (BarsUnavailableException e) {
+            throw e;
         } catch (Exception e) {
-            log.warn("[ChartPattern] 일봉 조회 실패 {}: {}", stockCode, e.getMessage());
-            return Collections.emptyList();
+            throw new BarsUnavailableException(stockCode, e);
         }
     }
 
@@ -176,7 +216,7 @@ public class ChartPatternService {
 
     // ==================== 더블탑 / 더블바텀 ====================
 
-    private ChartPatternDto detectDoubleTop(List<Pivot> highs) {
+    private ChartPatternDto detectDoubleTop(List<Candle> candles, List<Pivot> highs) {
         if (highs.size() < 2) return null;
         // 가장 최근 두 피벗 비교
         Pivot p1 = highs.get(highs.size() - 2);
@@ -187,6 +227,10 @@ public class ChartPatternService {
                 .divide(p1.price, 4, RoundingMode.HALF_UP);
         if (diff.compareTo(PRICE_EQUAL_TOL) > 0) return null;
 
+        BigDecimal last = lastClose(candles);
+        if (last.compareTo(p1.price.max(p2.price)) > 0) return null;   // 두 고점을 이미 넘었다
+        BigDecimal neck = lowestBetween(candles, p1, p2);
+
         // 신뢰도: 두 번째 거래량이 줄었으면 HIGH (전형적 weakening)
         String confidence = (p2.volume > 0 && p2.volume < p1.volume * 0.85) ? "HIGH" : "MEDIUM";
 
@@ -195,9 +239,8 @@ public class ChartPatternService {
                 .label("더블탑 의심")
                 .confidence(confidence)
                 .signal("BEARISH")
-                .description(String.format("최근 두 고점이 ±%.1f%% 이내로 형성. " +
-                        "넥라인 하향 돌파 시 추세 전환 신호 가능.",
-                        diff.multiply(BigDecimal.valueOf(100)).doubleValue()))
+                .description(String.format("두 고점의 높이 차이가 %.1f%%입니다. ", diff.multiply(BigDecimal.valueOf(100)).doubleValue())
+                        + belowLine("두 고점 사이 저점(넥라인)", neck, last, "하락 전환"))
                 .startDate(p1.date)
                 .endDate(p2.date)
                 .referencePrice(p1.price.add(p2.price).divide(BigDecimal.valueOf(2), 0, RoundingMode.HALF_UP))
@@ -207,7 +250,7 @@ public class ChartPatternService {
                 .build();
     }
 
-    private ChartPatternDto detectDoubleBottom(List<Pivot> lows) {
+    private ChartPatternDto detectDoubleBottom(List<Candle> candles, List<Pivot> lows) {
         if (lows.size() < 2) return null;
         Pivot p1 = lows.get(lows.size() - 2);
         Pivot p2 = lows.get(lows.size() - 1);
@@ -217,6 +260,10 @@ public class ChartPatternService {
                 .divide(p1.price, 4, RoundingMode.HALF_UP);
         if (diff.compareTo(PRICE_EQUAL_TOL) > 0) return null;
 
+        BigDecimal last = lastClose(candles);
+        if (last.compareTo(p1.price.min(p2.price)) < 0) return null;   // 두 저점이 이미 깨졌다
+        BigDecimal neck = highestBetween(candles, p1, p2);
+
         String confidence = (p2.volume > 0 && p2.volume > p1.volume * 1.15) ? "HIGH" : "MEDIUM";
 
         return ChartPatternDto.builder()
@@ -224,9 +271,8 @@ public class ChartPatternService {
                 .label("더블바텀 의심")
                 .confidence(confidence)
                 .signal("BULLISH")
-                .description(String.format("최근 두 저점이 ±%.1f%% 이내로 형성. " +
-                        "넥라인 상향 돌파 시 추세 전환 신호 가능.",
-                        diff.multiply(BigDecimal.valueOf(100)).doubleValue()))
+                .description(String.format("두 저점의 높이 차이가 %.1f%%입니다. ", diff.multiply(BigDecimal.valueOf(100)).doubleValue())
+                        + aboveLine("두 저점 사이 고점(넥라인)", neck, last, "상승 전환"))
                 .startDate(p1.date)
                 .endDate(p2.date)
                 .referencePrice(p1.price.add(p2.price).divide(BigDecimal.valueOf(2), 0, RoundingMode.HALF_UP))
@@ -238,7 +284,7 @@ public class ChartPatternService {
 
     // ==================== 헤드앤숄더 / 역H&S ====================
 
-    private ChartPatternDto detectHeadAndShoulders(List<Pivot> highs) {
+    private ChartPatternDto detectHeadAndShoulders(List<Candle> candles, List<Pivot> highs) {
         if (highs.size() < 3) return null;
         Pivot ls = highs.get(highs.size() - 3);
         Pivot hd = highs.get(highs.size() - 2);
@@ -257,6 +303,10 @@ public class ChartPatternService {
                 .divide(ls.price, 4, RoundingMode.HALF_UP);
         if (shoulderDiff.compareTo(new BigDecimal("0.05")) > 0) return null;
 
+        BigDecimal last = lastClose(candles);
+        if (last.compareTo(rs.price) > 0) return null;   // 오른쪽 어깨를 넘어섰다 — 끝난 모양
+        BigDecimal neck = lowestBetween(candles, ls, hd).min(lowestBetween(candles, hd, rs));
+
         String confidence = shoulderDiff.compareTo(new BigDecimal("0.02")) <= 0 ? "HIGH" : "MEDIUM";
 
         return ChartPatternDto.builder()
@@ -264,8 +314,8 @@ public class ChartPatternService {
                 .label("헤드앤숄더")
                 .confidence(confidence)
                 .signal("BEARISH")
-                .description("좌 어깨 - 머리 - 우 어깨 형태 형성. " +
-                        "넥라인 하향 돌파 시 강한 하락 전환 신호.")
+                .description("가운데 고점(머리)이 양쪽 어깨보다 높은 모양입니다. "
+                        + belowLine("어깨 사이 저점(넥라인)", neck, last, "하락 전환"))
                 .startDate(ls.date)
                 .endDate(rs.date)
                 .referencePrice(ls.price.add(rs.price).divide(BigDecimal.valueOf(2), 0, RoundingMode.HALF_UP))
@@ -276,7 +326,7 @@ public class ChartPatternService {
                 .build();
     }
 
-    private ChartPatternDto detectInverseHeadAndShoulders(List<Pivot> lows) {
+    private ChartPatternDto detectInverseHeadAndShoulders(List<Candle> candles, List<Pivot> lows) {
         if (lows.size() < 3) return null;
         Pivot ls = lows.get(lows.size() - 3);
         Pivot hd = lows.get(lows.size() - 2);
@@ -294,6 +344,10 @@ public class ChartPatternService {
                 .divide(ls.price, 4, RoundingMode.HALF_UP);
         if (shoulderDiff.compareTo(new BigDecimal("0.05")) > 0) return null;
 
+        BigDecimal last = lastClose(candles);
+        if (last.compareTo(rs.price) < 0) return null;   // 오른쪽 어깨 아래로 내려왔다 — 끝난 모양
+        BigDecimal neck = highestBetween(candles, ls, hd).max(highestBetween(candles, hd, rs));
+
         String confidence = shoulderDiff.compareTo(new BigDecimal("0.02")) <= 0 ? "HIGH" : "MEDIUM";
 
         return ChartPatternDto.builder()
@@ -301,8 +355,8 @@ public class ChartPatternService {
                 .label("역헤드앤숄더")
                 .confidence(confidence)
                 .signal("BULLISH")
-                .description("좌 어깨 - 머리 - 우 어깨 (모두 저점) 형태 형성. " +
-                        "넥라인 상향 돌파 시 강한 상승 전환 신호.")
+                .description("가운데 저점(머리)이 양쪽 어깨보다 낮은 모양입니다. "
+                        + aboveLine("어깨 사이 고점(넥라인)", neck, last, "상승 전환"))
                 .startDate(ls.date)
                 .endDate(rs.date)
                 .referencePrice(ls.price.add(rs.price).divide(BigDecimal.valueOf(2), 0, RoundingMode.HALF_UP))
@@ -345,15 +399,26 @@ public class ChartPatternService {
         boolean highFlat = Math.abs(highSlope) < flatTol;
         boolean lowFlat = Math.abs(lowSlope) < flatTol;
 
+        // 두 선을 오늘까지 이은 가격 — 이미 벗어난 삼각형은 '결정 임박'도 '상승 신호'도 아니다
+        BigDecimal last = lastClose(candles);
+        BigDecimal upper = lineAt(recentHighs, highSlope, candles.size() - 1);
+        BigDecimal lower = lineAt(recentLows, lowSlope, candles.size() - 1);
+        boolean brokeUp = last.compareTo(upper) > 0;
+        boolean brokeDown = last.compareTo(lower) < 0;
+
         if (highFlat && lowSlope > flatTol) {
+            if (brokeDown) return null;
             type = "TRIANGLE_ASCENDING"; label = "상승 삼각형"; signal = "BULLISH";
-            desc = "고점 평탄 + 저점 상승 — 매수 압력 우세. 저항 돌파 시 상승 가능.";
+            desc = "고점은 비슷하고 저점은 높아지는 모양입니다. " + aboveLine("고점을 이은 선", upper, last, "상승");
         } else if (lowFlat && highSlope < -flatTol) {
+            if (brokeUp) return null;
             type = "TRIANGLE_DESCENDING"; label = "하락 삼각형"; signal = "BEARISH";
-            desc = "저점 평탄 + 고점 하락 — 매도 압력 우세. 지지 이탈 시 하락 가능.";
+            desc = "저점은 비슷하고 고점은 낮아지는 모양입니다. " + belowLine("저점을 이은 선", lower, last, "하락");
         } else if (highSlope < -flatTol && lowSlope > flatTol) {
+            if (brokeUp || brokeDown) return null;
             type = "TRIANGLE_SYMMETRIC"; label = "대칭 삼각형"; signal = "NEUTRAL";
-            desc = "고점/저점 모두 수렴 — 추세 결정 임박. 어느 쪽 돌파인지 관찰 필요.";
+            desc = String.format("고점은 낮아지고 저점은 높아져 폭이 좁아지는 중입니다. %,.0f원을 넘는지, %,.0f원 아래로 내려가는지 봅니다.",
+                    upper, lower);
         } else {
             return null;
         }
@@ -381,6 +446,13 @@ public class ChartPatternService {
         double denom = n * sumX2 - sumX * sumX;
         if (Math.abs(denom) < 1e-9) return 0.0;
         return (n * sumXY - sumX * sumY) / denom;
+    }
+
+    /** 회귀선이 x 번째 봉에서 지나는 가격. */
+    private static BigDecimal lineAt(List<Pivot> pivots, double slope, int x) {
+        double meanX = pivots.stream().mapToInt(Pivot::index).average().orElseThrow();
+        double meanY = pivots.stream().mapToDouble(p -> p.price.doubleValue()).average().orElseThrow();
+        return BigDecimal.valueOf(meanY + slope * (x - meanX)).setScale(0, RoundingMode.HALF_UP);
     }
 
     private static BigDecimal avgRange(List<Candle> candles, int from, int to) {
@@ -484,10 +556,10 @@ public class ChartPatternService {
                 .label("컵앤핸들")
                 .confidence(confidence)
                 .signal("BULLISH")
-                .description(String.format("컵 깊이 %.1f%% + 핸들 깊이 %.1f%% 형태. " +
-                        "우측 림(저항) 상향 돌파 시 강한 상승 신호 가능.",
+                .description(String.format("%.1f%% 내려갔다 돌아온 뒤 %.1f%% 쉬어 가는 모양입니다. ",
                         cupDepth.multiply(BigDecimal.valueOf(100)).doubleValue(),
-                        handleDepth.multiply(BigDecimal.valueOf(100)).doubleValue()))
+                        handleDepth.multiply(BigDecimal.valueOf(100)).doubleValue())
+                        + aboveLine("두 고점 중 높은", leftRim.price.max(rightRim.price), lastClose(candles), "상승"))
                 .startDate(leftRim.date)
                 .endDate(candles.get(candles.size() - 1).date)
                 .referencePrice(leftRim.price.add(rightRim.price)

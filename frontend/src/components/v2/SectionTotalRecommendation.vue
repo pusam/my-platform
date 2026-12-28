@@ -137,7 +137,7 @@ export default {
     },
     // 신호 ID 짧은 표시 (5개 한눈에)
     getSignalShort(id) {
-      return ({ PATTERN: '차트', SUPPORT: '지지', VALUE_AREA: '저평', SUPPLY: '수급', AI_RECOMMEND: 'AI' })[id] || id
+      return ({ PATTERN: '차트', SUPPORT: '지지', VALUE_AREA: '매물대', SUPPLY: '수급', AI_RECOMMEND: 'AI' })[id] || id
     }
   }
 }

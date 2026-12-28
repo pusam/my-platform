@@ -329,27 +329,30 @@ public class CompositeSignalService {
         }
     }
 
+    /** 거래 70%가 몰린 가격대보다 아래 — '저평가'라 하지 않는다(2026-12-28): PER·PBR 의 저평가와 다르고, 급락한 종목도 여기 든다. */
+    private static final String VALUE_AREA_LABEL = "매물대보다 낮은 가격";
+
     private CompositeSignalDto.Signal evalValueArea(String stockCode) {
         try {
             VolumeProfileDto vp = chartPatternService.computeVolumeProfile(stockCode);
-            if (vp == null || vp.getVal() == null) return signalUnavailable("VALUE_AREA", "저평가 영역");
+            if (vp == null || vp.getVal() == null) return signalUnavailable("VALUE_AREA", VALUE_AREA_LABEL);
 
             // 현재가 — stockPriceService 캐시/DB
             StockPriceDto price = stockPriceService.getStockPrice(stockCode);
             if (price == null || price.getCurrentPrice() == null
                     || price.getCurrentPrice().signum() <= 0) {
-                return signalUnavailable("VALUE_AREA", "저평가 영역");
+                return signalUnavailable("VALUE_AREA", VALUE_AREA_LABEL);
             }
             boolean matched = price.getCurrentPrice().compareTo(vp.getVal()) <= 0;
             String detail = matched
-                    ? String.format("현재 %s ≤ VAL %s",
+                    ? String.format("지금 %,.0f원 · 매물대 아래쪽 끝 %,.0f원",
                         price.getCurrentPrice(), vp.getVal())
                     : null;
             return CompositeSignalDto.Signal.builder()
-                    .id("VALUE_AREA").label("저평가 영역 (≤ VAL)")
+                    .id("VALUE_AREA").label(VALUE_AREA_LABEL)
                     .matched(matched).detail(detail).build();
         } catch (Exception e) {
-            return signalUnavailable("VALUE_AREA", "저평가 영역");
+            return signalUnavailable("VALUE_AREA", VALUE_AREA_LABEL);
         }
     }
 

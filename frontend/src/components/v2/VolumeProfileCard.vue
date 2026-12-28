@@ -3,20 +3,17 @@
   <section class="vp-section">
     <div class="vp-header">
       <span class="vp-header-icon">📊</span>
-      <h3 class="vp-title">Volume Profile</h3>
-      <InfoTooltip title="가격대별 누적 거래량">
-        <p><strong>POC</strong>(노란 막대): 90일간 가장 거래 많이 일어난 가격.
-          시장이 "공정가" 로 보는 자석 — 가격이 멀어지면 돌아오려는 경향.</p>
-        <p><strong>Value Area</strong>(보라 영역): 누적 70% 거래가 일어난 구간.
-          대부분 거래가 이 안에서 발생.</p>
-        <div class="tip-row" style="margin-top:8px"><b>활용</b></div>
-        <div class="tip-row">현재가 < VAL → <em>저평가</em> 영역, 매수 검토</div>
-        <div class="tip-row">현재가 > VAH → <em>과열</em> 영역, 매도 검토</div>
-        <div class="tip-row">큰 막대 = 미래 지지/저항 가능성 ↑</div>
+      <h3 class="vp-title">가격대별 거래량 (매물대)</h3>
+      <InfoTooltip title="어느 가격에서 많이 거래됐나">
+        <p>최근 {{ volumeProfile.periodDays }}거래일의 거래량을 가격대별로 나눠 쌓았습니다. 노란 막대가 가장 많이 거래된 가격,
+          보라색 막대들이 전체 거래의 70%가 몰린 구간입니다.</p>
+        <div class="tip-row">현재가가 이 구간보다 <b>아래</b> → 그동안 산 사람 대부분이 손해인 자리. <em>싸다는 뜻이 아닙니다</em></div>
+        <div class="tip-row">현재가가 이 구간보다 <b>위</b> → 그동안 산 사람 대부분이 이익인 자리</div>
+        <div class="tip-row">막대가 긴 가격에서는 오르내림이 자주 멈춥니다</div>
       </InfoTooltip>
-      <span class="vp-stat">POC <strong>{{ Number(volumeProfile.poc).toLocaleString() }}원</strong></span>
-      <span class="vp-stat">VA {{ Number(volumeProfile.val).toLocaleString() }} ~ {{ Number(volumeProfile.vah).toLocaleString() }}</span>
-      <span class="vp-disclaimer">{{ volumeProfile.periodDays }}일 누적</span>
+      <span class="vp-stat">최다 거래 <strong>{{ priceAtTick(volumeProfile.poc) }}원</strong></span>
+      <span class="vp-stat">70% 구간 {{ priceAtTick(volumeProfile.val) }} ~ {{ priceAtTick(volumeProfile.vah) }}원</span>
+      <span class="vp-disclaimer">{{ volumeProfile.periodDays }}거래일 누적</span>
     </div>
     <div class="vp-grid">
       <!-- 가격 높은 순으로 위→아래 배치 -->
@@ -26,7 +23,7 @@
              'vp-poc': isVpPoc(bin),
              'vp-in-va': isVpInValueArea(bin)
            }">
-        <span class="vp-price">{{ Math.round((Number(bin.priceLow) + Number(bin.priceHigh)) / 2 / 100) * 100 }}</span>
+        <span class="vp-price">{{ priceAtTick((Number(bin.priceLow) + Number(bin.priceHigh)) / 2) }}</span>
         <div class="vp-bar-wrap">
           <div class="vp-bar" :style="{ width: vpBarWidth(bin) + '%' }"></div>
         </div>
@@ -39,6 +36,7 @@
 <script setup>
 import { computed } from 'vue';
 import InfoTooltip from '../InfoTooltip.vue';
+import { priceAtTick } from '../../utils/stockFormat';
 
 const props = defineProps({
   volumeProfile: { type: Object, required: true }

@@ -19,7 +19,7 @@
                 v-if="compositeSignal.unavailableCount > 0"> · 조회 실패 {{ compositeSignal.unavailableCount }}</template>
               <!-- 조회 실패한 신호는 '안 맞음(○)'이 아니다 — 서버가 따로 센다(2026-10-19) -->
               <InfoTooltip title="5가지 신호 매칭" position="left">
-                <p>의사결정 단순화 — 단일 신호 X, 여러 개 같은 방향이면 적중률 ↑</p>
+                <p>서로 다른 다섯 신호 가운데 몇 개가 맞는지 셉니다. 많이 맞을수록 잘 오른다는 검증은 아직 없습니다.</p>
                 <div v-for="s in compositeSignal.signals" :key="s.id" class="tip-row">
                   <span :style="{ color: s.matched ? '#4ade80' : 'rgba(255,255,255,0.35)' }">
                     {{ s.matched ? '✓' : (s.unavailable ? '–' : '○') }}
@@ -522,7 +522,7 @@
     />
 
     <!-- [심화] 볼륨·지지저항·패턴·관련종목 — 기본 접힘 (자식은 v-show 로 마운트 유지) -->
-    <DetailSection v-if="hasData" title="🔬 심화 분석 (볼륨·지지/저항·패턴·관련종목·Peer)">
+    <DetailSection v-if="hasData" title="🔬 심화 분석 (매물대·지지선·패턴)">
       <!-- Peer Group 비교 — 분리: PeerComparisonCard.vue (P2-10), 심화존 이동(P-IA) -->
       <PeerComparisonCard v-if="peerComparisons?.length"
                           :peer-comparisons="peerComparisons"
@@ -535,7 +535,7 @@
         빈 화면이 곧 "패턴 없음"으로 읽히던 것을 막는다(§4c). 분봉이 쓰던 패턴과 동일.
       -->
       <p v-if="failedPanels.length" class="panel-fail">
-        ⚠ {{ failedPanels.join(' · ') }} 조회 실패 — <b>신호가 없는 것이 아니라 못 불러온 것</b>이다.
+        ⚠ {{ failedPanels.join(' · ') }} 조회 실패 — <b>신호가 없는 것이 아니라 못 불러온 것</b>입니다.
       </p>
 
       <!-- Volume Profile (가격대별 누적 거래량) — 분리: VolumeProfileCard.vue (P2-10) -->
@@ -705,7 +705,7 @@ const panelError = ref({});
 const PANEL_LABELS = {
   chartPatterns: '차트 패턴',
   supportResistance: '지지/저항',
-  volumeProfile: 'Volume Profile',
+  volumeProfile: '매물대',
   compositeSignal: '종합 신호',
   relatedStocks: '관련 종목'
 };

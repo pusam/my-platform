@@ -129,7 +129,7 @@ public class QuantTaController {
 
     @GetMapping("/{stockCode}/related")
     @Operation(summary = "관련 종목 (correlation 기반)",
-            description = "같은 섹터 종목들과 60일 종가 correlation 계산. " +
+            description = "같은 섹터 종목들과 하루 등락률 상관(두 종목이 함께 가진 최근 40~60거래일). " +
                     "0.5+ 종목만 desc 정렬해서 top N 반환. 기본 5개.")
     public ResponseEntity<Map<String, Object>> related(
             @PathVariable String stockCode,
@@ -151,7 +151,7 @@ public class QuantTaController {
 
     @GetMapping("/{stockCode}/composite")
     @Operation(summary = "종합 신호 평가 (5가지)",
-            description = "차트 패턴 / 지지선 / Volume Profile 저평가 / 수급 / AI 추천 — 매칭 개수 반환. " +
+            description = "차트 패턴 / 지지선 / 매물대 아래 / 수급 / AI 추천 — 매칭 개수 반환. " +
                     "사용자 의사결정 단순화용. 자동매매 신호로 사용 X.")
     public ResponseEntity<Map<String, Object>> compositeSignal(@PathVariable String stockCode) {
         Map<String, Object> response = new HashMap<>();
@@ -220,7 +220,7 @@ public class QuantTaController {
             response.put("data", data);
             return ResponseEntity.ok(response);
         } catch (Exception e) {
-            log.error("Volume Profile 오류 [{}]", stockCode, e);
+            logFailure("Volume Profile 오류 [{}]", stockCode, e);
             response.put("success", false);
             response.put("message", e.getMessage());
             return ResponseEntity.internalServerError().body(response);
@@ -239,7 +239,7 @@ public class QuantTaController {
             response.put("data", data);
             return ResponseEntity.ok(response);
         } catch (Exception e) {
-            log.error("차트 해설 오류 [{}]", stockCode, e);
+            logFailure("차트 해설 오류 [{}]", stockCode, e);
             response.put("success", false);
             response.put("message", e.getMessage());
             return ResponseEntity.internalServerError().body(response);
@@ -258,7 +258,7 @@ public class QuantTaController {
             response.put("data", data);
             return ResponseEntity.ok(response);
         } catch (Exception e) {
-            log.error("지지/저항 검출 오류 [{}]", stockCode, e);
+            logFailure("지지/저항 검출 오류 [{}]", stockCode, e);
             response.put("success", false);
             response.put("message", e.getMessage());
             return ResponseEntity.internalServerError().body(response);
@@ -278,7 +278,7 @@ public class QuantTaController {
             response.put("count", patterns.size());
             return ResponseEntity.ok(response);
         } catch (Exception e) {
-            log.error("차트 패턴 검출 오류 [{}]", stockCode, e);
+            logFailure("차트 패턴 검출 오류 [{}]", stockCode, e);
             response.put("success", false);
             response.put("message", e.getMessage());
             return ResponseEntity.internalServerError().body(response);
@@ -405,6 +405,12 @@ public class QuantTaController {
         response.put("success", true);
         response.put("data", quantTaService.getBulkProgress());
         return ResponseEntity.ok(response);
+    }
+
+    /** 일봉을 못 받은 것은 KIS 호출부가 이미 적었다 — 여기선 WARN 한 줄(스택 없이). 그 밖은 ERROR. */
+    private static void logFailure(String message, String stockCode, Exception e) {
+        if (e instanceof ChartPatternService.BarsUnavailableException) log.warn(message + " — {}", stockCode, e.getMessage());
+        else log.error(message, stockCode, e);
     }
 
     // ===== 요청 DTO =====
