@@ -246,6 +246,21 @@ describe('StockTradingDashboardV2 IA 매핑 (P-IA 2단계)', () => {
     })
   })
 
+  describe('주소에서 탭이 없어지면(2026-12-28)', () => {
+    const at = (path) => ({ $route: { path }, activeGnbTab: 'discover', mapLegacyTab: M.mapLegacyTab })
+    const follow = Comp.watch['$route.query.tab']
+    it("재현: '오늘'에서 알림 종으로 종합판단에 갔다가 뒤로 — 주소만 바뀌고 화면은 발굴에 남았다", () => {
+      const hub = at('/stock-dashboard')
+      follow.call(hub, undefined)
+      expect(hub.activeGnbTab).toBe('today')
+    })
+    it('종목 화면으로 떠나는 것은 탭을 바꾼 것이 아니다', () => {
+      const hub = at('/stock/005930')
+      follow.call(hub, undefined)
+      expect(hub.activeGnbTab).toBe('discover')
+    })
+  })
+
   describe('phaseBanner 강조 (위젯 교체 X, 같은 탭 내 강조)', () => {
     const banner = (phase) => Comp.computed.phaseBanner.call({ currentPhaseKey: phase })
     it('during → 실시간 강조(phase-during)', () => {

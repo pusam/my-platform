@@ -933,8 +933,8 @@ export default {
       window.scrollTo({ top: 0, behavior: 'smooth' })
     },
     '$route.query.tab'(tab) {
-      if (!tab) return
-      const mapped = this.mapLegacyTab(tab)
+      if (!tab && this.$route.path !== '/stock-dashboard') return   // 다른 화면으로 떠나는 중이다
+      const mapped = tab ? this.mapLegacyTab(tab) : 'today'          // 탭이 없는 주소는 '오늘'이다(뒤로 가기)
       if (mapped !== this.activeGnbTab) this.activeGnbTab = mapped
     },
     // 발굴 화면 키(?sub=)는 허브가 이미 떠 있을 때도 따른다(2026-11-19) — 알림 종·시장 지도 '더 보기'처럼 허브 안에서 눌리는 링크가

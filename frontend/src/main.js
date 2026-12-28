@@ -341,7 +341,7 @@ router.onError((err) => {
 })
 
 // 배포한 새 버전을 열려 있는 화면이 따라가게 한다 — 옛 화면이 새로고침할 때까지 남던 문제(2026-12-28)
-rememberScrollOnLeave()
+rememberScrollOnLeave(router)
 installAppUpdate(router)
 
 app.use(router)

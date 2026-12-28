@@ -13,6 +13,7 @@ describe('스크롤 자리', () => {
     promise.then(v => { result = v })
     return { now: async (ms = 0) => { await vi.advanceTimersByTimeAsync(ms); return result } }
   }
+  const routerAt = (fullPath) => ({ currentRoute: { value: { fullPath } } })
   beforeEach(() => {
     vi.useFakeTimers()
     height = 500                                   // 화면 틀만 뜬 상태
@@ -41,9 +42,15 @@ describe('스크롤 자리', () => {
     expect(await wait.now(6000)).toBe(false)
   })
 
-  it('목록이 줄어 그만큼 길어지지 않으면 갈 수 있는 데까지 간다', async () => {
+  it('재현: 전보다 짧은 화면이면 갈 수 있는 데까지 바로 따라간다 — 맨 위에 5초 있다가 갑자기 끝으로 튀었다', async () => {
+    const moved = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    moved.mockClear()
     const wait = await settled(scrollBehavior({}, {}, saved))
-    expect(await wait.now(5100)).toEqual(saved)
+    height = 1200                                  // 목록이 왔는데 펼쳤던 줄이 접혀 있다 — 갈 수 있는 데까지는 500
+    await wait.now(60)
+    expect(moved.mock.calls).toEqual([[0, 500]])
+    expect(await wait.now(6000)).toBe(false)       // 이미 와 있다
+    expect(moved).toHaveBeenCalledTimes(1)
   })
 
   it('그사이 다른 화면으로 옮겼으면 앞의 기다림은 버린다', async () => {
@@ -54,11 +61,19 @@ describe('스크롤 자리', () => {
   })
 
   it.each(['beforeunload', 'pagehide'])('재현: 새로 고칠 때(%s) 지금 자리를 적는다 — 라우터는 화면이 숨을 때만 적어 지난번 자리로 내려갔다', (event) => {
-    rememberScrollOnLeave()
-    window.history.replaceState({ position: 3, scroll: saved, keepScroll: true }, '')
+    rememberScrollOnLeave(routerAt('/stock-dashboard?tab=discover'))
+    window.history.replaceState({ current: '/stock-dashboard?tab=discover', position: 3, scroll: saved, keepScroll: true }, '')
     window.scrollX = 0; window.scrollY = 0             // 뒤로 온 뒤 맨 위로 올라가 새로 고쳤다
     window.dispatchEvent(new Event(event))
-    expect(window.history.state).toEqual({ position: 3, scroll: { left: 0, top: 0 }, keepScroll: true })
+    expect(window.history.state).toEqual({ current: '/stock-dashboard?tab=discover', position: 3, scroll: { left: 0, top: 0 }, keepScroll: true })
+  })
+
+  it('재현: 새 버전이 준비된 채 뒤로 가면 그 화면에서 새로 읽는데, 기록 칸은 이미 앞 화면 것이다 — 종목 화면의 자리로 덮지 않는다', () => {
+    rememberScrollOnLeave(routerAt('/stock/005930'))
+    window.history.replaceState({ current: '/stock-dashboard?tab=market', position: 2, scroll: { left: 0, top: 1986 } }, '')
+    window.scrollX = 0; window.scrollY = 700
+    window.dispatchEvent(new Event('beforeunload'))
+    expect(window.history.state.scroll).toEqual({ left: 0, top: 1986 })
   })
 
   it('새 화면은 맨 위로 · 보던 탭을 주소에 적기만 한 이동은 움직이지 않는다', () => {
