@@ -168,13 +168,23 @@ public final class ControllingEarnings {
         }
     }
 
-    /** 저장된 보고서 한 건 — TTM 계산의 입력. {@code totals} 는 그 보고서의 누적, {@code comparative} 는 그 보고서가 적은 전년 동기 누적. */
+    /**
+     * 저장된 보고서 한 건 — TTM 계산의 입력. {@code totals} 는 그 보고서의 누적, {@code comparative} 는 그 보고서가 적은 전년 동기 누적,
+     * {@code totalEquity} 는 비지배지분까지의 자본총계(모르면 null — 비지배지분이 없었다고 보지 않는다).
+     */
     public record Report(ReportKey key, String fsDiv, BigDecimal ctrlNetIncome, BigDecimal ctrlNetIncomePrev,
-                         BigDecimal ctrlEquity, LocalDate filedOn, Totals totals, Totals comparative) {
+                         BigDecimal ctrlEquity, BigDecimal totalEquity, LocalDate filedOn, Totals totals, Totals comparative) {
 
         public Report(ReportKey key, String fsDiv, BigDecimal ctrlNetIncome, BigDecimal ctrlNetIncomePrev,
                       BigDecimal ctrlEquity, LocalDate filedOn) {
-            this(key, fsDiv, ctrlNetIncome, ctrlNetIncomePrev, ctrlEquity, filedOn, Totals.UNKNOWN, Totals.UNKNOWN);
+            this(key, fsDiv, ctrlNetIncome, ctrlNetIncomePrev, ctrlEquity, null, filedOn, Totals.UNKNOWN, Totals.UNKNOWN);
+        }
+
+        /** 그 시점에 비지배지분이 없었나 — 어느 쪽이든 모르면 null. 저장이 소수 2자리라 끝자리 1 은 같은 것으로 본다. */
+        Boolean noMinority() {
+            if ("OFS".equals(fsDiv)) return true;
+            if (ctrlEquity == null || totalEquity == null) return null;
+            return ctrlEquity.subtract(totalEquity).abs().compareTo(new BigDecimal("0.01")) <= 0;
         }
     }
 
@@ -373,17 +383,18 @@ public final class ControllingEarnings {
             // 결산월을 모르거나 키가 다른 달력(12월 표기)으로 읽혔다 — 어긋난 짝으로 틀린 값을 만든다(동원모빌리티 296억 vs 실제 475억).
             netIncome = null;
         } else if (latest.key().code().annual()) {
-            netIncome = latest.ctrlNetIncome();
+            netIncome = controlling(latest, reports);
         } else {
             Report annual = find(reports, latest.key().priorAnnual());
             Report priorYear = find(reports, latest.key().priorYear());
             BigDecimal subtract = switch (priorPeriod(latest, annual, priorYear)) {
-                case COMPARATIVE -> comparativeControlling(latest, priorYear);
-                case PRIOR_YEAR_REPORT -> priorYear.ctrlNetIncome();
+                case COMPARATIVE -> comparativeControlling(latest, priorYear, reports);
+                case PRIOR_YEAR_REPORT -> controlling(priorYear, reports);
                 case UNKNOWN -> null;
             };
-            netIncome = subtract == null || latest.ctrlNetIncome() == null || annual.ctrlNetIncome() == null ? null
-                    : latest.ctrlNetIncome().add(annual.ctrlNetIncome()).subtract(subtract);
+            BigDecimal now = controlling(latest, reports);
+            BigDecimal year = annual == null ? null : controlling(annual, reports);
+            netIncome = subtract == null || now == null || year == null ? null : now.add(year).subtract(subtract);
         }
         if (netIncome == null && latest.ctrlEquity() == null) return null;
         return new Ttm(netIncome, latest.ctrlEquity(), latest.key());
@@ -424,14 +435,43 @@ public final class ControllingEarnings {
      * <p>오기로 보는 조건은 셋 다: 작년 보고서의 값과 크기가 같고 부호만 반대 · 비교 칸의 전체 순이익과 부호가 반대 · 작년 보고서 값은 그 부호와 맞는다.
      * 뒤집힌 쪽이 작년 보고서인 회사(아이톡시)와 비지배지분 탓에 실제로 부호가 다른 회사는 여기에 걸리지 않는다.
      */
-    private static BigDecimal comparativeControlling(Report latest, Report priorYear) {
+    private static BigDecimal comparativeControlling(Report latest, Report priorYear, List<Report> reports) {
         BigDecimal written = latest.ctrlNetIncomePrev();
+        // 비교 칸은 전년 동기의 누적이다 — 그때 보고서와 연결/별도가 같을 때만 그 기간의 비지배지분 유무를 이 칸에 옮긴다(§4c.70)
+        if (latest.comparative().netIncome() != null && priorYear != null && latest.fsDiv().equals(priorYear.fsDiv())
+                && noMinorityThrough(priorYear, reports)) {
+            return latest.comparative().netIncome();
+        }
         BigDecimal reported = priorYear == null ? null : priorYear.ctrlNetIncome();
         BigDecimal total = latest.comparative().netIncome();
         if (written == null || reported == null || total == null) return written;
         boolean flipped = written.signum() * reported.signum() < 0 && Boolean.TRUE.equals(same(written, reported.negate()))
                 && total.signum() == reported.signum();
         return flipped ? reported : written;
+    }
+
+    /**
+     * 보고서의 지배주주 순이익(누적) — 그 기간에 <b>비지배지분이 한 번도 없었으면 당기순이익</b>이다(2026-12-28, §4c.70). 다른 주주 몫이 없으니
+     * 둘은 같을 수밖에 없는데, 회사가 이 계정에 다른 금액을 달아 내는 일이 있다. 한세실업은 3분기에 총포괄이익(환율 이득 포함) 236억을
+     * 달았다 — 순이익은 97억이라 PER 19.4 가 10.4 로 보였다. 계정을 아예 달지 않은 회사(S-Oil)도 이 규칙으로는 안다.
+     *
+     * <p>근거가 없으면 적힌 값 그대로다. 기말에만 비지배지분이 없는 회사(디티씨 — 3분기에 지분을 다 사들였다)는 그 전까지의 몫이 실제로 다르다.
+     */
+    private static BigDecimal controlling(Report report, List<Report> reports) {
+        BigDecimal total = report.totals().netIncome();
+        return total != null && noMinorityThrough(report, reports) ? total : report.ctrlNetIncome();
+    }
+
+    /**
+     * 그 보고서의 누적 기간 내내 비지배지분이 없었나 — 연초(직전 사업보고서)와 그 보고서의 시점에 없었고, 사이의 분·반기 보고서 중에 있었던
+     * 것이 없을 때만. 연초를 모르면 false.
+     */
+    private static boolean noMinorityThrough(Report report, List<Report> reports) {
+        if (report == null || !Boolean.TRUE.equals(report.noMinority())) return false;
+        Report start = find(reports, new ReportKey(report.key().year() - 1, ReportCode.FY, report.key().fiscalMonth()));
+        return start != null && Boolean.TRUE.equals(start.noMinority()) && reports.stream()
+                .filter(r -> r.key().year() == report.key().year() && r.key().compareTo(report.key()) < 0)
+                .noneMatch(r -> Boolean.FALSE.equals(r.noMinority()));
     }
 
     /** 두 금액이 같은가 — 1% 또는 1억원 안(끝자리 정정). 한쪽이라도 모르면 null. */

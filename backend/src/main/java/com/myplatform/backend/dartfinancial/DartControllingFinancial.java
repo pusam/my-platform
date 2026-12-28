@@ -145,7 +145,7 @@ public class DartControllingFinancial {
 
     /** TTM 계산 입력으로. */
     public ControllingEarnings.Report toReport(int fiscalMonth) {
-        return new ControllingEarnings.Report(key(fiscalMonth), fsDiv, ctrlNetIncome, ctrlNetIncomePrev, ctrlEquity, filedOn,
+        return new ControllingEarnings.Report(key(fiscalMonth), fsDiv, ctrlNetIncome, ctrlNetIncomePrev, ctrlEquity, totalEquity, filedOn,
                 new ControllingEarnings.Totals(revenue, operatingProfit, totalNetIncome),
                 new ControllingEarnings.Totals(revenuePrev, operatingProfitPrev, totalNetIncomePrev));
     }
