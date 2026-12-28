@@ -79,7 +79,7 @@ public class MorningBriefingService {
 
         sb.append(String.format("<b>\uD83C\uDF05 모닝 브리핑 (%s)</b>\n\n", today));
 
-        // 0. 오늘 실적을 내겠다고 예고한 목록 회사 — 없는 날은 줄이 없다
+        // 0. 목록 회사의 실적 일정 — 오늘(회사 예고) · 그 주 첫 거래일엔 이번 주. 없는 날은 줄이 없다
         appendExpectedResults(sb);
 
         // 1. 시장 상태 요약
@@ -114,9 +114,9 @@ public class MorningBriefingService {
     private void appendExpectedResults(StringBuilder sb) {
         if (listResults == null) return;
         try {
-            sb.append(listResults.expectedTodayLine());
+            sb.append(listResults.expectedResults());
         } catch (Exception e) {
-            log.warn("[모닝브리핑] 오늘 실적 발표 예정 조회 실패 — 그 줄 없이 보낸다: {}", e.toString());
+            log.warn("[모닝브리핑] 실적 일정 조회 실패 — 그 줄 없이 보낸다: {}", e.toString());
             ScheduledJobRun.markFailed("모닝 브리핑 — 실적 발표 예정", e);
         }
     }

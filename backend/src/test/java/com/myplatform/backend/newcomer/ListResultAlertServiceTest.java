@@ -7,6 +7,10 @@ import com.myplatform.backend.preliminaryresult.PreliminaryResultRepository;
 import com.myplatform.backend.preliminaryresult.PreliminaryResultService;
 import com.myplatform.backend.repository.EarningsDisclosureRepository;
 import com.myplatform.backend.service.DartDisclosureMonitorService;
+import com.myplatform.backend.service.MarketCalendarService;
+import com.myplatform.backend.service.RecentQuarterResultService;
+import com.myplatform.backend.service.RecentQuarterResultService.Quarter;
+import com.myplatform.backend.service.RecentQuarterResultService.Quarters;
 import com.myplatform.backend.service.RedisCacheService;
 import com.myplatform.backend.service.TelegramNotificationService;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,6 +52,7 @@ class ListResultAlertServiceTest {
 
     private final PreliminaryResultRepository results = mock(PreliminaryResultRepository.class);
     private final PreliminaryResultService preliminary = mock(PreliminaryResultService.class);
+    private final RecentQuarterResultService quarters = mock(RecentQuarterResultService.class);
     private final EarningsDisclosureRepository disclosures = mock(EarningsDisclosureRepository.class);
     private final TelegramNotificationService telegram = mock(TelegramNotificationService.class);
     private final RedisCacheService redis = mock(RedisCacheService.class);
@@ -68,7 +73,7 @@ class ListResultAlertServiceTest {
     }
 
     private ListResultAlertService service(LocalDate today, WatchedList... lists) {
-        return new ListResultAlertService(List.of(lists), results, preliminary, disclosures, telegram, redis,
+        return new ListResultAlertService(List.of(lists), results, preliminary, quarters, new MarketCalendarService(), disclosures, telegram, redis,
                 Clock.fixed(today.atTime(16, 41).atZone(KST).toInstant(), KST));
     }
 
@@ -137,11 +142,70 @@ class ListResultAlertServiceTest {
         LocalDate day = LocalDate.of(2027, 2, 4);
         when(preliminary.upcomingOf(any())).thenReturn(Map.of("066570", expected(day), "105560", expected(day), "001750", expected(day.plusDays(1))));
 
-        assertThat(service(day, value, leaders).expectedTodayLine()).isEqualTo("📅 <b>오늘 실적 발표 예정</b>(회사 예고): KB금융 · LG전자\n\n");
+        assertThat(service(day, value, leaders).expectedResults()).isEqualTo("📅 <b>오늘 실적 발표 예정</b>(회사 예고): KB금융 · LG전자\n\n");
         verify(preliminary).upcomingOf(argThat(codes -> List.copyOf(codes).equals(List.of("001750", "105560", "066570"))));
 
         when(preliminary.upcomingOf(any())).thenReturn(Map.of());
-        assertThat(service(day, value, leaders).expectedTodayLine()).as("없는 날은 줄이 없다").isEmpty();
+        assertThat(service(day, value, leaders).expectedResults()).as("없는 날은 줄이 없다").isEmpty();
+    }
+
+    private static Quarter next(LocalDate noticed, LocalDate around) {
+        return new Quarter(LocalDate.of(2026, 9, 30), null, null, null, null, null, noticed, around, around == null ? null : around.minusWeeks(52));
+    }
+
+    @Test
+    @DisplayName("모닝브리핑: 그 주 첫 거래일엔 이번 주에 나올 회사를 날짜별로 — 예고가 없으면 '쯤', 오늘 예고한 회사는 위 줄에서 한 번만")
+    void whoAnnouncesThisWeek() {
+        LocalDate monday = LocalDate.of(2027, 1, 25);
+        WatchedList list = list("👑 주도주 상위 20 (거래대금 순)", stock("000660", "SK하이닉스"), stock("005930", "삼성전자"), stock("009150", "삼성전기"),
+                stock("005380", "현대차"), stock("032830", "S&L"), stock("066570", "LG전자"), stock("000001", "모름"));
+        when(preliminary.upcomingOf(any())).thenReturn(Map.of("009150", expected(monday)));
+        when(quarters.of(any())).thenReturn(new Quarters(true, Map.of("000660", next(null, monday.plusDays(2)), "005930", next(monday.plusDays(3), null),
+                "009150", next(monday, null), "005380", next(null, monday.plusDays(3)), "032830", next(null, monday.plusDays(2)),
+                "066570", next(monday.plusDays(7), null))));
+
+        assertThat(service(monday, list).expectedResults()).isEqualTo("""
+                📅 <b>오늘 실적 발표 예정</b>(회사 예고): 삼성전기
+
+                📅 <b>이번 주 실적 발표</b>(목록 회사 · '쯤'은 1년 전으로 어림)
+                1/27쯤 SK하이닉스 · S&amp;L
+                1/28 삼성전자
+                1/28쯤 현대차
+
+                """);
+        assertThat(service(monday.plusDays(1), list).expectedResults()).as("화요일엔 다시 말하지 않는다").isEmpty();
+    }
+
+    @Test
+    @DisplayName("월요일이 휴장이면 그 주 첫 거래일에 말한다 — 설 연휴(2/8·2/9) 뒤 수요일. 이번 주 것이 없으면 줄이 없다")
+    void theFirstTradingDayOfAHolidayWeek() {
+        LocalDate wednesday = LocalDate.of(2027, 2, 10);
+        when(quarters.of(any())).thenReturn(new Quarters(true, Map.of("105560", next(null, wednesday), "001750", next(null, wednesday.plusDays(2)))));
+
+        assertThat(service(wednesday, value).expectedResults()).isEqualTo("""
+                📅 <b>이번 주 실적 발표</b>(목록 회사 · '쯤'은 1년 전으로 어림)
+                2/10쯤 KB금융
+                2/12쯤 한양증권
+
+                """);
+        assertThat(service(wednesday.plusDays(1), value).expectedResults()).isEmpty();
+
+        when(quarters.of(any())).thenReturn(new Quarters(true, Map.of("105560", next(null, wednesday.plusDays(5)))));
+        assertThat(service(wednesday, value).expectedResults()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("이번 주 일정을 못 읽으면 그 단락만 빠지고 배치 화면에 실패로 남는다 — 오늘 줄은 나간다")
+    void anUnreadableWeekIsAFailure() throws Exception {
+        LocalDate monday = LocalDate.of(2027, 1, 25);
+        when(preliminary.upcomingOf(any())).thenReturn(Map.of("105560", expected(monday)));
+        when(quarters.of(any())).thenReturn(new Quarters(false, Map.of()));
+        List<String> said = new ArrayList<>();
+
+        String failure = ScheduledJobRuns.failureOf(() -> said.add(service(monday, value).expectedResults()));
+
+        assertThat(said).containsExactly("📅 <b>오늘 실적 발표 예정</b>(회사 예고): KB금융\n\n");
+        assertThat(failure).contains("이번 주 실적 일정");
     }
 
     @Test

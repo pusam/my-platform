@@ -254,13 +254,16 @@ class RecentQuarterResultServiceTest {
 
         RecentQuarterResultService.Quarter own = service().of(List.of("005930")).byCode().get("005930");
         assertThat(own.nextResultYearAgoOn()).isEqualTo(samsung);
+        assertThat(own.nextResultAround()).as("목요일에 냈으니 올해도 그 주 목요일").isEqualTo(LocalDate.of(2027, 1, 7));
         assertThat(own.nextResultOn()).as("회사가 말한 날짜가 아니다").isNull();
         assertThat(service().historyOf("005930").latest().nextResultYearAgoOn()).isEqualTo(samsung);
         verify(preliminary, times(2)).firstAnnouncedOf(List.of("005930"), LocalDate.of(2025, 7, 28), LocalDate.of(2026, 4, 28));
 
-        assertThat(service(LocalDate.of(2027, 1, 8)).of(List.of("005930")).byCode().get("005930").nextResultYearAgoOn()).isEqualTo(samsung);
-        assertThat(service(LocalDate.of(2027, 1, 9)).of(List.of("005930")).byCode().get("005930").nextResultYearAgoOn())
-                .as("올해의 그 날짜가 지났다 — '1/8쯤'이라 할 수 없다").isNull();
+        assertThat(service(LocalDate.of(2027, 1, 7)).of(List.of("005930")).byCode().get("005930").nextResultYearAgoOn()).isEqualTo(samsung);
+        assertThat(service(LocalDate.of(2027, 1, 8)).of(List.of("005930")).byCode().get("005930")).satisfies(q -> {
+            assertThat(q.nextResultAround()).as("어림한 날이 지났다 — '1/7쯤'이라 할 수 없다").isNull();
+            assertThat(q.nextResultYearAgoOn()).isNull();
+        });
 
         // 그 분기를 냈으면 그다음 분기의 1년 전을 말한다
         announced(LocalDate.of(2026, 12, 31), "200", "100");
@@ -277,6 +280,7 @@ class RecentQuarterResultServiceTest {
 
         RecentQuarterResultService.Quarter own = service(LocalDate.of(2027, 1, 11)).of(List.of("005930")).byCode().get("005930");
         assertThat(own.nextResultOn()).isEqualTo(LocalDate.of(2027, 1, 22));
+        assertThat(own.nextResultAround()).isNull();
         assertThat(own.nextResultYearAgoOn()).isNull();
     }
 

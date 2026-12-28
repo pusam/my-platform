@@ -62,10 +62,10 @@ describe('QuarterHistoryTable — 종목 상세의 최근 다섯 분기', () => 
   })
 
   it('예고가 없으면 1년 전 발표일로 어림한 날짜를, 아래에 어림이라고 적는다', async () => {
-    answer({ available: true, latest: { ...LATEST, nextResultYearAgoOn: '2026-02-05' }, rows: FIVE })
+    answer({ available: true, latest: { ...LATEST, nextResultAround: '2027-02-04', nextResultYearAgoOn: '2026-02-05' }, rows: FIVE })
     const w = await open()
 
-    expect(w.find('.quarter-result').text().replace(/\s/g, ' ')).toBe('7~9월 영업손실 208억 · 1년 전엔 이익 · 다음 실적 2/5쯤 (1년 전 발표일)')
+    expect(w.find('.quarter-result').text().replace(/\s/g, ' ')).toBe('7~9월 영업손실 208억 · 1년 전엔 이익 · 다음 실적 2/4쯤 (1년 전 2/5)')
     expect(w.find('.qh-note').text()).toContain("'쯤'은 1년 전 같은 분기 실적이 나온 날로 어림한 것입니다")
     expect(w.find('.qh-note').text()).not.toContain('예고한 날짜')
   })

@@ -8,6 +8,8 @@ import com.myplatform.backend.preliminaryresult.PreliminaryResultService;
 import com.myplatform.backend.preliminaryresult.PreliminaryResultText;
 import com.myplatform.backend.repository.EarningsDisclosureRepository;
 import com.myplatform.backend.service.DartDisclosureMonitorService;
+import com.myplatform.backend.service.MarketCalendarService;
+import com.myplatform.backend.service.RecentQuarterResultService;
 import com.myplatform.backend.service.RedisCacheService;
 import com.myplatform.backend.service.TelegramNotificationService;
 import lombok.RequiredArgsConstructor;
@@ -16,12 +18,15 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /**
@@ -48,6 +53,8 @@ public class ListResultAlertService {
     private final List<WatchedList> lists;
     private final PreliminaryResultRepository results;
     private final PreliminaryResultService preliminaryResults;
+    private final RecentQuarterResultService recentQuarters;
+    private final MarketCalendarService marketCalendar;
     private final EarningsDisclosureRepository disclosures;
     private final TelegramNotificationService telegram;
     private final RedisCacheService redisCacheService;
@@ -77,16 +84,50 @@ public class ListResultAlertService {
         log.info("[목록 실적] 새 실적 알림 1통 — {}", names);
     }
 
-    /** 모닝브리핑 한 줄 — 오늘 실적을 내겠다고 예고한 목록 회사(2026-12-29). 없는 날은 빈 글이라 줄이 없다. */
-    public String expectedTodayLine() {
+    /**
+     * 모닝브리핑의 실적 일정(2026-12-29) — 오늘 내겠다고 예고한 목록 회사 한 줄, 그 주 첫 거래일엔 이번 주에 나올 회사를 날짜별로. 없는 날은 빈 글이라
+     * 줄이 없다.
+     */
+    public String expectedResults() {
         Map<String, Listed> listed = listed();
         if (listed.isEmpty()) return "";
         LocalDate today = LocalDate.now(clock);
+        return expectedToday(listed, today) + expectedThisWeek(listed, today);
+    }
+
+    private String expectedToday(Map<String, Listed> listed, LocalDate today) {
         Map<String, PreliminaryResult> notices = preliminaryResults.upcomingOf(listed.keySet());
         String names = listed.entrySet().stream()
                 .filter(e -> notices.containsKey(e.getKey()) && today.equals(notices.get(e.getKey()).getExpectedOn()))
                 .map(e -> TelegramNotificationService.escapeHtml(e.getValue().name())).collect(Collectors.joining(" · "));
         return names.isEmpty() ? "" : "📅 <b>오늘 실적 발표 예정</b>(회사 예고): " + names + "\n\n";
+    }
+
+    /** 예고를 내지 않는 회사(삼성전자·SK하이닉스 …)는 1년 전으로 어림한 날에 '쯤'을 붙인다. 못 읽으면 이 단락만 빠지고 잡에 '실패'로 남는다. */
+    private String expectedThisWeek(Map<String, Listed> listed, LocalDate today) {
+        LocalDate monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        if (monday.datesUntil(today).anyMatch(d -> !marketCalendar.isMarketClosed(d))) return "";   // 이번 주에 이미 장이 열렸다 — 그날 말했다
+        RecentQuarterResultService.Quarters quarters = recentQuarters.of(listed.keySet());
+        if (!quarters.available()) {
+            ScheduledJobRun.markFailed("모닝 브리핑 — 이번 주 실적 일정");
+            return "";
+        }
+        Map<String, List<String>> byDay = new TreeMap<>();   // '2027-01-07' 다음에 '2027-01-07쯤'
+        listed.forEach((code, l) -> {
+            RecentQuarterResultService.Quarter q = quarters.byCode().get(code);
+            LocalDate on = q == null ? null : q.nextResultOn() != null ? q.nextResultOn() : q.nextResultAround();
+            if (on == null || on.isAfter(monday.plusDays(4)) || on.equals(today) && q.nextResultOn() != null) return;   // 오늘 예고한 것은 위 줄에 있다
+            byDay.computeIfAbsent(on + (q.nextResultOn() != null ? "" : "쯤"), day -> new ArrayList<>())
+                    .add(TelegramNotificationService.escapeHtml(l.name()));
+        });
+        if (byDay.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder("📅 <b>이번 주 실적 발표</b>(목록 회사 · '쯤'은 1년 전으로 어림)\n");
+        byDay.forEach((day, names) -> {
+            LocalDate on = LocalDate.parse(day.substring(0, 10));
+            sb.append(on.getMonthValue()).append('/').append(on.getDayOfMonth()).append(day.substring(10)).append(' ')
+                    .append(String.join(" · ", names)).append('\n');
+        });
+        return sb.append('\n').toString();
     }
 
     /** 목록에 있는 종목들 — 두 목록에 있으면 앞 목록에서 한 번만 말한다. 못 읽은 목록은 빼고 잡에 '실패'로 남긴다. */

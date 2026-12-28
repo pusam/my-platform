@@ -52,19 +52,22 @@ public class RecentQuarterResultService {
      *
      * @param preliminaryOn 회사가 먼저 낸 잠정실적이면 그 공시일, 정기보고서 값이면 null
      * @param nextResultOn  회사가 다음 분기 실적을 내겠다고 예고한 날('결산실적공시예고') — 예고가 없거나 이미 냈으면 null
-     * @param nextResultYearAgoOn 예고가 없을 때, 다음 분기와 같은 1년 전 분기의 실적이 나온 날(언제쯤인지의 근거) — 모르거나, 올해의 그 날짜가 지났으면 null
+     * @param nextResultAround    예고가 없을 때 어림한 날 — {@code nextResultYearAgoOn} 의 52주 뒤(같은 요일). 모르거나 지났으면 둘 다 null
+     * @param nextResultYearAgoOn 다음 분기와 같은 1년 전 분기의 실적이 처음 나온 날 — 어림의 근거로 같이 보인다
      */
     public record Quarter(LocalDate periodEnd, BigDecimal operatingProfitEok, BigDecimal yearAgoOperatingProfitEok,
                           BigDecimal netIncomeEok, BigDecimal yearAgoNetIncomeEok, LocalDate preliminaryOn, LocalDate nextResultOn,
-                          LocalDate nextResultYearAgoOn) {
+                          LocalDate nextResultAround, LocalDate nextResultYearAgoOn) {
 
         /** 다음 실적의 날짜를 붙인다 — 예고한 그 분기의 숫자가 이미 여기 있으면 지난 이야기라 보지 않는다. */
         private Quarter expecting(PreliminaryResult notice, Map<YearMonth, LocalDate> yearAgoDays, LocalDate today) {
             boolean noticed = notice != null && (notice.getPeriodEnd() == null || notice.getPeriodEnd().isAfter(periodEnd));
             LocalDate yearAgo = noticed || yearAgoDays == null ? null : yearAgoDays.get(YearMonth.from(periodEnd).minusMonths(9));
-            if (yearAgo != null && yearAgo.plusYears(1).isBefore(today)) yearAgo = null;
+            // 같은 날짜가 아니라 같은 요일로 — 1년 뒤 같은 날짜는 주말일 수 있고, 실적일은 주 단위로 돈다(2026년 삼성전자 확정 실적은 네 번 모두 목요일)
+            LocalDate around = yearAgo == null ? null : yearAgo.plusWeeks(52);
+            boolean ahead = around != null && !around.isBefore(today);
             return new Quarter(periodEnd, operatingProfitEok, yearAgoOperatingProfitEok, netIncomeEok, yearAgoNetIncomeEok, preliminaryOn,
-                    noticed ? notice.getExpectedOn() : null, yearAgo);
+                    noticed ? notice.getExpectedOn() : null, ahead ? around : null, ahead ? yearAgo : null);
         }
     }
 
@@ -185,13 +188,13 @@ public class RecentQuarterResultService {
         if (announced != null && newest != null && announced.getPeriodEnd().isAfter(newest.periodEnd())
                 && !EarningSurpriseService.outdated(announced.getPeriodEnd(), fiscalMonth, today)) {
             return new Quarter(announced.getPeriodEnd(), announced.getOperatingProfit(), announced.getOperatingProfitYearAgo(),
-                    announced.getNetIncome(), announced.getNetIncomeYearAgo(), announced.getAnnouncedOn(), null, null);
+                    announced.getNetIncome(), announced.getNetIncomeYearAgo(), announced.getAnnouncedOn(), null, null, null);
         }
         if (newest == null || (newest.operatingProfit() == null && newest.netIncome() == null)) return null;
         if (EarningSurpriseService.outdated(newest.periodEnd(), fiscalMonth, today)) return null;
         Figures yearAgo = QuarterlyFinancials.comparableYearAgo(own, individuals, newest);
         return new Quarter(newest.periodEnd(), newest.operatingProfit(), yearAgo == null ? null : yearAgo.operatingProfit(),
-                newest.netIncome(), yearAgo == null ? null : yearAgo.netIncome(), null, null, null);
+                newest.netIncome(), yearAgo == null ? null : yearAgo.netIncome(), null, null, null, null);
     }
 
     /** 결산월 — 모르면 다음 보고서 기한을 길게 본다({@link QuarterlyFinancials#isSuperseded}). */

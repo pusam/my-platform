@@ -79,7 +79,7 @@ class StockMessageHonestyTest {
     @DisplayName("07:30 브리핑: 오늘 실적을 내겠다고 예고한 목록 회사를 날짜 바로 아래에 — 못 읽어도 브리핑은 나간다")
     void briefingTellsWhoAnnouncesToday() {
         ListResultAlertService expected = mock(ListResultAlertService.class);
-        when(expected.expectedTodayLine()).thenReturn("📅 오늘 실적 발표 예정: 삼성전기\n\n").thenThrow(new IllegalStateException("db"));
+        when(expected.expectedResults()).thenReturn("📅 오늘 실적 발표 예정: 삼성전기\n\n").thenThrow(new IllegalStateException("db"));
         MorningBriefingService service = new MorningBriefingService(mock(InvestorTradeService.class), mock(WatchlistService.class),
                 mock(MarketTimingService.class), mock(QuantScreenerService.class), telegram, mock(RecommendationSnapshotRepository.class), mock(StockCatalystService.class));
         ReflectionTestUtils.setField(service, "listResults", expected);
