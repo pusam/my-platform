@@ -205,6 +205,21 @@ class ValueTradedValueServiceTest {
         verify(kis, times(1)).getDailyOhlcvRange(anyString(), any(), any());
     }
 
+    /** 재현(리뷰): 토요일에 다시 뜨면 금요일 봉(다음 거래일 08:00 까지 저녁 값)으로 재고 '다 쟀다'고 굳혀, 월요일 아침에도 다시 재지 않았다. */
+    @Test
+    @DisplayName("쉬는 날 다시 뜨면 봉 값이 굳은 마지막 거래일까지만 잰다 — 금요일은 월요일 아침에 잰다")
+    void closedDayBootUsesTheLastFinalBar() {
+        rankings(List.of(code(1)), List.of(), List.of());
+        kisGives(code(1), bars(7));
+
+        service(LocalDateTime.of(2026, 12, 19, 13, 57)).measureTradedValueOnBoot();     // 토
+        verify(history).record(eq(LocalDate.of(2026, 12, 17)), any());
+        service(LocalDateTime.of(2026, 12, 21, 8, 52, 40)).measureTradedValueDaily();     // 월
+        verify(history).record(eq(LocalDate.of(2026, 12, 18)), any());
+        service(LocalDateTime.of(2027, 1, 2, 12, 0)).measureTradedValueOnBoot();          // 연말연시 휴장 중(12/30 이 마지막 거래일)
+        verify(history).record(eq(LocalDate.of(2026, 12, 29)), any());
+    }
+
     @Test
     @DisplayName("장이 닫힌 날엔 돌지 않는다")
     void skipsClosedDays() {

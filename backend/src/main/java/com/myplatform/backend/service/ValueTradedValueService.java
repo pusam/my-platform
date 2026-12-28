@@ -151,7 +151,7 @@ public class ValueTradedValueService implements SupplyDisplaySource {
             Snapshot s = current();
             BigDecimal known = s == null ? null : s.avgEok().get(stockCode);
             if (known != null) return known;
-            LocalDate basis = SignalD3EvaluationService.lastDayAfterOvernight(LocalDateTime.now(clock), marketCalendar);
+            LocalDate basis = SignalD3EvaluationService.lastFinalTradingDay(LocalDateTime.now(clock), marketCalendar);
             List<KoreaInvestmentService.OhlcvData> bars = fetchBars(stockCode, basis);
             if (pauseMillis > 0) Thread.sleep(pauseMillis);   // 여러 종목을 잇달아 묻는다 — KIS 초당 건수
             return bars.isEmpty() ? null : average(bars, basis);
@@ -219,7 +219,7 @@ public class ValueTradedValueService implements SupplyDisplaySource {
     Outcome measureIfNeeded(String trigger) {
         if (!running.compareAndSet(false, true)) return Outcome.SKIPPED;
         try {
-            LocalDate basis = SignalD3EvaluationService.lastDayAfterOvernight(LocalDateTime.now(clock), marketCalendar);
+            LocalDate basis = SignalD3EvaluationService.lastFinalTradingDay(LocalDateTime.now(clock), marketCalendar);
             Snapshot before = current();
             if (before != null && before.complete() && !before.basisDate().isBefore(basis)) return Outcome.ALREADY_DONE;
             return measure(basis, before, trigger);
