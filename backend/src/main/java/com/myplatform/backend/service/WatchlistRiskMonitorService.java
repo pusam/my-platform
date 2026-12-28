@@ -313,7 +313,7 @@ public class WatchlistRiskMonitorService {
         sb.append(String.format("\n⏰ %s\n", DateTimeUtil.kstNow().format(TIME_FMT)));
         sb.append("━━━━━━━━━━━━━━━━\n🤖 MyPlatform 리스크 알리미");
 
-        telegramService.sendRisk(sb.toString());
+        if (!telegramService.deliverRisk(sb.toString())) return;   // 닿지 않았다 — 기억도 이력도 남기지 않고 다음 감시가 다시 보낸다(2026-12-29)
         // 보낸 공시는 공용 기억에 — 7일 창 안에서 다음 날(이력 24시간 뒤) 다시 나가지 않게, 공시 감시도 다시 보내지 않게
         for (RiskDetail risk : fresh) {
             if ("DART_DANGER".equals(risk.getType()) && risk.getSourceId() != null) rememberSentDisclosure(risk.getSourceId());

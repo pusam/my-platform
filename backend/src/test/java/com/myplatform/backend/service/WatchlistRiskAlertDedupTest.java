@@ -89,7 +89,7 @@ class WatchlistRiskAlertDedupTest {
         });
         Runnable anHourLater = () -> sent.replaceAll((k, at) -> at.minusMinutes(61));
 
-        TelegramNotificationService telegram = mock(TelegramNotificationService.class);
+        TelegramNotificationService telegram = TelegramMocks.delivering();
         MarketCalendarService calendar = new MarketCalendarService();
         WatchlistRiskMonitorService svc = new WatchlistRiskMonitorService(watchlist, history, prices, dart,
                 mock(InvestorStockDailyRepository.class), telegram, mock(SchedulerLockService.class), calendar,
@@ -102,7 +102,7 @@ class WatchlistRiskAlertDedupTest {
         anHourLater.run();
         svc.monitorWatchlistRisks();   // 12:10
 
-        verify(telegram, times(1)).sendRisk(anyString());
+        verify(telegram, times(1)).deliverRisk(anyString());
         assertThat(sent.keySet()).noneMatch(k -> k.contains("_WLD_"));   // 옛 공시로는 알리지 않았다
     }
 
@@ -126,7 +126,7 @@ class WatchlistRiskAlertDedupTest {
                     .thenAnswer(inv -> ((LocalDate) inv.getArgument(0)).minusDays(1));
 
             var risks = new WatchlistRiskMonitorService(watchlist, mock(AlertHistoryRepository.class), prices, mock(DartService.class),
-                    mock(InvestorStockDailyRepository.class), mock(TelegramNotificationService.class), mock(SchedulerLockService.class),
+                    mock(InvestorStockDailyRepository.class), TelegramMocks.delivering(), mock(SchedulerLockService.class),
                     calendar, mock(RedisCacheService.class)).monitorWatchlistRisks();
 
             String detail = risks.get(0).getRisks().get(0).getDetail();
@@ -169,7 +169,7 @@ class WatchlistRiskAlertDedupTest {
             sent.add(h.getAlertKey());
             return h;
         });
-        TelegramNotificationService telegram = mock(TelegramNotificationService.class);
+        TelegramNotificationService telegram = TelegramMocks.delivering();
 
         WatchlistRiskMonitorService svc = new WatchlistRiskMonitorService(watchlist, history, prices, dart,
                 mock(InvestorStockDailyRepository.class), telegram, mock(SchedulerLockService.class), new MarketCalendarService(),
@@ -178,7 +178,7 @@ class WatchlistRiskAlertDedupTest {
         sentAt.replaceAll((k, at) -> at.minusMinutes(61));   // 1시간 뒤
         svc.monitorWatchlistRisks();
 
-        verify(telegram, times(1)).sendRisk(anyString());
+        verify(telegram, times(1)).deliverRisk(anyString());
         assertThat(sent).contains("000660_WLD_" + todayDt + "000123");
     }
 
@@ -187,10 +187,10 @@ class WatchlistRiskAlertDedupTest {
     void noRiskNoAlert() {
         StockWatchlistRepository watchlist = mock(StockWatchlistRepository.class);
         when(watchlist.findByIsActiveTrue()).thenReturn(List.of());
-        TelegramNotificationService telegram = mock(TelegramNotificationService.class);
+        TelegramNotificationService telegram = TelegramMocks.delivering();
         new WatchlistRiskMonitorService(watchlist, mock(AlertHistoryRepository.class), mock(StockPriceService.class),
                 mock(DartService.class), mock(InvestorStockDailyRepository.class), telegram,
                 mock(SchedulerLockService.class), new MarketCalendarService(), mock(RedisCacheService.class)).monitorWatchlistRisks();
-        verify(telegram, never()).sendRisk(anyString());
+        verify(telegram, never()).deliverRisk(anyString());
     }
 }

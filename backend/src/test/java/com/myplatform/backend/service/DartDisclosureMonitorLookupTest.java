@@ -26,7 +26,7 @@ import static org.mockito.Mockito.when;
 class DartDisclosureMonitorLookupTest {
 
     private final DartService dart = mock(DartService.class);
-    private final TelegramNotificationService telegram = mock(TelegramNotificationService.class);
+    private final TelegramNotificationService telegram = TelegramMocks.delivering();
     private final RedisCacheService redis = mock(RedisCacheService.class);
 
     private final DartDisclosureMonitorService monitor = new DartDisclosureMonitorService(
@@ -46,7 +46,7 @@ class DartDisclosureMonitorLookupTest {
         int sent = monitor.processStock("에코프로", "086520");
 
         assertThat(sent).isEqualTo(1);
-        verify(telegram).sendRisk(anyString());
+        verify(telegram).deliverRisk(anyString());
         verify(dart, never()).searchDisclosuresByName(anyString());
     }
 
@@ -55,7 +55,7 @@ class DartDisclosureMonitorLookupTest {
     void uncheckedIsMinusOne() {
         when(dart.searchDisclosuresOrNull("123456", "모르는회사")).thenReturn(null);
         assertThat(monitor.processStock("모르는회사", "123456")).isEqualTo(-1);
-        verify(telegram, never()).sendRisk(anyString());
+        verify(telegram, never()).deliverRisk(anyString());
     }
 
     @Test

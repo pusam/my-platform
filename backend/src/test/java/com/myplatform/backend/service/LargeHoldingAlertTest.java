@@ -69,7 +69,7 @@ class LargeHoldingAlertTest {
 
     private final ObjectMapper om = new ObjectMapper();
     private final RestTemplate rest = mock(RestTemplate.class);
-    private final TelegramNotificationService telegram = mock(TelegramNotificationService.class);
+    private final TelegramNotificationService telegram = TelegramMocks.delivering();
     private final RedisCacheService redis = mock(RedisCacheService.class);
     private final StockWatchlistRepository watchlist = mock(StockWatchlistRepository.class);
     private final RealTradeService realTrade = mock(RealTradeService.class);
@@ -168,7 +168,7 @@ class LargeHoldingAlertTest {
 
         assertThat(ScheduledJobRuns.failureOf(radar(MONDAY)::scheduledLargeHoldingAlert)).isNull();
 
-        verify(telegram, never()).sendSignal(anyString());
+        verify(telegram, never()).deliverSignal(anyString());
     }
 
     @Test
@@ -179,7 +179,7 @@ class LargeHoldingAlertTest {
         assertThat(ScheduledJobRuns.failureOf(radar(MONDAY)::scheduledLargeHoldingAlert)).isNull();
 
         verifyNoInteractions(rest);
-        verify(telegram, never()).sendSignal(anyString());
+        verify(telegram, never()).deliverSignal(anyString());
         // 대상을 다 읽고도 없었던 날은 '끝까지 본 회차'다 — 나중에 종목을 넣어도 옛 공시를 몰아 보내지 않는다
         assertThat(remembered).containsEntry(lastRunKey(), "20261221");
     }
@@ -258,7 +258,22 @@ class LargeHoldingAlertTest {
         String second = ScheduledJobRuns.failureOf(radar(MONDAY.plusDays(1))::scheduledLargeHoldingAlert);
 
         assertThat(second).isNull();
-        verify(telegram, times(1)).sendSignal(anyString());
+        verify(telegram, times(1)).deliverSignal(anyString());
+    }
+
+    @Test
+    @DisplayName("재현: 텔레그램에 닿지 않았으면 보낸 것으로 기억하지 않고, 다음 회차가 같은 기간을 다시 본다")
+    void undeliveredAlertIsSentAgain() {
+        watching(SAMSUNG, "삼성전자");
+        pages = List.of(List.of(report("삼성전자", SAMSUNG, "주식등의대량보유상황보고서(일반)", "20261221000123", "삼성물산", "20261221")));
+        when(telegram.deliverSignal(anyString())).thenReturn(false, true);
+
+        radar(MONDAY).scheduledLargeHoldingAlert();
+        assertThat(remembered).isEmpty();
+
+        radar(MONDAY.plusDays(1)).scheduledLargeHoldingAlert();
+        verify(telegram, times(2)).deliverSignal(anyString());
+        assertThat(remembered).containsKey(DartDisclosureMonitorService.CACHE_SEEN + ":20261221000123");
     }
 
     @Test
@@ -370,7 +385,7 @@ class LargeHoldingAlertTest {
         String failure = ScheduledJobRuns.failureOf(radar(MONDAY)::scheduledLargeHoldingAlert);
 
         assertThat(failure).contains("대량보유 공시", "020");
-        verify(telegram, never()).sendSignal(anyString());
+        verify(telegram, never()).deliverSignal(anyString());
         assertThat(remembered).isEmpty();
     }
 
@@ -383,7 +398,7 @@ class LargeHoldingAlertTest {
         String failure = ScheduledJobRuns.failureOf(radar(MONDAY)::scheduledLargeHoldingAlert);
 
         assertThat(failure).contains("대량보유 공시", "Read timed out");
-        verify(telegram, never()).sendSignal(anyString());
+        verify(telegram, never()).deliverSignal(anyString());
         assertThat(remembered).isEmpty();
     }
 
@@ -520,7 +535,7 @@ class LargeHoldingAlertTest {
         radar(MONDAY.plusDays(1)).scheduledLargeHoldingAlert();
 
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
-        verify(telegram, times(2)).sendSignal(sent.capture());
+        verify(telegram, times(2)).deliverSignal(sent.capture());
         String second = sent.getAllValues().get(1);
         assertThat(second.length()).isLessThan(4096);
         assertThat(second).contains("제출인-" + shown + " ").doesNotContain("제출인-0 ");
@@ -611,7 +626,7 @@ class LargeHoldingAlertTest {
     /** 알림이 정확히 한 통 나갔다 — 그 글. */
     private String sentOnce() {
         ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
-        verify(telegram, times(1)).sendSignal(message.capture());
+        verify(telegram, times(1)).deliverSignal(message.capture());
         return message.getValue();
     }
 

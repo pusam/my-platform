@@ -38,7 +38,7 @@ class DartDisclosureEarningsAlertTest {
     private static final LocalDate TODAY = LocalDate.now(ZoneId.of("Asia/Seoul"));
 
     private final DartService dart = mock(DartService.class);
-    private final TelegramNotificationService telegram = mock(TelegramNotificationService.class);
+    private final TelegramNotificationService telegram = TelegramMocks.delivering();
     private final RedisCacheService redis = mock(RedisCacheService.class);
     private final PreliminaryResultService results = mock(PreliminaryResultService.class);
     private final DartDisclosureMonitorService monitor = new DartDisclosureMonitorService(
@@ -63,10 +63,10 @@ class DartDisclosureEarningsAlertTest {
         assertThat(check(d)).isEqualTo(1);
 
         ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
-        verify(telegram).sendBriefing(message.capture());
+        verify(telegram).deliverBriefing(message.capture());
         assertThat(message.getValue()).contains("실적 공시", "삼성전자", "잠정실적",
                 "연결재무제표기준영업(잠정)실적(공정공시)\n", "rcpNo=" + d.getRceptNo());
-        verify(telegram, never()).sendRisk(anyString());
+        verify(telegram, never()).deliverRisk(anyString());
         verify(redis).put(eq("dartSeen"), eq(d.getRceptNo()), eq("1"), eq(Duration.ofDays(10)));   // 한 공시는 한 번
     }
 
@@ -74,7 +74,7 @@ class DartDisclosureEarningsAlertTest {
     @DisplayName("재현: 저녁에 접수된 분기보고서도 다음 감시가 알린다 — '오늘 접수분'만 보지 않는다")
     void reportFiledYesterdayIsAnnounced() {
         assertThat(check(filed(TODAY.minusDays(1), "000456", "분기보고서 (2026.09)"))).isEqualTo(1);
-        verify(telegram).sendBriefing(anyString());
+        verify(telegram).deliverBriefing(anyString());
     }
 
     @Test
@@ -83,8 +83,8 @@ class DartDisclosureEarningsAlertTest {
         assertThat(check(filed(TODAY, "000001", "증권발행실적보고서"), filed(TODAY, "000002", "[기재정정]소액공모실적보고서"),
                 filed(TODAY, "000003", "임원ㆍ주요주주특정증권등소유상황보고서"),
                 filed(TODAY.minusDays(30), "800004", "연결재무제표기준영업(잠정)실적(공정공시)"))).isZero();
-        verify(telegram, never()).sendBriefing(anyString());
-        verify(telegram, never()).sendRisk(anyString());
+        verify(telegram, never()).deliverBriefing(anyString());
+        verify(telegram, never()).deliverRisk(anyString());
     }
 
     @Test
@@ -96,14 +96,14 @@ class DartDisclosureEarningsAlertTest {
         danger.setDangerous(true);
 
         assertThat(check(seen, danger)).isEqualTo(1);
-        verify(telegram, never()).sendBriefing(anyString());
-        verify(telegram).sendRisk(anyString());
+        verify(telegram, never()).deliverBriefing(anyString());
+        verify(telegram).deliverRisk(anyString());
     }
 
     private String sentFor(DartDisclosure d) {
         assertThat(check(d)).isEqualTo(1);
         ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
-        verify(telegram).sendBriefing(message.capture());
+        verify(telegram).deliverBriefing(message.capture());
         return message.getValue();
     }
 

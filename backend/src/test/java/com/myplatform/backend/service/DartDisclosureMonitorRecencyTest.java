@@ -13,6 +13,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -34,7 +35,7 @@ class DartDisclosureMonitorRecencyTest {
     private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
 
     private final DartService dart = mock(DartService.class);
-    private final TelegramNotificationService telegram = mock(TelegramNotificationService.class);
+    private final TelegramNotificationService telegram = TelegramMocks.delivering();
     private final RedisCacheService redis = mock(RedisCacheService.class);
     private final DartDisclosureMonitorService monitor = new DartDisclosureMonitorService(
             dart, mock(RealTradeService.class), mock(KoreaInvestmentService.class), telegram, redis,
@@ -56,7 +57,7 @@ class DartDisclosureMonitorRecencyTest {
         when(dart.searchDisclosuresOrNull("000660", "SK하이닉스")).thenReturn(List.of(dangerous(today.minusDays(30), "000111", true)));
 
         assertThat(monitor.processStock("SK하이닉스", "000660")).isZero();
-        verify(telegram, never()).sendRisk(anyString());
+        verify(telegram, never()).deliverRisk(anyString());
     }
 
     @Test
@@ -77,7 +78,7 @@ class DartDisclosureMonitorRecencyTest {
         when(dart.searchDisclosuresOrNull("000660", "SK하이닉스")).thenReturn(List.of(dangerous(today.minusDays(5), "000333", true)));
 
         assertThat(monitor.processStock("SK하이닉스", "000660")).isEqualTo(1);
-        verify(telegram).sendRisk(anyString());
+        verify(telegram).deliverRisk(anyString());
     }
 
     @Test
@@ -87,7 +88,7 @@ class DartDisclosureMonitorRecencyTest {
         when(dart.searchDisclosuresOrNull("000660", "SK하이닉스")).thenReturn(List.of(dangerous(today.minusDays(40), "000444", false)));
 
         assertThat(monitor.processStock("SK하이닉스", "000660")).isZero();
-        verify(telegram, never()).sendRisk(anyString());
+        verify(telegram, never()).deliverRisk(anyString());
     }
 
     @Test
@@ -99,5 +100,19 @@ class DartDisclosureMonitorRecencyTest {
         assertThat(DartDisclosureMonitorService.isRecentReceipt(null, "20261011000001", today)).isFalse();
         assertThat(DartDisclosureMonitorService.isRecentReceipt(null, null, today)).isTrue();
         assertThat(DartDisclosureMonitorService.isRecentReceipt("2026-10-1", "abc", today)).isTrue();
+    }
+
+    @Test
+    @DisplayName("재현: 텔레그램에 닿지 않은 위험 공시는 '보냈다'고 기억하지 않는다 — 다음 감시(5분 뒤)가 다시 보낸다")
+    void undeliveredAlertIsSentAgain() {
+        DartDisclosure d = dangerous(LocalDate.now(ZoneId.of("Asia/Seoul")), "000777", true);
+        when(dart.searchDisclosuresOrNull(any(), any())).thenReturn(List.of(d));
+        when(telegram.deliverRisk(anyString())).thenReturn(false, true);
+
+        assertThat(monitor.processStock("삼성전자", "005930")).isZero();
+        verify(redis, never()).put(anyString(), anyString(), any(), any());
+
+        assertThat(monitor.processStock("삼성전자", "005930")).isEqualTo(1);
+        verify(redis).put(eq("dartSeen"), eq(d.getRceptNo()), eq("1"), any());
     }
 }

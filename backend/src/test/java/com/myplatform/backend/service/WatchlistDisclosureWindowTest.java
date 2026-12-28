@@ -12,6 +12,7 @@ import org.mockito.ArgumentCaptor;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +44,7 @@ class WatchlistDisclosureWindowTest {
     private final AlertHistoryRepository history = mock(AlertHistoryRepository.class);
     private final StockPriceService prices = mock(StockPriceService.class);
     private final DartService dart = mock(DartService.class);
-    private final TelegramNotificationService telegram = mock(TelegramNotificationService.class);
+    private final TelegramNotificationService telegram = TelegramMocks.delivering();
     private final RedisCacheService redis = mock(RedisCacheService.class);
     private final MarketCalendarService calendar = new MarketCalendarService();
 
@@ -68,7 +69,7 @@ class WatchlistDisclosureWindowTest {
 
     private String sentText() {
         ArgumentCaptor<String> msg = ArgumentCaptor.forClass(String.class);
-        verify(telegram).sendRisk(msg.capture());
+        verify(telegram).deliverRisk(msg.capture());
         return msg.getValue();
     }
 
@@ -104,7 +105,7 @@ class WatchlistDisclosureWindowTest {
 
         service(List.of(d)).monitorWatchlistRisks();
 
-        verify(telegram, never()).sendRisk(anyString());
+        verify(telegram, never()).deliverRisk(anyString());
     }
 
     @Test
@@ -115,7 +116,7 @@ class WatchlistDisclosureWindowTest {
 
         service(List.of(d)).monitorWatchlistRisks();
 
-        verify(telegram).sendRisk(anyString());
+        verify(telegram).deliverRisk(anyString());
         verify(redis).put(eq("dartSeen"), eq(d.getRceptNo()), eq("1"), eq(Duration.ofDays(10)));
     }
 
@@ -125,6 +126,18 @@ class WatchlistDisclosureWindowTest {
         LocalDate today = DateTimeUtil.kstNow().toLocalDate();
         service(List.of(disclosure(today.minusDays(20), "000901", "주요사항보고서(유상증자결정)"))).monitorWatchlistRisks();
 
-        verify(telegram, never()).sendRisk(anyString());
+        verify(telegram, never()).deliverRisk(anyString());
+    }
+
+    @Test
+    @DisplayName("재현: 텔레그램에 닿지 않았으면 공시 기억도 알림 이력도 남기지 않는다 — 다음 감시가 다시 보낸다")
+    void undeliveredAlertIsNotRemembered() {
+        WatchlistRiskMonitorService service = service(List.of(disclosure(LocalDate.now(ZoneId.of("Asia/Seoul")), "000777", "유상증자결정")));
+        when(telegram.deliverRisk(anyString())).thenReturn(false);
+
+        service.monitorWatchlistRisks();
+
+        verify(redis, never()).put(anyString(), anyString(), any(), any());
+        verify(history, never()).save(any());
     }
 }

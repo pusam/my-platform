@@ -100,13 +100,13 @@ class WatchlistForeignSelloffTest {
         InvestorStockDailyRepository daily = mock(InvestorStockDailyRepository.class);
         when(daily.findByStockCodeAndTradeDateBetween("005930", previous, today))
                 .thenReturn(List.of(row(previous, "4500"), row(today, "-10044")));
-        TelegramNotificationService telegram = mock(TelegramNotificationService.class);
+        TelegramNotificationService telegram = TelegramMocks.delivering();
 
         new WatchlistRiskMonitorService(watchlist, mock(AlertHistoryRepository.class), prices, mock(DartService.class), daily, telegram,
                 mock(SchedulerLockService.class), calendar, mock(RedisCacheService.class)).monitorWatchlistRisks();
 
         ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
-        verify(telegram).sendRisk(message.capture());
+        verify(telegram).deliverRisk(message.capture());
         assertThat(message.getValue()).contains("삼성전자", "외국인 순매도 전환 -10,044억", "장 마감 확정치");
     }
 }

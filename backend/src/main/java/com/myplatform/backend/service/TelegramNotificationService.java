@@ -124,11 +124,14 @@ public class TelegramNotificationService {
     /** 리스크 채널로 발송 (리스크알리미, 킬스위치, 공매도경보) */
     @Async("notificationExecutor")
     public void sendRisk(String message) {
-        if (isRiskChannelConfigured()) {
-            sendToChannel(riskToken, riskChatId, message, "리스크");
-        } else {
-            sendToChannel(botToken, chatId, message, "리스크(→브리핑폴백)");
-        }
+        deliverRisk(message);
+    }
+
+    /** 리스크 채널로 그 자리에서 보내고 닿았는지 알려 준다 — {@link #deliverSignal} 과 같은 쓰임. */
+    public boolean deliverRisk(String message) {
+        return isRiskChannelConfigured()
+                ? sendToChannel(riskToken, riskChatId, message, "리스크")
+                : sendToChannel(botToken, chatId, message, "리스크(→브리핑폴백)");
     }
 
     // ==================== 기존 API 호환 (브리핑 채널 기본) ====================

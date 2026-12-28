@@ -299,13 +299,12 @@ public class DartDisclosureMonitorService {
                 String seen = redisCacheService.get(CACHE_SEEN, rceptNo, String.class);
                 if (seen != null) continue;
 
-                if (risk) {
-                    telegramService.sendRisk(d.isDangerous()
-                            ? buildMessage(stockName, d)
-                            : buildNotableMessage(stockName, d, notableKeyword));
-                } else {
-                    telegramService.sendBriefing(buildEarningsMessage(stockName, d, resultOf(stockCode, d)));
-                }
+                boolean delivered = risk
+                        ? telegramService.deliverRisk(d.isDangerous()
+                                ? buildMessage(stockName, d)
+                                : buildNotableMessage(stockName, d, notableKeyword))
+                        : telegramService.deliverBriefing(buildEarningsMessage(stockName, d, resultOf(stockCode, d)));
+                if (!delivered) continue;   // 닿지 않은 것은 기억하지 않는다 — 다음 회차가 다시 보낸다(2026-12-29)
                 redisCacheService.put(CACHE_SEEN, rceptNo, "1", SEEN_TTL);
                 sent++;
             }

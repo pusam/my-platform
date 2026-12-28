@@ -330,8 +330,8 @@ public class PreemptiveRadarService {
         int shown = 0;
         if (!fresh.isEmpty()) {
             LargeHoldingMessage message = largeHoldingMessage(fresh);
-            telegramService.sendSignal(message.text());
-            shown = message.shown();
+            // 닿지 않았으면 아무것도 기억하지 않는다 — shown 0 이라 아래 '끝까지 본 회차'도 아니어서 다음 회차가 같은 기간을 다시 본다(2026-12-29)
+            shown = telegramService.deliverSignal(message.text()) ? message.shown() : 0;
             for (LargeHoldingDto h : fresh.subList(0, shown)) {
                 redisCacheService.put(DartDisclosureMonitorService.CACHE_SEEN, h.getReportNo(), "1",
                         DartDisclosureMonitorService.SEEN_TTL);
