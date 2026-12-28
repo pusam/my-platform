@@ -51,9 +51,9 @@
       <div v-if="fundTab === 'financial'" class="analysis-card">
         <div class="card-header">
           <span class="card-icon">💰</span>
-          <h3>재무 건전성 <span class="ttm-label">TTM</span></h3>
+          <h3>재무 건전성 <span class="ttm-label">최근 4분기</span></h3>
           <span class="card-score" :class="diagGetScoreClass(diagnosisData.financialHealth?.score)">
-            {{ diagnosisData.financialHealth?.score || 0 }}점
+            {{ scoreText(diagnosisData.financialHealth?.score) }}
           </span>
         </div>
         <div class="card-body" v-if="diagnosisData.financialHealth">
@@ -92,15 +92,15 @@
         <div class="card-header">
           <span class="card-icon">📊</span>
           <h3>최근 5일 누적 수급</h3>
-          <span class="card-score" :class="diagGetScoreClass(diagnosisData.supplyDemand?.score)">
-            {{ diagnosisData.supplyDemand?.score || 0 }}점
+          <span class="card-score" :class="supplyKnown ? diagGetScoreClass(diagnosisData.supplyDemand.score) : 'score-unknown'">
+            {{ scoreText(supplyKnown ? diagnosisData.supplyDemand.score : null) }}
           </span>
         </div>
         <div class="card-body" v-if="diagnosisData.supplyDemand">
-          <!-- 이 합계의 원천은 일별 순위다 — 순위 밖이었던 날은 더해지지 않는다(2026-11-04) -->
-          <p class="supply-basis">일별 순위(상위 30종목)에 든 날만 더한 값입니다 — 순위 밖이었던 날은 더해지지 않습니다.</p>
-          <!-- 금일 수급 미니바 -->
-          <div v-if="supplyDemand && supplyDemand.dataSource !== '장전(초기화)'" class="today-supply-mini">
+          <!-- 무엇으로 며칠을 더했는지는 서버가 준다(basis·fromDate·toDate·days, 2026-12-28) -->
+          <p class="supply-basis">{{ supplySumNote(diagnosisData.supplyDemand) }}</p>
+          <!-- 금일 수급 미니바 — 받은 값이 있을 때만(휴장일·장 전엔 없다) -->
+          <div v-if="hasTodaySupply" class="today-supply-mini">
             <span class="today-label">금일 수급</span>
             <!-- 결측은 방향 없이 '-' — `undefined >= 0` 이 false 라 순매도 색이 칠해지던 것 수정(감사 A-6) -->
             <span class="today-item" :class="netBuyClass(supplyDemand.foreignNetBuy)">
@@ -110,42 +110,19 @@
               기관 {{ netBuyText(supplyDemand.instNetBuy) }}
             </span>
           </div>
-          <div v-if="diagIsBeforeMarketOpen()" class="before-market-notice">
-            장 시작 전입니다. 전일 기준 데이터입니다.
-          </div>
-          <div class="supply-row">
-            <span class="investor-type">외국인</span>
-            <span v-if="diagIsSupplyDataAvailable(diagnosisData.supplyDemand.foreignNet5Days)"
-                  class="net-amount" :class="diagGetSupplyDemandClass(diagnosisData.supplyDemand.foreignNet5Days)">
-              {{ diagGetSupplyDemandLabel(diagnosisData.supplyDemand.foreignNet5Days) }}
-              {{ formatBillionAbs(diagnosisData.supplyDemand.foreignNet5Days) }}
-            </span>
-            <span v-else class="net-amount no-data">집계 중</span>
-            <!-- 며칠 사고 며칠 팔았는지 — 5일 합이 음수라고 '연속 순매도'라 하지 않는다(2026-10-07) -->
-            <span v-if="diagIsSupplyDataAvailable(diagnosisData.supplyDemand.foreignNet5Days)"
-                  :class="diagIsSupplyNegative(diagnosisData.supplyDemand.foreignNet5Days) ? 'sell-days' : 'buy-days'">
-              {{ supplyDaysNote(diagnosisData.supplyDemand.foreignBuyDays, diagnosisData.supplyDemand.foreignSellDays) }}
-            </span>
-          </div>
-          <div class="supply-row">
-            <span class="investor-type">기관</span>
-            <span v-if="diagIsSupplyDataAvailable(diagnosisData.supplyDemand.institutionNet5Days)"
-                  class="net-amount" :class="diagGetSupplyDemandClass(diagnosisData.supplyDemand.institutionNet5Days)">
-              {{ diagGetSupplyDemandLabel(diagnosisData.supplyDemand.institutionNet5Days) }}
-              {{ formatBillionAbs(diagnosisData.supplyDemand.institutionNet5Days) }}
-            </span>
-            <span v-else class="net-amount no-data">집계 중</span>
-            <!-- 며칠 사고 며칠 팔았는지 — 5일 합이 음수라고 '연속 순매도'라 하지 않는다(2026-10-07) -->
-            <span v-if="diagIsSupplyDataAvailable(diagnosisData.supplyDemand.institutionNet5Days)"
-                  :class="diagIsSupplyNegative(diagnosisData.supplyDemand.institutionNet5Days) ? 'sell-days' : 'buy-days'">
-              {{ supplyDaysNote(diagnosisData.supplyDemand.institutionBuyDays, diagnosisData.supplyDemand.institutionSellDays) }}
-            </span>
-          </div>
-          <div class="supply-summary">
-            <span v-if="diagnosisData.supplyDemand.bothBuying" class="both-buying">외국인+기관 5일 누적 동반 순매수</span>
-            <span v-else-if="diagnosisData.supplyDemand.bothSelling" class="both-selling">외국인+기관 5일 누적 동반 순매도 — 주의</span>
-          </div>
-          <div class="card-assessment">{{ diagnosisData.supplyDemand.assessment }}</div>
+          <template v-if="supplyKnown">
+            <div v-for="row in supplyRows" :key="row.label" class="supply-row">
+              <span class="investor-type">{{ row.label }}</span>
+              <span class="net-amount" :class="row.cls">{{ row.text }}</span>
+              <!-- 며칠 사고 며칠 팔았는지 — 5일 합이 음수라고 '연속 순매도'라 하지 않는다(2026-10-07) -->
+              <span v-if="row.note" :class="row.net < 0 ? 'sell-days' : 'buy-days'">{{ row.note }}</span>
+            </div>
+            <div class="supply-summary">
+              <span v-if="diagnosisData.supplyDemand.bothBuying" class="both-buying">외국인+기관 5일 누적 동반 순매수</span>
+              <span v-else-if="diagnosisData.supplyDemand.bothSelling" class="both-selling">외국인+기관 5일 누적 동반 순매도 — 주의</span>
+            </div>
+            <div class="card-assessment">{{ diagnosisData.supplyDemand.assessment }}</div>
+          </template>
         </div>
       </div>
 
@@ -154,8 +131,8 @@
         <div class="card-header">
           <span class="card-icon">📈</span>
           <h3>기술적 분석</h3>
-          <span class="card-score" :class="diagGetScoreClass(diagnosisData.technicalAnalysis?.score)">
-            {{ diagnosisData.technicalAnalysis?.score || 0 }}점
+          <span class="card-score" :class="technicalKnown ? diagGetScoreClass(diagnosisData.technicalAnalysis.score) : 'score-unknown'">
+            {{ scoreText(technicalKnown ? diagnosisData.technicalAnalysis.score : null) }}
           </span>
         </div>
         <div class="card-body" v-if="diagnosisData.technicalAnalysis">
@@ -166,7 +143,7 @@
               <div class="indicator-item">
                 <span class="indicator-label">이평선 정배열</span>
                 <span class="indicator-status" :class="{ active: diagnosisData.technicalAnalysis.isArrangedUp }">
-                  {{ diagnosisData.technicalAnalysis.isArrangedUp ? '정배열' : '아님' }}
+                  {{ yesNo(diagnosisData.technicalAnalysis.isArrangedUp, '정배열', '아님') }}
                 </span>
               </div>
               <div class="indicator-item">
@@ -192,8 +169,8 @@
                 <span class="indicator-label">RSI (14일)</span>
                 <span class="indicator-status" :class="diagGetRsiClass(diagnosisData.technicalAnalysis.rsiStatus)">
                   {{ formatNumber(diagnosisData.technicalAnalysis.rsi14, 1) }}
-                  <span class="rsi-badge" :class="diagGetRsiBadgeClass(diagnosisData.technicalAnalysis.rsiStatus)">
-                    {{ diagGetRsiStatusLabel(diagnosisData.technicalAnalysis.rsiStatus) }}
+                  <span v-if="diagnosisData.technicalAnalysis.rsi14 != null" class="rsi-badge" :class="diagGetRsiBadgeClass(diagnosisData.technicalAnalysis.rsiStatus)">
+                    {{ rsiLabel(diagnosisData.technicalAnalysis.rsiStatus) }}
                   </span>
                 </span>
               </div>
@@ -224,15 +201,15 @@
                 <span class="indicator-value">{{ formatNumber(diagnosisData.technicalAnalysis.bandWidth, 2) }}%</span>
               </div>
               <div class="indicator-item">
-                <span class="indicator-label">스퀴즈</span>
+                <span class="indicator-label">밴드폭 변화</span>
                 <span class="indicator-status" :class="{ active: diagnosisData.technicalAnalysis.isSqueeze, squeeze: diagnosisData.technicalAnalysis.isSqueeze }">
-                  {{ diagnosisData.technicalAnalysis.isSqueeze ? '에너지 응축!' : '정상' }}
+                  {{ yesNo(diagnosisData.technicalAnalysis.isSqueeze, '평소보다 좁음', '보통') }}
                 </span>
               </div>
               <div class="indicator-item">
                 <span class="indicator-label">상단 돌파</span>
                 <span class="indicator-status" :class="{ active: diagnosisData.technicalAnalysis.isBreakout, breakout: diagnosisData.technicalAnalysis.isBreakout }">
-                  {{ diagnosisData.technicalAnalysis.isBreakout ? '돌파!' : '-' }}
+                  {{ yesNo(diagnosisData.technicalAnalysis.isBreakout, '돌파', '아님') }}
                 </span>
               </div>
             </div>
@@ -245,13 +222,13 @@
               <div class="indicator-item wide">
                 <span class="indicator-label">MFI (14일)</span>
                 <span class="indicator-status" :class="diagGetMfiClass(diagnosisData.technicalAnalysis.mfiStatus)">
-                  {{ formatNumber(diagnosisData.technicalAnalysis.mfiScore, 1) }} ({{ diagnosisData.technicalAnalysis.mfiStatus || '중립' }})
+                  {{ formatNumber(diagnosisData.technicalAnalysis.mfiScore, 1) }} ({{ rsiLabel(diagnosisData.technicalAnalysis.mfiStatus) }})
                 </span>
               </div>
               <div class="mfi-description">
-                <span v-if="diagnosisData.technicalAnalysis.mfiStatus === '과열'">거래량 동반 매수세 과열 - 차익실현 고려</span>
-                <span v-else-if="diagnosisData.technicalAnalysis.mfiStatus === '침체'">거래량 동반 매수 기회 - 진짜 바닥일 수 있음</span>
-                <span v-else>거래량이 실린 정상적인 흐름</span>
+                <span v-if="diagnosisData.technicalAnalysis.mfiStatus === '과열'">거래량이 실린 상승이 최근 14일에 몰려 있습니다.</span>
+                <span v-else-if="diagnosisData.technicalAnalysis.mfiStatus === '침체'">거래량이 실린 하락이 최근 14일에 몰려 있습니다 — 반등을 뜻하지는 않습니다.</span>
+                <span v-else>거래량이 실린 상승과 하락이 한쪽으로 치우치지 않았습니다.</span>
               </div>
             </div>
           </div>
@@ -275,16 +252,47 @@
 
 <script setup>
 import { ma20PositionLabel, netBuyClass, netBuyText } from '../../utils/stockFormat'
-import { supplyDaysNote } from '../../utils/marketDataLabels'
-import { ref } from 'vue';
+import { supplyDaysNote, supplySumNote } from '../../utils/marketDataLabels'
+import { computed, ref } from 'vue';
 
-defineProps({
+const props = defineProps({
   diagnosisData: { type: Object, required: true },
   supplyDemand: { type: Object, default: null }
 });
 
 // 패널 내 탭(재무/수급/기술)
 const fundTab = ref('financial');
+
+// 모르는 칸은 점수·판정을 말하지 않는다 — 서버는 종합 점수를 내려고 중립값 50 을 넣지만 그 항목을 재지는 못했다(2026-12-28)
+const supplyKnown = computed(() => {
+  const sd = props.diagnosisData?.supplyDemand;
+  return !!sd && (sd.foreignNet5Days != null || sd.institutionNet5Days != null);
+});
+const technicalKnown = computed(() => {
+  const t = props.diagnosisData?.technicalAnalysis;
+  return !!t && (t.rsi14 != null || t.isAboveMa20 != null);
+});
+const hasTodaySupply = computed(() => {
+  const today = props.supplyDemand;
+  return !!today && today.dataSource !== '장전(초기화)' && (today.foreignNetBuy != null || today.instNetBuy != null);
+});
+const supplyRows = computed(() => {
+  const sd = props.diagnosisData?.supplyDemand || {};
+  return [
+    supplyRow('외국인', sd.foreignNet5Days, sd.foreignBuyDays, sd.foreignSellDays),
+    supplyRow('기관', sd.institutionNet5Days, sd.institutionBuyDays, sd.institutionSellDays)
+  ];
+});
+// 0 은 값이다 — 작은 종목은 외국인이 닷새 내내 안 살 수 있다
+const supplyRow = (label, value, buyDays, sellDays) => {
+  if (value == null) return { label, net: null, cls: 'no-data', text: '모름', note: '' };
+  const net = Number(value);
+  const side = net > 0 ? '순매수' : net < 0 ? '순매도' : '보합';
+  const cls = net > 0 ? 'supply-positive' : net < 0 ? 'supply-negative' : '';
+  return { label, net, cls, text: `${side} ${formatBillionAbs(net)}`, note: supplyDaysNote(buyDays, sellDays) };
+};
+const scoreText = (score) => (score == null ? '-' : `${score}점`);
+const yesNo = (v, yes, no) => (v === true ? yes : v === false ? no : '-');
 
 // ===== 포맷터 (진단 패널 전용) =====
 const formatNumber = (value, decimals = 0) => {
@@ -314,8 +322,7 @@ const formatBillionAbs = (value) => {
   if (value === null || value === undefined) return '-';
   const num = Math.abs(Number(value));
   if (num >= 10000) return `${(num / 10000).toFixed(1)}조`;
-  if (num >= 1) return `${num.toLocaleString('ko-KR')}억`;
-  return `${(num * 100).toFixed(0)}백만`;
+  return `${num.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}억`;
 };
 
 const formatPriceWon = (value) => {
@@ -391,13 +398,14 @@ const diagGetRsiClass = (status) => {
 
 const diagGetRsiBadgeClass = (status) => {
   if (status === '과열') return 'badge-caution';
-  if (status === '침체') return 'badge-opportunity';
+  if (status === '침체') return 'badge-cold';
   return 'badge-neutral';
 };
 
-const diagGetRsiStatusLabel = (status) => {
+// '침체'를 '매수 기회'라 했다 — 많이 떨어졌다는 사실이지 사라는 근거가 아니다(2026-12-28)
+const rsiLabel = (status) => {
   if (status === '과열') return '과열';
-  if (status === '침체') return '매수 기회';
+  if (status === '침체') return '과매도';
   return '중립';
 };
 
@@ -405,50 +413,6 @@ const diagGetMfiClass = (status) => {
   if (status === '과열') return 'mfi-overbought';
   if (status === '침체') return 'mfi-oversold';
   return 'mfi-neutral';
-};
-
-// ===== 수급 =====
-const diagIsBeforeMarketOpen = () => {
-  const now = new Date();
-  const hours = now.getHours();
-  const minutes = now.getMinutes();
-  return hours < 9 || (hours === 9 && minutes === 0);
-};
-
-const diagIsSupplyDataAvailable = (value) => {
-  if (value === null || value === undefined) return false;
-  const num = Number(value);
-  return !isNaN(num) && num !== 0;
-};
-
-const diagIsSupplyPositive = (value) => {
-  if (value === null || value === undefined) return false;
-  const num = Number(value);
-  return !isNaN(num) && num > 0;
-};
-
-const diagIsSupplyNegative = (value) => {
-  if (value === null || value === undefined) return false;
-  const num = Number(value);
-  return !isNaN(num) && num < 0;
-};
-
-const diagGetSupplyDemandClass = (value) => {
-  if (value === null || value === undefined) return '';
-  const num = Number(value);
-  if (isNaN(num)) return '';
-  if (num > 0) return 'supply-positive';
-  if (num < 0) return 'supply-negative';
-  return '';
-};
-
-const diagGetSupplyDemandLabel = (value) => {
-  if (value === null || value === undefined) return '';
-  const num = Number(value);
-  if (isNaN(num)) return '';
-  if (num > 0) return '순매수';
-  if (num < 0) return '순매도';
-  return '보합';
 };
 </script>
 
@@ -640,6 +604,7 @@ const diagGetSupplyDemandLabel = (value) => {
 .card-score.score-high { background: rgba(34, 197, 94, 0.2); color: #22c55e; }
 .card-score.score-mid { background: rgba(234, 179, 8, 0.2); color: #eab308; }
 .card-score.score-low { background: rgba(239, 68, 68, 0.2); color: #ef4444; }
+.card-score.score-unknown { background: rgba(156, 163, 175, 0.2); color: var(--text-muted, #7878a0); }
 
 /* Metric Row */
 .metric-row {
@@ -761,16 +726,6 @@ const diagGetSupplyDemandLabel = (value) => {
 .today-item.positive { color: #ef4444; }
 .today-item.negative { color: #3b82f6; }
 
-.before-market-notice {
-  padding: 8px 12px;
-  background: rgba(156, 163, 175, 0.1);
-  border: 1px solid rgba(156, 163, 175, 0.3);
-  border-radius: 8px;
-  font-size: 0.8rem;
-  color: var(--text-muted, #7878a0);
-  margin-bottom: 8px;
-}
-
 /* Tech Section */
 .tech-section {
   margin-bottom: 16px;
@@ -842,7 +797,7 @@ const diagGetSupplyDemandLabel = (value) => {
 }
 
 .badge-caution { background: rgba(245, 158, 11, 0.2); color: #f59e0b; }
-.badge-opportunity { background: rgba(59, 130, 246, 0.2); color: #60a5fa; }
+.badge-cold { background: rgba(59, 130, 246, 0.2); color: #60a5fa; }
 .badge-neutral { background: rgba(156, 163, 175, 0.2); color: var(--text-muted, #7878a0); }
 
 .rsi-warning {

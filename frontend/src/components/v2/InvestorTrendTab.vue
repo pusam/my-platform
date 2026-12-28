@@ -88,7 +88,7 @@
         <p v-if="invLoadFailed">투자자 매매 데이터를 불러오지 못했습니다. <button type="button" class="inv-period-btn" @click="fetchInvestorData">다시 시도</button></p>
         <template v-else>
           <p>💡 해당 종목의 투자자 매매 데이터가 없습니다.</p>
-          <p class="hint">추천 후보이거나 순위(하루 상위 30)에 든 종목만 수집됩니다.</p>
+          <p class="hint">추천 후보·저평가·주도주·관심·보유 종목은 저녁마다 받습니다. 열어 본 종목도 장이 끝난 뒤 저녁에 지난 30거래일치를 받습니다.</p>
         </template>
       </div>
     </template>

@@ -304,6 +304,11 @@ class FlywayMigrationTest {
         assertThat(isColumnNullable("leader_stock_daily", "avg_traded_value_eok"))
                 .as("V80 avg_traded_value_eok NOT NULL — 평균 거래대금을 모르는 종목은 순위에 넣지 않는다").isFalse();
 
+        // --- 검증 28 (V81): 화면용으로만 받은 투자자 확정치 행 표시 — 이미 있는 행은 전부 순위 회차가 받은 것이라 0 이다 ---
+        validateEntityClassesAgainstSchema(com.myplatform.backend.entity.InvestorStockDaily.class);
+        assertThat(isColumnNullable("investor_stock_daily", "display_only"))
+                .as("V81 display_only NOT NULL — 모르는 행이 순위에 끼거나 빠지지 않는다").isFalse();
+
         // --- 검증 19 (V68): 끊긴 KIS 분기로 만든 값만 비운다 — 그날엔 최신이던 행·정상 종목·네이버 행은 그대로 ---
         assertThat(scalarLong("SELECT COUNT(*) FROM stock_financial_data WHERE stock_code = 'S00001' AND report_date = '2026-11-04' "
                 + "AND revenue IS NULL AND operating_profit IS NULL AND net_income IS NULL AND operating_margin IS NULL "

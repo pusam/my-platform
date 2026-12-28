@@ -68,6 +68,8 @@ class InvestorFinalDataServiceTest {
         when(stockRepo.findByTradeDateGreaterThanEqual(any())).thenAnswer(inv -> new ArrayList<>(store));
         when(stockRepo.findByTradeDate(any())).thenAnswer(inv ->
                 store.stream().filter(r -> r.getTradeDate().equals(inv.getArgument(0))).toList());
+        when(stockRepo.findByStockCodeInAndTradeDateBetween(any(), any(), any())).thenAnswer(inv ->
+                store.stream().filter(r -> inv.<java.util.Collection<String>>getArgument(0).contains(r.getStockCode())).toList());
         when(stockRepo.saveAll(anyList())).thenAnswer(inv -> {
             for (InvestorStockDaily r : inv.<List<InvestorStockDaily>>getArgument(0)) {
                 if (!store.contains(r)) store.add(r);
@@ -162,6 +164,109 @@ class InvestorFinalDataServiceTest {
         assertThat(today.get(0).getStockCode()).isEqualTo("000320");
         assertThat(today.get(0).getNetBuyAmount()).isEqualByComparingTo("320");
         assertThat(today.get(0).getStockName()).isEqualTo("이름000320");
+    }
+
+    private static SupplyDisplaySource source(String name, String... codes) {
+        return new SupplyDisplaySource() {
+            @Override public String supplySourceName() { return name; }
+            @Override public List<String> supplyDisplayCodes() { return List.of(codes); }
+        };
+    }
+
+    @Test
+    @DisplayName("재현: 저평가·주도주 목록 종목은 후보도 순위도 아니라 수급이 통째로 비어 있었다 — 순위를 만든 뒤 화면용으로 받는다")
+    void displayListStocksAreCollected() {
+        stocks(320);
+        responses.put("900001", ok(row(TODAY, 5000), row(YESTERDAY, 4000)));
+        service.displaySources = List.of(source("저평가", "900001", "000005"), source("주도주", "900001"));
+
+        service.runScheduled("16:15");
+
+        assertThat(store).filteredOn(r -> r.getStockCode().equals("900001")).hasSize(2);
+        verify(kis, times(1)).getInvestorTradeByStockDaily(eq("900001"), any());
+        verify(kis, times(1)).getInvestorTradeByStockDaily(eq("000005"), any());   // 이미 받은 종목은 다시 부르지 않는다
+    }
+
+    @Test
+    @DisplayName("화면용으로 받은 종목은 순위에 넣지 않는다 — 추천의 수급 축이 그대로다(그 행이 저장된 뒤의 회차에도)")
+    void displayListStocksNeverEnterTheRanking() {
+        stocks(320);
+        responses.put("900001", ok(row(TODAY, 5000), row(YESTERDAY, 4000)));   // 순위에 넣으면 1위가 될 금액
+        service.displaySources = List.of(source("주도주", "900001"));
+        service.runScheduled("16:15");
+        assertThat(store).anyMatch(r -> r.getStockCode().equals("900001"));
+
+        responses.put("000001", ok(row(TODAY, 999), row(YESTERDAY, -1)));      // 값이 바뀐 날은 순위를 다시 만든다
+        service.runScheduled("18:10");
+
+        org.mockito.ArgumentCaptor<List<InvestorDailyTrade>> captor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(tradeRepo, times(3)).saveAll(captor.capture());
+        assertThat(captor.getAllValues()).allSatisfy(rows ->
+                assertThat(rows).noneMatch(r -> r.getStockCode().equals("900001")));
+        assertThat(captor.getAllValues().get(2).get(0).getStockCode()).isEqualTo("000001");
+    }
+
+    @Test
+    @DisplayName("화면용으로만 받던 종목이 추천 후보·순위에 들어오면 지난 날 순위에도 넣는다 — 값이 그대로여도 그날들을 다시 만든다(전과 같은 순위)")
+    void displayStockEnteringThePoolIsRankedOnPastDaysToo() {
+        List<String> pool = stocks(320);
+        responses.put("900001", ok(row(TODAY, 5000), row(YESTERDAY, 4000)));
+        service.displaySources = List.of(source("주도주", "900001"));
+        service.runScheduled("16:15");
+        org.mockito.Mockito.clearInvocations(tradeRepo);
+
+        List<String> joined = new ArrayList<>(pool);
+        joined.add("900001");
+        when(tradeRepo.findDistinctStockCodesSince(any())).thenReturn(joined);
+        service.runScheduled("18:10");
+
+        assertThat(savedRanking(0)).allMatch(r -> r.getTradeDate().equals(YESTERDAY));
+        assertThat(savedRanking(0).get(0).getStockCode()).isEqualTo("900001");
+        assertThat(savedRanking(1).get(0).getStockCode()).isEqualTo("900001");
+        assertThat(store).filteredOn(r -> r.getStockCode().equals("900001")).hasSize(2).noneMatch(InvestorStockDaily::isDisplayOnly);
+    }
+
+    @Test
+    @DisplayName("후보에서 빠진 종목도 그날 순위에는 남는다 — 재시작 뒤 후보 목록이 비어 대상이 줄어든 회차가 지난 순위를 바꾸지 않는다")
+    void stockLeavingThePoolStaysInPastRankings() {
+        List<String> pool = stocks(320);
+        service.collect();
+        org.mockito.Mockito.clearInvocations(tradeRepo);
+
+        when(tradeRepo.findDistinctStockCodesSince(any())).thenReturn(pool.subList(0, 319));   // 1위였던 000320 이 빠졌다
+        responses.put("000001", ok(row(TODAY, 100), row(YESTERDAY, -1)));
+        service.collect();
+
+        assertThat(savedRanking(0).get(0).getStockCode()).isEqualTo("000320");
+    }
+
+    @Test
+    @DisplayName("화면용 종목을 내어 주는 곳이 하나 실패해도 나머지는 받고, 순위와 심박은 그대로다")
+    void brokenDisplaySourceDoesNotHurtTheRound() {
+        stocks(320);
+        responses.put("900002", ok(row(TODAY, 7)));
+        SupplyDisplaySource broken = new SupplyDisplaySource() {
+            @Override public String supplySourceName() { return "고장"; }
+            @Override public List<String> supplyDisplayCodes() { throw new IllegalStateException("DB"); }
+        };
+        service.displaySources = List.of(broken, source("관심", "900002"));
+
+        service.runScheduled("16:15");
+
+        assertThat(store).anyMatch(r -> r.getStockCode().equals("900002"));
+        verify(heartbeat).recordSuccess(BatchHeartbeatService.JOB_INVESTOR_FINAL);
+    }
+
+    @Test
+    @DisplayName("순위 회차가 연속 실패로 멈췄으면 화면용 종목은 부르지 않는다 — 같은 이유로 또 실패한다")
+    void abortedRoundSkipsDisplayStocks() {
+        stocks(320);
+        responses.clear();
+        service.displaySources = List.of(source("저평가", "900001"));
+
+        service.runScheduled("16:15");
+
+        verify(kis, never()).getInvestorTradeByStockDaily(eq("900001"), any());
     }
 
     @Test

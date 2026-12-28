@@ -10,6 +10,7 @@ import com.myplatform.backend.repository.StockPriceHistoryRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -43,6 +44,9 @@ import java.util.TreeSet;
  * <p><b>§4c</b>: 그날 받은 종목이 {@link #MIN_STOCKS_FOR_RANKING} 미만이면 그날 행을 건드리지 않는다 — 적은 종목으로 만든 순위는
  * 순위가 아니다. 가집계 행이 남고 화면 이름표({@code data_basis})가 그렇게 말한다. 연속 실패가 {@link #MAX_CONSECUTIVE_FAILURES}
  * 번이면 회차를 멈춘다(토큰·한도 문제면 나머지도 똑같이 실패한다). 받은 만큼은 저장한다.
+ *
+ * <p><b>화면용</b>(2026-12-28): 순위를 만든 뒤 화면 목록·열어 본 종목을 따로 받는다({@link #collectForScreens}). 그 행은
+ * {@code display_only} 라 순위에 넣지 않는다 — 저평가·주도주 종목이 순위에 끼면 추천의 수급 축이 바뀐다.
  */
 @Service
 @RequiredArgsConstructor
@@ -77,6 +81,10 @@ public class InvestorFinalDataService {
 
     /** 호출 사이 간격 — 테스트는 0. */
     long callIntervalMillis = CALL_INTERVAL_MS;
+
+    /** 화면 목록 종목을 내어 주는 곳들 — 순위를 만든 뒤에 받는다({@link SupplyDisplaySource}). */
+    @Autowired(required = false)
+    List<SupplyDisplaySource> displaySources = List.of();
 
     /** 한 회차 결과. {@code todayRows} = 그날 받은 종목 수, {@code changedRows} = 값이 바뀌었거나 새로 생긴 행. */
     public record Summary(int stocks, int ok, int failed, int rejected, int unknownUnit, int todayRows,
@@ -140,91 +148,28 @@ public class InvestorFinalDataService {
             ScheduledJobRun.markFailed("수급 확정치 — " + (s.abortReason() != null ? "중단: " + s.abortReason()
                     : "오늘 행을 " + s.todayRows() + "종목만 받아 순위를 만들지 못했다"));
         }
+        if (s.abortReason() == null) collectForScreens(label);
     }
 
     public Summary collect() {
         LocalDateTime now = LocalDateTime.now(clock);
-        LocalDate today = now.toLocalDate();
         LocalDate lastClosed = marketCalendar.lastClosedTradingDay(now);
-        LocalDate from = today.minusDays(LOOKBACK_DAYS);
-
-        Map<String, Map<LocalDate, InvestorStockDaily>> stored = new HashMap<>();
-        for (InvestorStockDaily r : stockDailyRepository.findByTradeDateGreaterThanEqual(from)) {
-            stored.computeIfAbsent(r.getStockCode(), k -> new HashMap<>()).put(r.getTradeDate(), r);
-        }
+        LocalDate from = now.toLocalDate().minusDays(LOOKBACK_DAYS);
 
         List<String> universe = universe(from, lastClosed);
-        Set<LocalDate> changedDates = new TreeSet<>();
-        int ok = 0, failed = 0, rejected = 0, unknownUnit = 0, todayRows = 0, changedRows = 0, amountChangedRows = 0, consecutive = 0;
-        String abortReason = null;
-        String firstRejection = null;
-
-        for (String code : universe) {
-            JsonNode body = koreaInvestmentService.getInvestorTradeByStockDaily(code, today);
-            if (body == null || !"0".equals(body.path("rt_cd").asText())) {
-                if (body == null) {
-                    failed++;
-                } else {
-                    rejected++;
-                    if (firstRejection == null) firstRejection = code + " " + body.path("msg1").asText();
-                }
-                if (++consecutive >= MAX_CONSECUTIVE_FAILURES) {
-                    abortReason = "연속 실패 " + consecutive + "건";
-                    break;
-                }
-                pause();
-                continue;
-            }
-            consecutive = 0;
-            InvestorFinalRows.Parsed parsed = InvestorFinalRows.parse(body);
-            if (!parsed.unitKnown()) {
-                unknownUnit++;
-                log.warn("[수급 확정치] {} 금액 단위를 판정 못 했다(대금 ÷ (거래량 × 종가) = {}) — 이 종목은 쓰지 않는다", code, parsed.unitRatio());
-                pause();
-                continue;
-            }
-            noteUnitOnce(code, parsed.unitRatio());
-
-            List<InvestorStockDaily> changed = new ArrayList<>();
-            Map<LocalDate, InvestorStockDaily> known = stored.computeIfAbsent(code, k -> new HashMap<>());
-            for (InvestorFinalRows.Row row : parsed.rows()) {
-                if (row.tradeDate().isBefore(from) || row.tradeDate().isAfter(lastClosed)) continue;
-                if (row.tradeDate().equals(lastClosed)) todayRows++;
-                InvestorStockDaily existing = known.get(row.tradeDate());
-                if (existing != null && same(existing, row)) continue;
-                if (existing != null && !sameAmounts(existing, row)) amountChangedRows++;
-                InvestorStockDaily target = existing != null ? existing : InvestorStockDaily.builder()
-                        .stockCode(code).tradeDate(row.tradeDate()).build();
-                target.setForeignNet(row.foreignNet());
-                target.setInstitutionNet(row.institutionNet());
-                target.setPensionNet(row.pensionNet());
-                target.setClosePrice(row.close());
-                target.setChangeRate(row.changeRate());
-                target.setVolume(row.volume());
-                target.setCollectedAt(now);
-                changed.add(target);
-                known.put(row.tradeDate(), target);
-                changedDates.add(row.tradeDate());
-            }
-            if (!changed.isEmpty()) {
-                stockDailyRepository.saveAll(changed);
-                changedRows += changed.size();
-            }
-            ok++;
-            pause();
-        }
-        if (firstRejection != null) {
-            log.warn("[수급 확정치] KIS 거부 {}건 — 첫 사유: {}", rejected, firstRejection);
-        }
+        Map<String, Map<LocalDate, InvestorStockDaily>> stored = byStockAndDate(stockDailyRepository.findByTradeDateGreaterThanEqual(from));
+        Fetched f = fetch(universe, stored, now, from, lastClosed, false);
 
         // 앞 회차가 종목 행만 쓰고 순위를 만들기 전에 끊겼으면(재시작·예외) 이번엔 값이 같아 바뀐 날에 안 든다 — 그날은 가집계로 영영 남는다
-        Set<LocalDate> rebuildDates = new TreeSet<>(changedDates);
+        Set<LocalDate> rebuildDates = new TreeSet<>(f.changedDates);
         rebuildDates.addAll(daysWithoutFinalRanking(stored));
 
         int rebuilt = 0;
         Set<LocalDate> skipped = new TreeSet<>();
         for (LocalDate date : rebuildDates) {
-            List<InvestorStockDaily> rows = stockDailyRepository.findByTradeDate(date);
+            // 화면용으로만 받은 종목(collectForScreens)은 순위에 넣지 않는다 — 순위는 추천의 수급 축이 읽는다
+            List<InvestorStockDaily> rows = stockDailyRepository.findByTradeDate(date).stream()
+                    .filter(r -> !r.isDisplayOnly()).toList();
             if (rows.size() < MIN_STOCKS_FOR_RANKING) {
                 skipped.add(date);
                 continue;
@@ -245,14 +190,136 @@ public class InvestorFinalDataService {
             rebuilt++;
         }
         if (rebuilt > 0) investorTradeService.evictConsecutiveBuys();
-        return new Summary(universe.size(), ok, failed, rejected, unknownUnit, todayRows, changedRows, amountChangedRows, rebuilt, skipped, abortReason);
+        return new Summary(universe.size(), f.ok, f.failed, f.rejected, f.unknownUnit, f.todayRows, f.changedRows, f.amountChangedRows,
+                rebuilt, skipped, f.abortReason);
     }
 
-    /** 순위를 만들 만큼 종목 행이 있는데 FINAL 순위 행이 없는 날. */
+    /**
+     * 화면에 보이는 종목의 확정치(2026-12-28) — 저평가·주도주 목록, 관심·보유·열어 본 종목({@link SupplyDisplaySource}).
+     *
+     * <p>추천 후보도 순위 종목도 아니라 수급이 통째로 비어 있던 종목들이다(12/28 저평가 목록 83종목 중 56종목). 순위를 만든 <b>뒤에</b> 받고
+     * 순위에는 넣지 않는다({@code display_only}) — 추천 입력은 그대로다. 실패해도 심박·순위는 그대로 두고 배치 기록에만 남긴다.
+     */
+    void collectForScreens(String label) {
+        LinkedHashSet<String> wanted = new LinkedHashSet<>();
+        List<String> perSource = new ArrayList<>();
+        for (SupplyDisplaySource source : displaySources) {
+            try {
+                List<String> codes = universeOf(source.supplyDisplayCodes(), null);
+                wanted.addAll(codes);
+                perSource.add(source.supplySourceName() + " " + codes.size());
+            } catch (Exception e) {
+                log.warn("[수급 확정치] {} 목록을 읽지 못했다 — 이번 회차는 빼고 받는다: {}", source.supplySourceName(), e.getMessage());
+                ScheduledJobRun.markFailed("화면 목록 수급 — " + source.supplySourceName() + " 목록 조회", e);
+            }
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDate lastClosed = marketCalendar.lastClosedTradingDay(now);
+        LocalDate from = now.toLocalDate().minusDays(LOOKBACK_DAYS);
+        if (!wanted.isEmpty()) universe(from, lastClosed).forEach(wanted::remove);
+        if (wanted.isEmpty()) return;
+        List<String> codes = List.copyOf(wanted);
+        Fetched f = fetch(codes, byStockAndDate(stockDailyRepository.findByStockCodeInAndTradeDateBetween(codes, from, lastClosed)),
+                now, from, lastClosed, true);
+        log.info("[수급 확정치] {} 화면 목록({}) — 위에서 안 받은 {}종목 · 성공 {} · 실패 {} · 거부 {} · 단위 모름 {} · 바뀐 행 {}{}",
+                label, String.join(" · ", perSource), codes.size(), f.ok, f.failed, f.rejected, f.unknownUnit, f.changedRows,
+                f.abortReason == null ? "" : " · 중단: " + f.abortReason);
+        if (f.abortReason != null) ScheduledJobRun.markFailed("화면 목록 수급 — 중단: " + f.abortReason);
+    }
+
+    /** 한 묶음을 받은 결과. */
+    private static final class Fetched {
+        int ok, failed, rejected, unknownUnit, todayRows, changedRows, amountChangedRows;
+        final Set<LocalDate> changedDates = new TreeSet<>();
+        String abortReason;
+    }
+
+    private static Map<String, Map<LocalDate, InvestorStockDaily>> byStockAndDate(List<InvestorStockDaily> rows) {
+        Map<String, Map<LocalDate, InvestorStockDaily>> out = new HashMap<>();
+        for (InvestorStockDaily r : rows) out.computeIfAbsent(r.getStockCode(), k -> new HashMap<>()).put(r.getTradeDate(), r);
+        return out;
+    }
+
+    /**
+     * 종목마다 한 번 불러 바뀐 행만 저장한다. 연속 실패가 {@link #MAX_CONSECUTIVE_FAILURES} 번이면 멈춘다.
+     *
+     * @param displayOnly 화면용으로 받는가 — 새 행에만 적는다(순위 회차가 받아 둔 행을 화면용으로 바꾸면 그날 순위에서 빠진다).
+     *                    순위 회차가 화면용 행을 만나면 값이 같아도 바꿔 쓰고 그날을 다시 만들게 한다 — 이제 순위에 드는 종목이다.
+     */
+    private Fetched fetch(List<String> codes, Map<String, Map<LocalDate, InvestorStockDaily>> stored,
+                          LocalDateTime now, LocalDate from, LocalDate lastClosed, boolean displayOnly) {
+        Fetched f = new Fetched();
+        int consecutive = 0;
+        String firstRejection = null;
+        for (String code : codes) {
+            JsonNode body = koreaInvestmentService.getInvestorTradeByStockDaily(code, now.toLocalDate());
+            if (body == null || !"0".equals(body.path("rt_cd").asText())) {
+                if (body == null) {
+                    f.failed++;
+                } else {
+                    f.rejected++;
+                    if (firstRejection == null) firstRejection = code + " " + body.path("msg1").asText();
+                }
+                if (++consecutive >= MAX_CONSECUTIVE_FAILURES) {
+                    f.abortReason = "연속 실패 " + consecutive + "건";
+                    break;
+                }
+                pause();
+                continue;
+            }
+            consecutive = 0;
+            InvestorFinalRows.Parsed parsed = InvestorFinalRows.parse(body);
+            if (!parsed.unitKnown()) {
+                f.unknownUnit++;
+                log.warn("[수급 확정치] {} 금액 단위를 판정 못 했다(대금 ÷ (거래량 × 종가) = {}) — 이 종목은 쓰지 않는다", code, parsed.unitRatio());
+                pause();
+                continue;
+            }
+            noteUnitOnce(code, parsed.unitRatio());
+
+            List<InvestorStockDaily> changed = new ArrayList<>();
+            Map<LocalDate, InvestorStockDaily> known = stored.computeIfAbsent(code, k -> new HashMap<>());
+            for (InvestorFinalRows.Row row : parsed.rows()) {
+                if (row.tradeDate().isBefore(from) || row.tradeDate().isAfter(lastClosed)) continue;
+                if (row.tradeDate().equals(lastClosed)) f.todayRows++;
+                InvestorStockDaily existing = known.get(row.tradeDate());
+                boolean joinsRanking = existing != null && existing.isDisplayOnly() && !displayOnly;
+                if (existing != null && same(existing, row) && !joinsRanking) continue;
+                if (existing != null && !sameAmounts(existing, row)) f.amountChangedRows++;
+                InvestorStockDaily target = existing != null ? existing : InvestorStockDaily.builder()
+                        .stockCode(code).tradeDate(row.tradeDate()).displayOnly(displayOnly).build();
+                if (joinsRanking) target.setDisplayOnly(false);
+                target.setForeignNet(row.foreignNet());
+                target.setInstitutionNet(row.institutionNet());
+                target.setPensionNet(row.pensionNet());
+                target.setClosePrice(row.close());
+                target.setChangeRate(row.changeRate());
+                target.setVolume(row.volume());
+                target.setCollectedAt(now);
+                changed.add(target);
+                known.put(row.tradeDate(), target);
+                f.changedDates.add(row.tradeDate());
+            }
+            if (!changed.isEmpty()) {
+                stockDailyRepository.saveAll(changed);
+                f.changedRows += changed.size();
+            }
+            f.ok++;
+            pause();
+        }
+        if (firstRejection != null) {
+            log.warn("[수급 확정치] KIS 거부 {}건 — 첫 사유: {}", f.rejected, firstRejection);
+        }
+        return f;
+    }
+
+    /** 순위를 만들 만큼 종목 행이 있는데 FINAL 순위 행이 없는 날(화면용 행은 세지 않는다). */
     private Set<LocalDate> daysWithoutFinalRanking(Map<String, Map<LocalDate, InvestorStockDaily>> stored) {
         Map<LocalDate, Integer> stocksPerDay = new HashMap<>();
         for (Map<LocalDate, InvestorStockDaily> byDate : stored.values()) {
-            for (LocalDate date : byDate.keySet()) stocksPerDay.merge(date, 1, Integer::sum);
+            byDate.forEach((date, row) -> {
+                if (!row.isDisplayOnly()) stocksPerDay.merge(date, 1, Integer::sum);
+            });
         }
         Set<LocalDate> days = new TreeSet<>();
         stocksPerDay.forEach((date, stocks) -> {

@@ -557,6 +557,19 @@ export function supplyDaysNote(buyDays, sellDays) {
 }
 
 /**
+ * '최근 5일 누적 수급'을 무엇으로 언제까지 며칠 더했나(2026-12-28) — 서버 SupplyDemandDto.basis·fromDate·toDate·days.
+ * 확정치(FINAL)는 모든 거래일, 순위(RANK)는 그날 상위 30 에 든 날만이라 같은 말로 설명하면 둘 중 하나는 틀린다.
+ */
+export function supplySumNote(supply) {
+  if (!supply?.basis) return '외국인·기관 일별 수급을 아직 모으지 않은 종목입니다. 열어 본 종목은 장이 끝난 뒤 저녁에 받습니다.'
+  const from = toMonthDay(supply.fromDate)?.replace('.', '/')
+  const to = toMonthDay(supply.toDate)?.replace('.', '/')
+  const range = from && to ? (from === to ? from : `${from}~${to}`) : ''
+  if (supply.basis === 'FINAL') return `${range} ${supply.days}거래일의 종목별 확정치를 더한 값입니다.`.trim()
+  return `순위(하루 상위 30)에 든 ${supply.days}일만 더한 값입니다${range ? `(${range})` : ''} — 순위 밖이었던 날은 빠져 있습니다.`
+}
+
+/**
  * 턴어라운드 카드의 순이익 변화율(2026-10-07). 이전 분기 순이익이 적자면 %가 아니라 '적자→흑자' — 적자를 분모로 한 변화율은
  * 성장률이 아니다(CLAUDE.md 실적 서프라이즈 규칙, 'FSN −1억 → 49억 · +5000%'). 이전이 0 이거나 값을 모르면 '-'.
  */

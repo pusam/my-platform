@@ -159,6 +159,7 @@ const fmtPrice = (v) => (v == null ? '-' : Number(v).toLocaleString());
 .sh-result.pending { color: #cbd5e1; }
 .sh-pct, .sh-alpha { font-variant-numeric: tabular-nums; }
 .sh-alpha { font-size: 11.5px; opacity: 0.75; }
-.positive { color: #4ade80; }
-.negative { color: #f87171; }
+/* 오름 빨강 · 내림 파랑 — 같은 화면의 다른 등락률과 같게(2026-12-28, 예전엔 반대였다) */
+.positive { color: var(--stock-up, #f87171); }
+.negative { color: var(--stock-down, #60a5fa); }
 </style>

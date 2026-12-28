@@ -96,6 +96,12 @@ public class StockDiagnosisDto {
         private boolean isBothBuying;           // 외국인 & 기관 동시 매수
         private boolean isBothSelling;          // 외국인 & 기관 동시 매도
 
+        // 무엇으로 며칠을 더했나(2026-12-28) — 확정치면 모든 거래일, 순위면 그날 상위 30 에 든 날만이라 화면이 다르게 말해야 한다
+        private String basis;                   // FINAL(종목별 확정치) / RANK(일별 순위) / null = 이 종목의 수급을 모으지 않는다
+        private LocalDate fromDate;             // 더한 첫 날
+        private LocalDate toDate;               // 더한 마지막 날
+        private int days;                       // 더한 거래일 수
+
         // 점수
         private int score;                      // 수급 점수 (0~100)
         private String assessment;              // "매수 우위", "매도 우위", "혼조"

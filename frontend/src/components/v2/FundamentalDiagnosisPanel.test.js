@@ -16,6 +16,7 @@ const baseDiag = {
   supplyDemand: {
     score: 70, foreignNet5Days: 120, foreignBuyDays: 3,
     institutionNet5Days: -50, institutionBuyDays: 0,
+    basis: 'FINAL', fromDate: '2026-12-18', toDate: '2026-12-24', days: 5,
     bothBuying: false, bothSelling: false, assessment: '외국인 매수 우위'
   },
   technicalAnalysis: {
@@ -121,7 +122,7 @@ describe('FundamentalDiagnosisPanel — 5일 수급 일수', () => {
     const diag = { ...baseDiag, supplyDemand: {
       score: 0, foreignNet5Days: -13980.92, foreignBuyDays: 0, foreignSellDays: 5,
       institutionNet5Days: -1248.9, institutionBuyDays: 3, institutionSellDays: 2,
-      bothBuying: false, bothSelling: true, assessment: '⚠️ 매도 우위 (5일 누적, 뇌동매매 주의!)'
+      bothBuying: false, bothSelling: true, assessment: '⚠️ 외국인·기관 매도 우위 (5일 누적)'
     } }
     const w = mountPanel(diag)
     await w.findAll('.fund-tab-btn')[1].trigger('click')
@@ -160,5 +161,68 @@ describe('FundamentalDiagnosisPanel — 분석 불가(점수 모름)', () => {
     expect(w.text()).not.toContain('종합 점수: 점')
     expect(w.text()).not.toContain('null')
     expect(w.text()).toContain('분석 불가')
+  })
+})
+
+// 2026-12-28: '일별 순위(상위 30종목)에 든 날만 더한 값'이라는 안내가 확정치로 다섯 거래일을 다 더한 종목에도 그대로 붙어 있었고(11/6 부터 틀린 말),
+// 수급을 받은 적이 없는 종목은 '집계 중 · 혼조 (5일 누적) · 50점'이었다 — 저평가 목록 83종목 중 56종목이 그랬다.
+describe('FundamentalDiagnosisPanel — 5일 수급을 무엇으로 더했나', () => {
+  const supplyTab = async (supplyDemand, today = null) => {
+    const w = mountPanel({ ...baseDiag, supplyDemand }, today)
+    await w.findAll('.fund-tab-btn')[1].trigger('click')
+    return w
+  }
+
+  it('재현: 확정치로 더한 종목은 언제부터 언제까지 며칠인지 말한다 — 순위 이야기를 하지 않는다', async () => {
+    const w = await supplyTab(baseDiag.supplyDemand)
+    expect(w.find('.supply-basis').text()).toContain('12/18~12/24 5거래일')
+    expect(w.find('.supply-basis').text()).toContain('확정치')
+    expect(w.find('.supply-basis').text()).not.toContain('순위')
+  })
+
+  it('순위 행뿐인 종목은 순위 밖이었던 날이 빠졌다고 말한다', async () => {
+    const w = await supplyTab({ ...baseDiag.supplyDemand, basis: 'RANK', fromDate: '2026-12-22', toDate: '2026-12-24', days: 2 })
+    expect(w.find('.supply-basis').text()).toContain('순위')
+    expect(w.find('.supply-basis').text()).toContain('2일')
+  })
+
+  it('재현: 모으지 않은 종목은 모른다고 한다 — 집계 중·혼조·50점이 아니다', async () => {
+    const w = await supplyTab({ score: 50, basis: null, fromDate: null, toDate: null, days: 0, foreignNet5Days: null, institutionNet5Days: null,
+      foreignBuyDays: 0, institutionBuyDays: 0, bothBuying: false, bothSelling: false, assessment: '일별 수급을 아직 모으지 않은 종목이라 모릅니다' })
+    expect(w.text()).toContain('아직 모으지 않은 종목')
+    expect(w.text()).not.toContain('집계 중')
+    expect(w.text()).not.toContain('50점')
+    expect(w.findAll('.supply-row')).toHaveLength(0)
+  })
+
+  it('합이 정확히 0 인 것은 값이다 — 작은 종목은 외국인이 닷새 내내 안 살 수 있다. 1억이 안 되는 금액도 억으로', async () => {
+    const w = await supplyTab({ ...baseDiag.supplyDemand, foreignNet5Days: 0, foreignBuyDays: 0, foreignSellDays: 0, institutionNet5Days: -0.33, institutionSellDays: 2 })
+    const rows = w.findAll('.supply-row')
+    expect(rows[0].text()).toContain('0억')
+    expect(rows[1].text()).toContain('순매도')
+    expect(rows[1].text()).toContain('0.33억')
+  })
+})
+
+describe('FundamentalDiagnosisPanel — 모르는 칸과 문구', () => {
+  const techTab = async (technicalAnalysis) => {
+    const w = mountPanel({ ...baseDiag, technicalAnalysis })
+    await w.findAll('.fund-tab-btn')[2].trigger('click')
+    return w
+  }
+
+  it('재현: 봉이 모자라 지표가 없으면 점수·RSI 상태·정배열을 말하지 않는다 — 50점·중립·아님이 아니다', async () => {
+    const w = await techTab({ score: 50, assessment: '데이터 부족 (3/20)', rsi14: null, rsiStatus: null, isArrangedUp: null, isAboveMa20: null, mfiScore: null })
+    expect(w.find('.card-score').text()).toBe('-')
+    expect(w.text()).not.toContain('중립')
+    expect(w.text()).not.toContain('아님')
+    expect(w.text()).toContain('데이터 부족 (3/20)')
+  })
+
+  it('재현: RSI 침체를 "매수 기회", MFI 침체를 "진짜 바닥"이라 하지 않는다', async () => {
+    const w = await techTab({ ...baseDiag.technicalAnalysis, rsi14: 24, rsiStatus: '침체', mfiScore: 12, mfiStatus: '침체',
+      upperBand: 1100, middleBand: 1000, lowerBand: 900, bandWidth: 5.2, isSqueeze: true, isBreakout: true })
+    expect(w.text()).toContain('과매도')
+    for (const claim of ['매수 기회', '진짜 바닥', '에너지 응축', '돌파!']) expect(w.text()).not.toContain(claim)
   })
 })

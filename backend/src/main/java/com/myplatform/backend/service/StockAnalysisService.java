@@ -209,7 +209,7 @@ public class StockAnalysisService {
             positives.add("골든크로스 발생");
         }
         if (technicalAnalysis.isRsiOversold()) {
-            positives.add("RSI 침체 구간 (반등 기회)");
+            positives.add("RSI 30 이하 (과매도 구간)");
         }
 
         // 종합 점수 계산
@@ -397,13 +397,17 @@ public class StockAnalysisService {
      * 외국인·기관 5일 합이 둘 다 음수일 때의 경고 — 합 기준이라고 말한다(2026-10-07). 예전 '동반 매도 중'은 지금도 팔고 있다는
      * 말이라, 기관이 최근 3일 연속 순매수인데 5일 합만 음수인 삼성전자(10/7)에도 그렇게 떴다.
      */
-    static final String BOTH_SELLING_WARNING = "🚨 외국인+기관 5일 누적 동반 순매도! 뇌동매매 금지!";
+    static final String BOTH_SELLING_WARNING = "🚨 외국인·기관 둘 다 5일 누적 순매도";
+
+    /** 수급을 모으지 않는 종목의 평가 — 예전엔 '혼조 (5일 누적)'라 해서 사고판 것이 엇갈린 종목처럼 읽혔다(2026-12-28). */
+    static final String SUPPLY_NOT_COLLECTED = "일별 수급을 아직 모으지 않은 종목이라 모릅니다";
 
     SupplyDemandDto analyzeSupplyDemand(String stockCode) {
         LocalDate endDate = LocalDate.now();
         LocalDate startDate = supplyWindowStart(endDate, marketCalendar);
 
-        List<InvestorDailyTrade> trades = supplyRows(stockCode, startDate, endDate);
+        SupplyRows supply = supplyRows(stockCode, startDate, endDate);
+        List<InvestorDailyTrade> trades = supply.rows();
 
         // 외국인 수급
         BigDecimal foreignNet5Days = BigDecimal.ZERO;
@@ -477,10 +481,12 @@ public class StockAnalysisService {
 
         // 평가 - 매도 시 경고 강화
         String assessment;
-        if (isBothBuying) {
+        if (recentDates.isEmpty()) {
+            assessment = SUPPLY_NOT_COLLECTED;
+        } else if (isBothBuying) {
             assessment = "✅ 외국인+기관 동반 매수 (5일 누적)";
         } else if (isBothSelling) {
-            assessment = "⚠️ 매도 우위 (5일 누적, 뇌동매매 주의!)";
+            assessment = "⚠️ 외국인·기관 매도 우위 (5일 누적)";
         } else if (isForeignSelling && isInstitutionSelling) {
             // 이미 isBothSelling에서 처리됨
             assessment = "⚠️ 매도 우위 (5일 누적)";
@@ -518,6 +524,10 @@ public class StockAnalysisService {
                 .isInstitutionBuying(isInstitutionBuying)
                 .isBothBuying(isBothBuying)
                 .isBothSelling(isBothSelling)
+                .basis(recentDates.isEmpty() ? null : supply.confirmed() ? InvestorDailyTrade.BASIS_FINAL : SUPPLY_BASIS_RANK)
+                .fromDate(recentDates.isEmpty() ? null : recentDates.get(recentDates.size() - 1))
+                .toDate(recentDates.isEmpty() ? null : recentDates.get(0))
+                .days(recentDates.size())
                 .score(score)
                 .assessment(assessment)
                 .build();
@@ -557,20 +567,26 @@ public class StockAnalysisService {
      * 5일 수급의 일별 행 — 종목별 확정치가 있으면 그것, 없으면 순위 행(2026-11-06).
      *
      * <p>순위 행은 그날 상위 30 에 든 날만 있어 나머지 날이 합에서 빠졌다(현대차 11/5 기준 외국인 −250억 vs 실제 −382억, 기관 +651억 vs +690억).
-     * 확정치 표는 후보 풀·최근 순위 종목의 모든 거래일을 담는다. 그 밖 종목은 표에 없으니 종전대로 순위 행이다.
+     * 확정치 표는 후보 풀·최근 순위·화면 목록({@link SupplyDisplaySource}) 종목의 모든 거래일을 담는다. 그 밖 종목은 표에 없으니 종전대로 순위 행이다.
      */
-    private List<InvestorDailyTrade> supplyRows(String stockCode, LocalDate startDate, LocalDate endDate) {
+    private SupplyRows supplyRows(String stockCode, LocalDate startDate, LocalDate endDate) {
         if (investorStockDailyRepository != null) {
             try {
                 List<InvestorDailyTrade> confirmed = asTradeRows(investorStockDailyRepository
                         .findByStockCodeAndTradeDateBetween(stockCode, startDate, endDate));
-                if (!confirmed.isEmpty()) return confirmed;
+                if (!confirmed.isEmpty()) return new SupplyRows(confirmed, true);
             } catch (Exception e) {
                 log.warn("[수급분석] {} 확정치 조회 실패 — 순위 행으로 계산: {}", stockCode, e.getMessage());
             }
         }
-        return investorDailyTradeRepository.findByStockCodeAndDateRange(stockCode, startDate, endDate);
+        return new SupplyRows(investorDailyTradeRepository.findByStockCodeAndDateRange(stockCode, startDate, endDate), false);
     }
+
+    /** 5일 합의 원천 — {@code confirmed} 면 종목별 확정치(모든 거래일), 아니면 순위 행(그날 상위 30 에 든 날만). */
+    private record SupplyRows(List<InvestorDailyTrade> rows, boolean confirmed) {}
+
+    /** {@link SupplyDemandDto#getBasis()} — 일별 순위 행만으로 더했다. */
+    static final String SUPPLY_BASIS_RANK = "RANK";
 
     /** 확정치를 순위 행과 같은 모양으로 — 빈 칸은 0 이 아니라 그 투자자의 행이 없는 것이다. 순수 함수. */
     static List<InvestorDailyTrade> asTradeRows(List<InvestorStockDaily> rows) {
@@ -598,7 +614,7 @@ public class StockAnalysisService {
     public FiveDaySupply getFiveDayNetBuy(String stockCode) {
         LocalDate endDate = LocalDate.now();
         LocalDate startDate = supplyWindowStart(endDate, marketCalendar);
-        List<InvestorDailyTrade> trades = supplyRows(stockCode, startDate, endDate);
+        List<InvestorDailyTrade> trades = supplyRows(stockCode, startDate, endDate).rows();
         if (trades.isEmpty()) return null;
         List<LocalDate> recentDates = trades.stream()
                 .map(InvestorDailyTrade::getTradeDate)
@@ -670,32 +686,20 @@ public class StockAnalysisService {
         List<StockPriceHistory> historyData = stockPriceHistoryRepository
                 .findByStockCodeOrderByTradeDateDesc(stockCode, PageRequest.of(0, PRICE_DATA_DAYS));
 
-        // DB 데이터 최신성 체크 (최근 3거래일 이내인지)
-        boolean isDbDataFresh = false;
-        if (historyData.size() >= MIN_PRICE_DATA_COUNT) {
-            java.time.LocalDate latestDate = historyData.get(0).getTradeDate();
-            long daysSinceLatest = java.time.temporal.ChronoUnit.DAYS.between(latestDate, java.time.LocalDate.now());
-            isDbDataFresh = daysSinceLatest <= 4; // 주말+공휴일 고려 4일
-            if (!isDbDataFresh) {
-                log.info("종목 {} DB 가격 데이터 오래됨 (최신: {}, {}일 전) → KIS API 갱신",
-                        stockCode, latestDate, daysSinceLatest);
-            }
+        // 저장 봉이 직전 거래일까지 있어야 최신이다(2026-12-28). 예전엔 '달력으로 나흘 안'이라, 봉이 매일 오지 않는 종목(추천 후보가 아닌
+        // 종목 — 저평가 목록 83종목 중 51종목)은 하루 이틀 전 종가로 RSI·이평선이 계산됐다.
+        boolean enoughBars = historyData.size() >= MIN_PRICE_DATA_COUNT;
+        LocalDate lastTradingDay = marketCalendar.minusTradingDays(LocalDate.now(java.time.ZoneId.of("Asia/Seoul")), 1);
+        boolean isDbDataFresh = enoughBars && !historyData.get(0).getTradeDate().isBefore(lastTradingDay);
+        if (enoughBars && !isDbDataFresh) {
+            log.debug("종목 {} 저장 봉이 {} 까지다(직전 거래일 {}) → KIS 에서 다시 받는다",
+                    stockCode, historyData.get(0).getTradeDate(), lastTradingDay);
         }
 
-        if (historyData.size() >= MIN_PRICE_DATA_COUNT && isDbDataFresh) {
+        if (isDbDataFresh) {
             // DB에 충분하고 최신 데이터가 있음
-            closePrices = historyData.stream()
-                    .map(StockPriceHistory::getClosePrice)
-                    .filter(p -> p != null && p.compareTo(BigDecimal.ZERO) > 0)
-                    .collect(Collectors.toList());
-
-            // OHLCV 데이터도 변환 (MFI 계산용)
-            ohlcvData = historyData.stream()
-                    .map(h -> new KoreaInvestmentService.OhlcvData(
-                            h.getOpenPrice(), h.getHighPrice(), h.getLowPrice(),
-                            h.getClosePrice(), h.getVolume()))
-                    .collect(Collectors.toList());
-
+            closePrices = closesOf(historyData);
+            ohlcvData = ohlcvOf(historyData);   // MFI 계산용
             basisDate = historyData.get(0).getTradeDate();
             log.debug("종목 {} StockPriceHistory에서 {} 건의 일봉 조회 (최신: {})",
                     stockCode, closePrices.size(), historyData.get(0).getTradeDate());
@@ -703,8 +707,8 @@ public class StockAnalysisService {
 
         // 2차: DB 데이터 부족 → KIS API에서 수집 후 DB 저장 (재시도 포함)
         if (closePrices.size() < MIN_PRICE_DATA_COUNT) {
-            log.info("종목 {} 일봉 데이터 부족 ({}/{}건), KIS API에서 수집 시작...",
-                    stockCode, closePrices.size(), MIN_PRICE_DATA_COUNT);
+            log.info("종목 {} 저장 봉 {}건{} — KIS 에서 받는다", stockCode, historyData.size(),
+                    enoughBars ? "(" + historyData.get(0).getTradeDate() + " 까지)" : "(부족 — " + MIN_PRICE_DATA_COUNT + "건 필요)");
 
             // ⚠️ Rate Limit 방어: API 호출 전 딜레이
             try {
@@ -768,6 +772,12 @@ public class StockAnalysisService {
                 log.info("종목 {} 일봉 데이터 DB 저장 완료 - {} 건", stockCode, closePrices.size());
             } else {
                 log.warn("종목 {} KIS API 일봉 조회 최종 실패", stockCode);
+                if (enoughBars) {
+                    // 며칠 지난 봉이라도 '데이터 부족'보다 낫다 — 화면이 기준 날짜(basisDate)를 함께 말한다
+                    closePrices = closesOf(historyData);
+                    ohlcvData = ohlcvOf(historyData);
+                    basisDate = historyData.get(0).getTradeDate();
+                }
             }
         }
 
@@ -850,6 +860,16 @@ public class StockAnalysisService {
                 .build();
     }
 
+    private static List<BigDecimal> closesOf(List<StockPriceHistory> bars) {
+        return bars.stream().map(StockPriceHistory::getClosePrice)
+                .filter(p -> p != null && p.compareTo(BigDecimal.ZERO) > 0).collect(Collectors.toList());
+    }
+
+    private static List<KoreaInvestmentService.OhlcvData> ohlcvOf(List<StockPriceHistory> bars) {
+        return bars.stream().map(h -> new KoreaInvestmentService.OhlcvData(h.getOpenPrice(), h.getHighPrice(), h.getLowPrice(),
+                h.getClosePrice(), h.getVolume())).collect(Collectors.toList());
+    }
+
     /**
      * 기술적 점수 계산 (볼린저 밴드 & MFI 포함)
      */
@@ -920,10 +940,10 @@ public class StockAnalysisService {
         // 볼린저 밴드
         if (bbResult != null) {
             if (Boolean.TRUE.equals(bbResult.getIsSqueeze())) {
-                signals.add("BB 스퀴즈(폭발 대기)");
+                signals.add("볼린저 밴드 폭 좁아짐");
             }
             if (Boolean.TRUE.equals(bbResult.getIsBreakout())) {
-                signals.add("BB 상단 돌파");
+                signals.add("볼린저 밴드 상단 돌파");
             }
         }
 
@@ -934,7 +954,7 @@ public class StockAnalysisService {
                     signals.add("MFI 과열");
                     break;
                 case OVERSOLD:
-                    signals.add("MFI 침체(거래량↑매수)");
+                    signals.add("MFI 침체");
                     break;
                 default:
                     break;

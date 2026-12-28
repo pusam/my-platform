@@ -68,6 +68,79 @@ class StockAnalysisTechnicalBasisTest {
         assertThat(t.getDisparity20()).as("확정 종가 100 만으로 — 999,999 형성 봉이 들어가면 이격이 수천 %").isEqualByComparingTo("0");
     }
 
+    /** 저장된 봉 — 마지막 봉이 {@code last}, 종가 평균 {@code close}. */
+    private static List<com.myplatform.backend.entity.StockPriceHistory> stored(MarketCalendarService calendar, LocalDate last, long close) {
+        List<com.myplatform.backend.entity.StockPriceHistory> rows = new ArrayList<>();
+        LocalDate d = last;
+        for (int i = 0; i < 80; i++) {
+            com.myplatform.backend.entity.StockPriceHistory h = new com.myplatform.backend.entity.StockPriceHistory();
+            h.setStockCode("006400");
+            h.setTradeDate(d);
+            BigDecimal p = bd(close + (i % 2 == 0 ? 2 : -2));   // 값이 다 같으면 밴드 폭이 0 이라 계산하지 않는다
+            h.setOpenPrice(p); h.setHighPrice(p); h.setLowPrice(p); h.setClosePrice(p); h.setVolume(bd(1000));
+            rows.add(h);
+            d = calendar.minusTradingDays(d, 1);
+        }
+        return rows;
+    }
+
+    private StockDiagnosisDto.TechnicalAnalysisDto analyze(MarketCalendarService calendar, List<com.myplatform.backend.entity.StockPriceHistory> stored,
+                                                           List<KoreaInvestmentService.OhlcvData> fromKis) {
+        KoreaInvestmentService kis = mock(KoreaInvestmentService.class);
+        when(kis.getDailyOhlcv(eq("006400"), any(Integer.class))).thenReturn(fromKis);
+        StockPriceHistoryRepository history = mock(StockPriceHistoryRepository.class);
+        when(history.findByStockCodeOrderByTradeDateDesc(anyString(), any())).thenReturn(stored);
+        when(history.findByStockCodeAndTradeDate(anyString(), any())).thenReturn(Optional.empty());
+        StockPriceRepository prices = mock(StockPriceRepository.class);
+        when(prices.findTopByStockCodeOrderByFetchedAtDesc(anyString())).thenReturn(Optional.empty());
+        StockAnalysisService svc = new StockAnalysisService(mock(StockFinancialDataRepository.class),
+                mock(InvestorDailyTradeRepository.class), history, prices, new TechnicalIndicatorService(kis), kis, calendar);
+        return ReflectionTestUtils.invokeMethod(svc, "analyzeTechnical", "006400");
+    }
+
+    @Test
+    @DisplayName("재현: 저장 봉이 달력으로 나흘 안이면 '최신'이라 했다 — 후보가 아닌 종목은 봉이 매일 오지 않아 하루 이틀 전 종가로 계산됐다")
+    void staleStoredBarsAreRefetched() {
+        MarketCalendarService calendar = new MarketCalendarService();
+        LocalDate lastTradingDay = calendar.minusTradingDays(LocalDate.now(), 1);
+        List<KoreaInvestmentService.OhlcvData> fresh = new ArrayList<>();
+        LocalDate d = lastTradingDay;
+        for (int i = 0; i < 80; i++) {
+            BigDecimal p = bd(200 + (i % 2 == 0 ? 2 : -2));
+            fresh.add(new KoreaInvestmentService.OhlcvData(p, p, p, p, bd(1000), d));
+            d = calendar.minusTradingDays(d, 1);
+        }
+
+        StockDiagnosisDto.TechnicalAnalysisDto t = analyze(calendar, stored(calendar, calendar.minusTradingDays(lastTradingDay, 1), 100), fresh);
+
+        assertThat(t.getBasisDate()).isEqualTo(lastTradingDay);
+        assertThat(t.getMiddleBand()).isEqualByComparingTo("200");
+    }
+
+    @Test
+    @DisplayName("직전 거래일 봉이 있으면 저장된 봉으로 — KIS 를 부르지 않는다")
+    void freshStoredBarsAreUsedAsIs() {
+        MarketCalendarService calendar = new MarketCalendarService();
+        LocalDate lastTradingDay = calendar.minusTradingDays(LocalDate.now(), 1);
+
+        StockDiagnosisDto.TechnicalAnalysisDto t = analyze(calendar, stored(calendar, lastTradingDay, 100), null);
+
+        assertThat(t.getBasisDate()).isEqualTo(lastTradingDay);
+        assertThat(t.getMiddleBand()).isEqualByComparingTo("100");
+    }
+
+    @Test
+    @DisplayName("다시 받지 못하면 저장된 봉으로 계산하고 그 날짜를 말한다 — '데이터 부족 (0/20)'이라 하지 않는다")
+    void fallsBackToStoredBarsWhenKisFails() {
+        MarketCalendarService calendar = new MarketCalendarService();
+        LocalDate older = calendar.minusTradingDays(LocalDate.now(), 2);
+
+        StockDiagnosisDto.TechnicalAnalysisDto t = analyze(calendar, stored(calendar, older, 100), null);
+
+        assertThat(t.getBasisDate()).isEqualTo(older);
+        assertThat(t.getMiddleBand()).isEqualByComparingTo("100");
+    }
+
     @Test
     @DisplayName("차트 해설의 이격 문장은 오늘 시세 기준이라고 말한다")
     void narrativeSaysTodayBasis() {

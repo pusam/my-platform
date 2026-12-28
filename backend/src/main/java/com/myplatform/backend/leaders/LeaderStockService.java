@@ -10,6 +10,7 @@ import com.myplatform.backend.service.SchedulerLockService;
 import com.myplatform.backend.service.SignalD3EvaluationService;
 import com.myplatform.backend.service.StockMasterService;
 import com.myplatform.backend.service.StockStatusService;
+import com.myplatform.backend.service.SupplyDisplaySource;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -48,7 +49,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 @Service
 @Slf4j
-public class LeaderStockService {
+public class LeaderStockService implements SupplyDisplaySource {
 
     /** KIS 호출 간격(ms) — 다른 일괄 일봉 수집({@code DailyBarRefreshService})과 같은 예산. 대상 280여 종목이면 약 2분. */
     static final long RATE_LIMIT_MS = 450L;
@@ -385,6 +386,19 @@ public class LeaderStockService {
         boolean closeFinal = rows.isEmpty() || madeFromFinalCloses(basis, rows.get(0).getCreatedAt());
         return new LeaderList(basis, closeFinal, isStale(basis, LocalDateTime.now(clock)), ranked, LeaderRules.MIN_MARKET_CAP_EOK,
                 LeaderRules.SHORT_DAYS, netRows != null, netFrom, netThrough, items);
+    }
+
+    @Override
+    public String supplySourceName() {
+        return "주도주";
+    }
+
+    /** 화면이 보일 수 있는 줄의 종목 — 순매수 칸과 종목 상세가 읽을 수급을 저녁에 받게 한다(2026-12-28). */
+    @Override
+    public List<String> supplyDisplayCodes() {
+        LocalDate basis = repository.findLatestBasisDate();
+        return basis == null ? List.of() : repository.findByBasisDateOrderByRankOrderAsc(basis, PageRequest.of(0, MAX_LIMIT))
+                .stream().map(LeaderStockDaily::getStockCode).toList();
     }
 
     /** 목록 종목들의 PER·PBR — 재무 일별 표에서 읽을 때 붙인다. 조회 실패는 그 칸만 '모름'이고 순위는 그대로 준다. */

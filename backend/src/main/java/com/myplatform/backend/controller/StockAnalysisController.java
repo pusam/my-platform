@@ -2,6 +2,7 @@ package com.myplatform.backend.controller;
 
 import com.myplatform.backend.dto.StockDiagnosisDto;
 import com.myplatform.backend.service.InvestorBuyStreakService;
+import com.myplatform.backend.service.MyStocksSupplySource;
 import com.myplatform.backend.service.StockAnalysisService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -29,6 +30,7 @@ public class StockAnalysisController {
 
     private final StockAnalysisService stockAnalysisService;
     private final InvestorBuyStreakService investorBuyStreakService;
+    private final MyStocksSupplySource myStocksSupplySource;
 
     /**
      * 종목 상세 진단 (더블 체크)
@@ -63,6 +65,8 @@ public class StockAnalysisController {
         log.info("종목 상세 진단 API 호출: {}", stockCode);
 
         Map<String, Object> response = new HashMap<>();
+        // 연 종목은 저녁에 외국인·기관 수급을 받는다 — 후보도 목록도 아닌 종목은 받은 적이 없었다(2026-12-28)
+        myStocksSupplySource.rememberOpened(stockCode);
         try {
             StockDiagnosisDto diagnosis = stockAnalysisService.diagnose(stockCode);
             // 연속 순매수일 배지(참고 — 산식 미편입) 병기. best-effort — 실패해도 진단 본문 유지.

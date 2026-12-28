@@ -113,3 +113,12 @@ describe('StockBriefingHeadline — 점수 모름', () => {
     expect(w.find('.rec-label').text()).toBe('분석 중')
   })
 })
+
+// 2026-12-28: Number(null) 은 0 이라 RSI 를 모르는 종목(봉이 20개 안 되는 새 상장·일봉 조회 실패)에 '⚠️ RSI 침체'가 붙었다
+describe('StockBriefingHeadline — 모르는 RSI', () => {
+  it('재현: RSI 가 null 이면 침체라 하지 않는다', () => {
+    const w = mountHeadline({ foreignNet5Days: null, institutionNet5Days: null }, { technicalAnalysis: { rsi14: null } })
+    expect(w.text()).not.toContain('RSI 침체')
+    expect(w.find('.rec-cautions').exists()).toBe(false)
+  })
+})

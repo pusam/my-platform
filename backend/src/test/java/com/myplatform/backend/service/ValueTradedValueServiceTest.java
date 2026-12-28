@@ -126,6 +126,24 @@ class ValueTradedValueServiceTest {
     }
 
     @Test
+    @DisplayName("저녁에 수급을 받을 종목 — 보기마다 위에서 20종목과 '거래되는 종목만' 골랐을 때의 위에서 20종목")
+    void supplyDisplayCodesCoverBothLists() {
+        List<String> all = new ArrayList<>();
+        for (int i = 1; i <= 100; i++) {
+            all.add(code(i));
+            kisGives(code(i), bars(i % 3 == 0 ? 15.4 : 0.33));
+        }
+        rankings(all, List.of(code(3), code(200)), List.of());
+        ValueTradedValueService s = service(NOW);
+        s.measureTradedValueDaily();
+
+        List<String> codes = s.supplyDisplayCodes();
+
+        assertThat(codes).doesNotHaveDuplicates().contains(code(1), code(20), code(200));
+        assertThat(codes).contains(code(60)).doesNotContain(code(61), code(22));   // 60위 = 거래되는 20번째, 22위는 거래도 적고 20위 밖
+    }
+
+    @Test
     @DisplayName("같은 기준일을 이미 쟀으면 다시 부르지 않는다 — 부팅 따라잡기가 아침 회차를 되풀이하지 않는다")
     void measuresOncePerBasisDay() {
         rankings(List.of(code(1)), List.of(), List.of());

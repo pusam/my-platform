@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 @Service
 @Slf4j
-public class ValueTradedValueService {
+public class ValueTradedValueService implements SupplyDisplaySource {
 
     /** KIS 호출 간격(ms) — 주도주 목록·일봉 보정과 같은 예산. */
     static final long RATE_LIMIT_MS = 450L;
@@ -122,6 +122,22 @@ public class ValueTradedValueService {
     public Coverage coverage(int minCapEok) {
         Snapshot s = current();
         return s == null ? null : new Coverage(s.basisDate(), s.depthByMinCap().getOrDefault(minCapEok, 0));
+    }
+
+    @Override
+    public String supplySourceName() {
+        return "저평가";
+    }
+
+    /** 보기(시가총액 하한)마다 위에서 {@link #WANTED_PER_VIEW}종목 + '거래되는 종목만' 골랐을 때의 위에서 같은 수(2026-12-28). */
+    @Override
+    public List<String> supplyDisplayCodes() {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        for (List<String> ranking : recommendationProvider.getObject().valueRankings().values()) {
+            ranking.stream().limit(WANTED_PER_VIEW).forEach(out::add);
+            ranking.stream().filter(this::isTradable).limit(WANTED_PER_VIEW).forEach(out::add);
+        }
+        return List.copyOf(out);
     }
 
     private Snapshot current() {

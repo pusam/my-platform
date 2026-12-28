@@ -278,6 +278,20 @@ class LeaderStockServiceTest {
     }
 
     @Test
+    @DisplayName("저녁에 수급을 받을 종목 — 가장 새 목록에서 화면이 보일 수 있는 줄까지. 목록이 없으면 없다")
+    void supplyDisplayCodesAreTheLatestList() {
+        LeaderStockService s = service(true, NOW);
+        assertThat(s.supplyDisplayCodes()).isEmpty();
+
+        when(repository.findLatestBasisDate()).thenReturn(BASIS);
+        when(repository.findByBasisDateOrderByRankOrderAsc(eq(BASIS), any())).thenReturn(List.of(
+                LeaderStockDaily.builder().stockCode("005930").build(), LeaderStockDaily.builder().stockCode("000660").build()));
+
+        assertThat(s.supplyDisplayCodes()).containsExactly("005930", "000660");
+        verify(repository).findByBasisDateOrderByRankOrderAsc(BASIS, org.springframework.data.domain.PageRequest.of(0, LeaderStockService.MAX_LIMIT));
+    }
+
+    @Test
     @DisplayName("꺼져 있으면 크론·부팅 따라잡기 모두 아무것도 하지 않는다")
     void disabledDoesNothing() {
         LeaderStockService s = service(false, NOW);

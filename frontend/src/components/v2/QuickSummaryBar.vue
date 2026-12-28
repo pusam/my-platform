@@ -119,31 +119,23 @@ const getQsMaDisparity = () => {
   if (d == null) return '';
   return (d >= 0 ? '+' : '') + Number(d).toFixed(1) + '%';
 };
-// 수급 색 클래스 — null(미산출)은 무색. `null >= 0` 이 true 라 결측이 '순매수(빨강)'로 채색되던 것 방지(§4c).
-const netClass = (v) => (v == null ? '' : (v >= 0 ? 'qs-positive' : 'qs-negative'));
-const getQsForeignClass = () => netClass(props.diagnosisData?.supplyDemand?.foreignNet5Days);
-const getQsInstClass = () => netClass(props.diagnosisData?.supplyDemand?.institutionNet5Days);
-
-const getQsForeignLabel = () => {
-  const v = props.diagnosisData?.supplyDemand?.foreignNet5Days;
-  if (v == null) return '-';
-  return v >= 0 ? '순매수' : '순매도';
-};
-const getQsForeignAmount = () => {
-  const v = props.diagnosisData?.supplyDemand?.foreignNet5Days;
+// 5일 수급 — 모르면 '-'. 0 은 순매수가 아니고, 작은 종목은 5일 합이 1억이 안 돼 0자리로 반올림하면 '순매도 -0억'이 된다(2026-12-28)
+const netClass = (v) => (v > 0 ? 'qs-positive' : v < 0 ? 'qs-negative' : '');
+const netLabel = (v) => (v == null ? '-' : v > 0 ? '순매수' : v < 0 ? '순매도' : '보합');
+const netAmount = (v) => {
   if (v == null) return '';
-  return (v >= 0 ? '+' : '') + Number(v).toFixed(0) + '억';
+  const n = Number(v);
+  const digits = Math.abs(n) >= 10 ? 0 : Math.abs(n) >= 1 ? 1 : 2;
+  return n === 0 ? '0억' : `${n > 0 ? '+' : ''}${n.toFixed(digits)}억`;
 };
-const getQsInstLabel = () => {
-  const v = props.diagnosisData?.supplyDemand?.institutionNet5Days;
-  if (v == null) return '-';
-  return v >= 0 ? '순매수' : '순매도';
-};
-const getQsInstAmount = () => {
-  const v = props.diagnosisData?.supplyDemand?.institutionNet5Days;
-  if (v == null) return '';
-  return (v >= 0 ? '+' : '') + Number(v).toFixed(0) + '억';
-};
+const foreignNet = () => props.diagnosisData?.supplyDemand?.foreignNet5Days;
+const instNet = () => props.diagnosisData?.supplyDemand?.institutionNet5Days;
+const getQsForeignClass = () => netClass(foreignNet());
+const getQsInstClass = () => netClass(instNet());
+const getQsForeignLabel = () => netLabel(foreignNet());
+const getQsForeignAmount = () => netAmount(foreignNet());
+const getQsInstLabel = () => netLabel(instNet());
+const getQsInstAmount = () => netAmount(instNet());
 // 연속 순매수일 배지 — 2일 이상 연속일 때만 "N일 연속"(참고 톤, 산식 미편입). null/0/1 은 미표시.
 const streakLabel = (v) => (v != null && Number(v) >= 2 ? `${Number(v)}일 연속` : '');
 const getQsForeignStreak = () => streakLabel(props.diagnosisData?.supplyDemand?.foreignBuyStreak);

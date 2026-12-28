@@ -25,6 +25,10 @@ public interface ManualTradeJournalRepository extends JpaRepository<ManualTradeJ
     /** 특정 종목의 사용자 기록(종목상세 신호 이력 마커용). */
     List<ManualTradeJournal> findByUsernameAndStockCodeOrderByBuyAtDesc(String username, String stockCode);
 
+    /** 아직 팔지 않은 매수 기록의 종목 — 저녁에 외국인·기관 수급을 받을 종목(2026-12-28). */
+    @Query("SELECT DISTINCT j.stockCode FROM ManualTradeJournal j WHERE j.sellAt IS NULL")
+    List<String> findOpenStockCodes();
+
     /** 평가 대기(3거래일 미도래) — 자동 평가 배치 대상. buyAt 이 기준일 이전인 미평가 건. */
     @Query("SELECT j FROM ManualTradeJournal j WHERE j.evaluatedAt IS NULL AND j.buyAt < :beforeAt")
     List<ManualTradeJournal> findPendingEvaluation(@Param("beforeAt") LocalDateTime beforeAt);

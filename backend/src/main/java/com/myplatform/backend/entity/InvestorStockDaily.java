@@ -60,4 +60,11 @@ public class InvestorStockDaily {
 
     @Column(name = "collected_at", nullable = false)
     private LocalDateTime collectedAt;
+
+    /**
+     * 화면용으로만 받은 행(V81) — 순위({@link InvestorDailyTrade})를 다시 만들 때 넣지 않는다. 그 종목이 추천 후보·순위에 들어오면 순위 회차가
+     * false 로 바꾸고 그날들을 다시 만든다.
+     */
+    @Column(name = "display_only", nullable = false)
+    private boolean displayOnly;
 }

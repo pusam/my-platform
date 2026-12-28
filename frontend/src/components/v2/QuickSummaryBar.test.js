@@ -44,6 +44,15 @@ describe('QuickSummaryBar (P2-10 분리)', () => {
     expect(items[3].find('.qs-sub').text()).toBe('-45억')
   })
 
+  it('재현: 작은 종목의 5일 합은 1억이 안 된다 — "순매도 -0억"이 아니라 -0.33억, 0 은 순매수가 아니다', () => {
+    const items = mount(QuickSummaryBar, { props: { hasData: true, loading: false,
+      diagnosisData: { supplyDemand: { foreignNet5Days: -0.33, institutionNet5Days: 0 } } } }).findAll('.qs-item')
+    expect(items[2].find('.qs-sub').text()).toBe('-0.33억')
+    expect(items[3].find('.qs-value').text()).toBe('보합')
+    expect(items[3].find('.qs-sub').text()).toBe('0억')
+    expect(items[3].find('.qs-value').classes()).not.toContain('qs-positive')
+  })
+
   it('회귀: 기관 5일 순매수는 institutionNet5Days 키로 읽는다(구 instNet5Days 오타면 "-"로 깨짐)', () => {
     // 백엔드 실제 키(institutionNet5Days)만 채우고 구 오타 키(instNet5Days)는 안 채움 →
     // 코드가 올바른 키를 읽어야만 값/라벨이 렌더된다.

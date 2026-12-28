@@ -33,7 +33,7 @@ export default {
     aiAnalysis: { type: Object, default: null }
   },
   computed: {
-    // 점수가 없으면(null) 모름 — Number(null) 은 0 이라 '모름'이 '0점'이 됐다(2026-10-19)
+    // 값이 없으면(null) 모름 — Number(null) 은 0 이라 '모름'이 '0점'(2026-10-19)·'RSI 침체'(2026-12-28)가 됐다
     fundScore() {
       const s = this.diagnosisData?.overallScore
       return s != null && Number.isFinite(Number(s)) ? Number(s) : null
@@ -48,15 +48,15 @@ export default {
     },
     rsi() {
       const v = this.diagnosisData?.technicalAnalysis?.rsi14
-      return Number.isFinite(Number(v)) ? Number(v) : null
+      return v != null && Number.isFinite(Number(v)) ? Number(v) : null
     },
     foreignNet() {
       const v = this.diagnosisData?.supplyDemand?.foreignNet5Days
-      return Number.isFinite(Number(v)) ? Number(v) : null
+      return v != null && Number.isFinite(Number(v)) ? Number(v) : null
     },
     instNet() {
       const v = this.diagnosisData?.supplyDemand?.institutionNet5Days
-      return Number.isFinite(Number(v)) ? Number(v) : null
+      return v != null && Number.isFinite(Number(v)) ? Number(v) : null
     },
     isFundBullish() { return this.fundScore != null && this.fundScore >= 65 },
     isFundBearish() { return this.fundScore != null && this.fundScore < 40 },

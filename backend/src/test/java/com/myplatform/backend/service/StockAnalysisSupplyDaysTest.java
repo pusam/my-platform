@@ -120,6 +120,33 @@ class StockAnalysisSupplyDaysTest {
     }
 
     @Test
+    @DisplayName("재현: 확정치로 다섯 거래일을 다 더했는데 화면은 '순위에 든 날만 더한 값'이라 했다 — 무엇으로 언제까지 며칠을 더했는지 준다")
+    void saysWhichRowsWereSummed() {
+        StockDiagnosisDto.SupplyDemandDto confirmed = withConfirmed(mock(InvestorDailyTradeRepository.class), hyundai()).analyzeSupplyDemand("005380");
+        assertThat(confirmed.getBasis()).isEqualTo("FINAL");
+        assertThat(confirmed.getFromDate()).isEqualTo("2026-10-30");
+        assertThat(confirmed.getToDate()).isEqualTo("2026-11-05");
+        assertThat(confirmed.getDays()).isEqualTo(5);
+
+        InvestorDailyTradeRepository rank = mock(InvestorDailyTradeRepository.class);
+        when(rank.findByStockCodeAndDateRange(eq("005380"), any(), any())).thenReturn(List.of(t("2026-11-05", "FOREIGN", "BUY", "10.00")));
+        StockDiagnosisDto.SupplyDemandDto ranked = withConfirmed(rank, List.of()).analyzeSupplyDemand("005380");
+        assertThat(ranked.getBasis()).isEqualTo("RANK");
+        assertThat(ranked.getDays()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("재현: 수급을 모으지 않는 종목에 '혼조 (5일 누적)'라 했다 — 모른다고 말한다. 종합 점수에 쓰는 중립값(50)은 그대로")
+    void noRowsIsNotMixed() {
+        StockDiagnosisDto.SupplyDemandDto sd = withConfirmed(mock(InvestorDailyTradeRepository.class), List.of()).analyzeSupplyDemand("005380");
+
+        assertThat(sd.getBasis()).isNull();
+        assertThat(sd.getDays()).isZero();
+        assertThat(sd.getAssessment()).doesNotContain("혼조").contains("모릅니다");
+        assertThat(sd.getScore()).isEqualTo(50);
+    }
+
+    @Test
     @DisplayName("금액이 빈 칸은 0 이 아니다 — 그 투자자의 그날은 세지 않는다")
     void blankAmountIsNotZero() {
         StockAnalysisService svc = withConfirmed(mock(InvestorDailyTradeRepository.class),
