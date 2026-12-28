@@ -87,7 +87,24 @@ class NewsTitleRulesTest {
             "우리금융지주 | 우리금융지주, 자사주 매입·소각 발표에 주가 7% 상승",
             "동방선기 | [특징주] 동방선기 3분기 영업익 19억원, 장중 6.9% 하락",
             "한미반도체 | 한미반도체, 100억원 규모 자사주 취득",
-            "티엘비 | 반도체 기판주 동반 급등…티엘비 상한가"})
+            "티엘비 | 반도체 기판주 동반 급등…티엘비 상한가",
+            // 어느 목록에도 없는 사실 — 모르는 말이면 남긴다(모르는 악재를 '시세 속보'로 빼지 않는다)
+            "가나다전자 | 가나다전자 28.4% 급락…대표이사 돌연 사임",
+            "가나다전자 | 가나다전자 12.3% 급락…검찰 수사 착수",
+            "가나다전자 | 가나다전자 25% 급락…감사의견 거절",
+            "가나다전자 | 가나다전자, 장중 18% 급락…1000억 유증 결정",
+            "가나다전자 | 가나다전자 20% 급락…무상감자",
+            "가나다전자 | 가나다전자 9% 하락…거래정지 예고",
+            "가나다전자 | 가나다전자 11% 상승…1조원 기술수출",
+            "가나다전자 | 가나다전자 5% 하락…해킹으로 고객정보 유출",
+            "가나다전자 | 가나다전자 7% 급등…경영권 분쟁",
+            "가나다전자 | 가나다전자 3% 상승…증권가 목표주가 상향",
+            "가나다전자 | 가나다전자 6% 하락…대규모 구조조정",
+            "가나다전자 | 가나다전자 15% 급락…유동성 위기 우려",
+            "가나다전자 | 가나다전자 8% 하락…영업이익 반토막",
+            // 아직 끝나지 않은 분기·내년 이야기는 묵은 실적이 아니라 전망이다
+            "가나다전자 | 가나다전자 4% 상승…4분기 영업이익 500억 전망",
+            "가나다전자 | 가나다전자 4% 상승…내년 1분기 흑자전환"})
     void realNewsStays(String name, String title) {
         assertThat(NewsTitleRules.isPriceBulletin(title, name, DEC_28)).isFalse();
     }
@@ -99,7 +116,11 @@ class NewsTitleRulesTest {
         assertThat(NewsTitleRules.isPriceBulletin(q3, "HMM", LocalDate.of(2026, 11, 20))).isFalse();
         assertThat(NewsTitleRules.isPriceBulletin(q3, "HMM", LocalDate.of(2026, 11, 29))).isFalse();
         assertThat(NewsTitleRules.isPriceBulletin(q3, "HMM", LocalDate.of(2026, 11, 30))).isTrue();
+        String shock = "가나다전자 9% 급락…3분기 어닝쇼크";
+        assertThat(NewsTitleRules.isPriceBulletin(shock, "가나다전자", LocalDate.of(2026, 11, 10))).isFalse();
+        assertThat(NewsTitleRules.isPriceBulletin(shock, "가나다전자", DEC_28)).isTrue();
         String q4 = "HMM 2만2500원, 0.90% 상승…4분기 영업이익 1조3947억원";
+        assertThat(NewsTitleRules.isPriceBulletin(q4, "HMM", DEC_28)).as("진행 중인 분기는 묵지 않았다").isFalse();
         assertThat(NewsTitleRules.isPriceBulletin(q4, "HMM", LocalDate.of(2027, 3, 31))).isFalse();
         assertThat(NewsTitleRules.isPriceBulletin(q4, "HMM", LocalDate.of(2027, 5, 3))).isTrue();
     }
@@ -114,7 +135,20 @@ class NewsTitleRulesTest {
             "엑시콘, 내년 2분기부터 삼성전자 베트남공장 공급 | false",
             "선수단 '동기부여' 삼아 최선 다하겠다 | false",
             "에코프로 사장단 인사 - 김장우 공동대표 | false",
-            "가나다전자, 1000억 수주에 성금 2억 기탁도 | false"})
+            "가나다전자, 1000억 수주에 성금 2억 기탁도 | false",
+            "가나다전자, 재능기부로 어르신 스마트폰 교육 | true",
+            "가나다전자 노사, 사랑의 연탄 5천장 배달 | true",
+            // 다른 낱말 속의 '기부·성금·연탄'
+            "가나다전자, 중기부 아기유니콘 선정 | false",
+            "가나다전자, 과기부 국책과제 주관기관 | false",
+            "정부 경기부양책에 건설주 화색 | false",
+            "가나다전자, 항공기부품 증산 | false",
+            "가나다건설, 공사 기성금 못 받아 | false",
+            "유연탄 가격 급등에 시멘트 업계 비상 | false",
+            "가나다건설, 단기부채 만기 연장 | false",
+            "가나다건설, 재건축 기부채납 협상 | false",
+            // 기부 이야기여도 나쁜 소식이면 남긴다
+            "가나다전자 회장, 기부금 횡령 의혹 | false"})
     void charity(String title, boolean expected) {
         assertThat(NewsTitleRules.isCharity(title)).isEqualTo(expected);
     }

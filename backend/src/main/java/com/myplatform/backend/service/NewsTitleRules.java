@@ -3,6 +3,7 @@ package com.myplatform.backend.service;
 import com.myplatform.backend.dto.RiskAnalysisDto.NewsItem;
 
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.List;
@@ -17,7 +18,8 @@ import java.util.regex.Pattern;
  * 'LS'에 LS증권의 소송) 50건 ② <b>시세 속보</b>에 이미 알려진 이야기를 덧붙인 제목('… 6.67% 상승…3분기 영업이익 166억원'이 석 달 뒤에도
  * '실적 호재') ③ <b>기부·봉사 소식</b>. 모델은 준 제목 안에서 고르므로 고르기 전에 뺀다 — 남는 게 없으면 묻지 않고 '재료 없음'이다.
  *
- * <p>확실할 때만 뺀다: 새 사실(계약·수주·합병·증자…)이 적혀 있거나 어느 분기 실적인지 모르면 남긴다.
+ * <p>확실할 때만 뺀다: 시세 뒤에 붙은 말이 없거나, 분위기뿐이거나(기대·주목·부각…), 묵은 분기의 숫자일 때만이다. 새 사실(계약·수사·증자…)이 적혀
+ * 있거나 <b>모르는 말이면 남긴다</b> — 처음 보는 악재를 시세 속보로 빼면 그날은 '재료 없음'으로 굳고 보유·관심종목의 악재 알림도 안 간다.
  */
 final class NewsTitleRules {
 
@@ -71,14 +73,21 @@ final class NewsTitleRules {
             + "|거래량|기록|\\d{1,2}월|\\d{1,2}일|[\\s,·'\"’‘“”!?\\-]");
     /** 새 사실 — 하나라도 있으면 남긴다. '수주잔고·수주 부각'과 '투자심리·투자의견'은 새 사실이 아니다. */
     private static final Pattern NEW_FACT = Pattern.compile("계약|체결|공급|납품|수주(?!\\s*(잔고|잔액|기대|부각|주목|주|$))|인수|합병|매각|지분|자사주|소각|배당|증자|사채"
-            + "|승인|허가|특허|임상|출시|개발|양산|착공|준공|신축|증설|공장|설비|투자(?!\\s*(심리|자|의견|매력))|소송|판결|기각|제재|과징금|압수|횡령|배임"
-            + "|상장|분할|공개매수|최대주주|공시|목표가|선정|협약|파산|회생|상폐|재개|리콜|화재|파업");
-    private static final Pattern FIGURE = Pattern.compile("(영업이익|영업익|순이익|순익|매출|흑자|적자|실적).*?(\\d|증가|감소|↑|↓|전환|늘|줄)");
+            + "|유증|무증|감자|블록딜|승인|허가|특허|임상|기술\\s?(수출|이전)|출시|개발|양산|착공|준공|신축|증설|공장|설비|투자(?!\\s*(심리|자|의견|매력))"
+            + "|소송|판결|기각|제재|과징금|압수|수사|기소|구속|횡령|배임|상장|분할|공개매수|최대주주|경영권|공시|목표\\s?주?가|선정|협약"
+            + "|파산|부도|회생|상폐|거래\\s?정지|감사\\s?의견|재개|리콜|화재|사고|해킹|유출|파업");
+    private static final Pattern FIGURE = Pattern.compile("(영업이익|영업익|순이익|순익|매출|흑자|적자|실적|어닝).*?(\\d|증가|감소|↑|↓|전환|늘|줄|쇼크|서프라이즈|반토막|급증|급감)"
+            + "|깜짝\\s?실적");
     private static final Pattern QUARTER = Pattern.compile("([1-4])\\s*분기");
+    private static final Pattern FORECAST = Pattern.compile("전망|예상|추정|내년");
+    /** 분위기뿐인 말 — 시세에 붙인 이야기다. '우려·부담'은 넣지 않는다: 나쁜 소식에 붙는 말이라 모델이 보게 둔다. */
+    private static final Pattern MOOD = Pattern.compile("기대|부각|주목|관심|수혜|훈풍|재평가|교차|(투자|매수|매도)\\s?심리|매수세|매도세|순매[수도]|(거래|매수|매도)\\s?집중"
+            + "|(?<!현금)(?<!현금\\s)흐름|(뒤|후)\\s?조정|조정\\s?(국면|장세)|숨\\s?고르기|혼조|저가권|고가권|신고가|신저가|앞[둬두]|대체로|일제히"
+            + "|동반\\s?(상승|하락|강세|약세|급등|급락)|관련주|테마|시총|시가총액|수주\\s?잔[고액]|[가-힣][은는]\\s*\\??\\s*$");
 
     /**
-     * '종목명 + 가격·등락률'로 시작하는 시세 속보이고, 뒤에 붙은 말에 새 사실이 없는가. 실적 숫자는 그 분기가 공시되는 때까지만 새 사실이다
-     * ({@link #isStillReporting}) — 어느 분기인지 적혀 있지 않으면 묵었다고 하지 않는다.
+     * '종목명 + 가격·등락률'로 시작하는 시세 속보이고, 뒤에 붙은 말이 없거나 분위기뿐인가. 실적 숫자는 그 분기가 공시되는 때까지만 새 사실이다
+     * ({@link #isStillReporting}) — 어느 분기인지 적혀 있지 않거나 전망이면 묵었다고 하지 않는다.
      */
     static boolean isPriceBulletin(String title, String stockName, LocalDate today) {
         if (title == null || stockName == null || stockName.isBlank()) return false;
@@ -89,36 +98,40 @@ final class NewsTitleRules {
         String tail = hasTail ? t.substring(cut.end()) : "";
 
         head = Pattern.compile(Pattern.quote(stockName.trim()), Pattern.CASE_INSENSITIVE).matcher(head).replaceAll("");
-        String withoutPrice = PRICE.matcher(head).replaceAll("");
-        if (withoutPrice.equals(head)) return false;   // 시세가 없다
-        String left = FILLER.matcher(MOVE.matcher(withoutPrice).replaceAll("")).replaceAll("");
-        if (!left.isEmpty() || NEW_FACT.matcher(tail).find()) return false;
+        if (!PRICE.matcher(head).find()) return false;   // 시세가 없다
+        if (!onlyPrice(head) || NEW_FACT.matcher(tail).find()) return false;
 
-        if (!FIGURE.matcher(tail).find()) return true;
-        Matcher quarter = QUARTER.matcher(tail);
-        return quarter.find() && !isStillReporting(Integer.parseInt(quarter.group(1)), today);
+        if (FIGURE.matcher(tail).find()) {
+            Matcher quarter = QUARTER.matcher(tail);
+            return quarter.find() && !FORECAST.matcher(tail).find() && !isStillReporting(Integer.parseInt(quarter.group(1)), today);
+        }
+        return onlyPrice(tail) || MOOD.matcher(tail).find();
     }
 
-    /** 그 분기 실적이 아직 새 소식인가 — 분기보고서 기한(45일)과 사업보고서 기한(3월 말)에 여유를 더해 60일·95일. */
+    /** 가격·등락·때를 지우면 남는 말이 없는가. */
+    private static boolean onlyPrice(String text) {
+        return FILLER.matcher(MOVE.matcher(PRICE.matcher(text).replaceAll("")).replaceAll("")).replaceAll("").isEmpty();
+    }
+
+    /** 그 분기 실적이 아직 새 소식인가 — 분기보고서 기한(45일)과 사업보고서 기한(3월 말)에 여유를 더해 60일·95일. 아직 끝나지 않은 이번 분기도 새 소식이다. */
     private static boolean isStillReporting(int quarter, LocalDate today) {
-        LocalDate end = switch (quarter) {
-            case 1 -> LocalDate.of(today.getYear(), 3, 31);
-            case 2 -> LocalDate.of(today.getYear(), 6, 30);
-            case 3 -> LocalDate.of(today.getYear(), 9, 30);
-            default -> LocalDate.of(today.getYear(), 12, 31);
-        };
-        if (!end.isBefore(today)) end = end.minusYears(1);
+        LocalDate end = YearMonth.of(today.getYear(), quarter * 3).atEndOfMonth();
+        if (!end.isBefore(today)) {
+            if (ChronoUnit.DAYS.between(today, end) < 92) return true;
+            end = end.minusYears(1);
+        }
         return ChronoUnit.DAYS.between(end, today) <= (quarter == 4 ? 95 : 60);
     }
 
     // ==================== ③ 기부 소식 ====================
 
-    /** '2분기부터'·'동기부여'의 '기부'와 사람 이름('김장우')은 뺀다. */
-    private static final Pattern CHARITY = Pattern.compile("기부(?!터|여)|기탁|성금|봉사|이웃돕기|이웃\\s?사랑|사회공헌|사회적\\s?기업|나눔|헌혈|장학금|연탄"
-            + "|김장(?=\\s|김치|나눔|담그)");
-    private static final Pattern BUSINESS = Pattern.compile("수주|계약|실적|영업이익|영업익|매출|인수|합병|증자|자사주|배당|소송|임상|특허|공시");
+    /** '기부·성금·연탄'은 낱말의 첫머리일 때만 — 중기부·경기부양·항공기부품·단기부채·기성금·유연탄이 있다. 재건축 '기부채납'과 사람 이름('김장우')도 아니다. */
+    private static final Pattern CHARITY = Pattern.compile("(?<![가-힣])(기부(?!터|여|채납)|성금|연탄)|(재능|현금|물품|식품|생필품|김치|쌀)\\s?기부|의연금|기탁|봉사|이웃돕기"
+            + "|이웃\\s?사랑|사회공헌|사회적\\s?기업|나눔|헌혈|장학금|김장(?=\\s|김치|나눔|담그)");
+    private static final Pattern BUSINESS = Pattern.compile("수주|계약|실적|영업이익|영업익|매출|인수|합병|증자|자사주|배당|소송|임상|특허|공시"
+            + "|횡령|배임|의혹|논란|수사|고발|기소|구속|위반|과징금|제재");
 
-    /** 기부·성금·봉사 소식인가 — 사업 이야기가 같이 있으면 아니다. */
+    /** 기부·성금·봉사 소식인가 — 사업 이야기나 나쁜 소식이 같이 있으면 아니다. */
     static boolean isCharity(String title) {
         return title != null && CHARITY.matcher(title).find() && !BUSINESS.matcher(title).find();
     }
