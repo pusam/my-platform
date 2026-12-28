@@ -38,7 +38,7 @@ class LeaderWatchedListTest {
                 RecommendationDto.builder().stockCode("007700").stockName("F&F홀딩스").valueMarketCapEok(new BigDecimal("12345")).build()),
                 "08:30 기준", false, Map.of()));
         when(leaders.getLeaders(20)).thenReturn(new LeaderList(LocalDate.of(2026, 12, 28), true, false, 282, BigDecimal.TEN, 20,
-                true, null, null, List.of(item(19, "086790", "하나금융지주", "2345.6", "5.26"), item(20, "267260", "HD현대일렉트릭", "2301", "-7.04"),
+                true, null, null, List.of(item(1, "005930", "삼성전자", "81234", "3"), item(19, "086790", "하나금융지주", "2345.6", "5.26"), item(20, "267260", "HD현대일렉트릭", "2301", "-7.04"),
                 item(21, "000001", "모름", null, null))));
         when(screener.getMagicFormulaStocks(5, null)).thenReturn(List.of(ScreenerResultDto.builder().stockCode("032580").stockName("피델릭스")
                 .per(new BigDecimal("3.4")).roe(new BigDecimal("28.1")).operatingMargin(new BigDecimal("17.24")).build()));
@@ -59,7 +59,7 @@ class LeaderWatchedListTest {
             assertThat(lists.get(0).stocks()).extracting(WatchedList.Stock::detail)
                     .containsExactly("1위 · PER 4.7배 · PBR 0.42배 · 시가총액 1,457억", "2위 · 시가총액 1.2조");
             assertThat(lists.get(1).stocks()).extracting(WatchedList.Stock::detail)
-                    .containsExactly("19위 · 하루 거래 2,346억 · 20거래일 +5.3%", "20위 · 하루 거래 2,301억 · 20거래일 -7.0%", "21위");
+                    .containsExactly("1위 · 하루 거래 8.1조 · 20거래일 +3.0%", "19위 · 하루 거래 2,346억 · 20거래일 +5.3%", "20위 · 하루 거래 2,301억 · 20거래일 -7.0%", "21위");
             assertThat(lists.get(2).stocks()).extracting(WatchedList.Stock::detail).containsExactly("1위 · PER 3.4배 · ROE 28.1% · 영업이익률 17.2%");
             assertThat(lists.get(3).stocks()).extracting(WatchedList.Stock::detail).containsExactly("1위 · 적자 → 흑자 전환 (2026.3Q)");
         }

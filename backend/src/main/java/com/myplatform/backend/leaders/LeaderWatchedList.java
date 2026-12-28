@@ -1,6 +1,7 @@
 package com.myplatform.backend.leaders;
 
 import com.myplatform.backend.newcomer.WatchedList;
+import com.myplatform.backend.util.EokText;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -40,7 +41,7 @@ class LeaderWatchedList implements WatchedList {
     public List<Stock> stocks() {
         return leaderStockService.getLeaders(LeaderStockService.DEFAULT_LIMIT).items().stream()
                 .map(i -> new Stock(i.stockCode(), i.stockName(), i.rank() + "위"
-                        + (i.avgTradedValueEok() == null ? "" : String.format(" · 하루 거래 %,.0f억", i.avgTradedValueEok().setScale(0, RoundingMode.HALF_UP)))
+                        + (i.avgTradedValueEok() == null ? "" : " · 하루 거래 " + EokText.of(i.avgTradedValueEok()))
                         + (i.return20d() == null ? "" : " · 20거래일 " + signed(i.return20d()))))
                 .toList();
     }
