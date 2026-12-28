@@ -697,6 +697,7 @@ const VALUE_SIZE_STORAGE_KEY = 'discover.valueMinCapEok'
 const VALUE_TRADABLE_STORAGE_KEY = 'discover.valueTradableOnly'
 import { kstDateOf, closedTodayFromStatus, closedOn, tradingStartOn } from '../utils/marketPhase'
 import { closeBasisLabel, todayKstIso, cardTags, isWarnTag } from '../utils/stockFormat'
+import { KEEP_SCROLL } from '../utils/scrollPosition'
 
 // ===================== 유틸: 타임아웃 래퍼 =====================
 function withTimeout(promise, ms = 3000) {
@@ -933,6 +934,11 @@ export default {
     '$route.query.sub'(sub) {
       this.applyDiscoverSub(sub)
     },
+    // 고른 탭·목록을 주소에 적는다(2026-12-28) — 허브 안에만 두면 종목을 보고 뒤로 오거나 새로 고칠 때 '오늘' 맨 위로 돌아갔다.
+    // 방문 기록은 늘리지 않는다(뒤로 가기는 앞 화면으로).
+    screenQuery(q) {
+      this.$router?.replace({ query: Object.fromEntries(new URLSearchParams(q)), state: KEEP_SCROLL })
+    },
     phaseSignalCodes(codes) {
       this.loadPhaseQuotes(codes)
     },
@@ -1003,6 +1009,15 @@ export default {
       return arr.slice(0, 8)
     },
 
+    /** 지금 보는 화면의 주소 조각. '오늘'은 비운다 — 주소에 탭이 없으면 '오늘'이 열린다. */
+    screenQuery() {
+      const tab = this.activeGnbTab
+      if (tab === 'today') return ''
+      const sub = tab === 'market' ? this.marketSubTab
+        : tab !== 'discover' ? null
+          : this.discoverGroup === 'deep' ? this.discoverSubTab : this.discoverListTab
+      return `tab=${tab}` + (sub ? `&sub=${sub}` : '')
+    },
     // P-IA: 라이브 시세/추천 데이터를 쓰는 탭(시장·발굴) — 폴링/스태거/freshness 게이트.
     // 매매(trade) 탭은 라이브 폴링 불필요(봇/페이퍼는 자체 갱신).
     isLiveTab() {

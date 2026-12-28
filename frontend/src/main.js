@@ -4,6 +4,7 @@ import App from './App.vue'
 import { TokenManager, UserManager } from './utils/auth'
 import { consumeInjectedAuthToken } from './utils/nativeBridge'
 import { installAppUpdate } from './utils/appUpdate'
+import { scrollBehavior, rememberScrollOnLeave } from './utils/scrollPosition'
 
 // 초기 로딩에 필요한 페이지만 정적 import
 import Login from './views/Login.vue'
@@ -39,14 +40,7 @@ const SiteLinksPage = () => import('./views/SiteLinksPage.vue')
 
 const router = createRouter({
   history: createWebHistory(),
-  scrollBehavior(to, from, savedPosition) {
-    // 브라우저 뒤로가기 시 이전 스크롤 위치 복원
-    if (savedPosition) {
-      return savedPosition
-    }
-    // 그 외에는 항상 맨 위로
-    return { top: 0, behavior: 'smooth' }
-  },
+  scrollBehavior,
   routes: [
     {
       path: '/',
@@ -347,6 +341,7 @@ router.onError((err) => {
 })
 
 // 배포한 새 버전을 열려 있는 화면이 따라가게 한다 — 옛 화면이 새로고침할 때까지 남던 문제(2026-12-28)
+rememberScrollOnLeave()
 installAppUpdate(router)
 
 app.use(router)
