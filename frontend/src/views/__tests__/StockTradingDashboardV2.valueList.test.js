@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Comp from '../StockTradingDashboardV2.vue'
-import { VALUE_LIST_BASIS, VALUE_LIST_RULES } from '../../utils/marketDataLabels'
+import { VALUE_LIST_BASIS, VALUE_LIST_RULES, valueNetLine } from '../../utils/marketDataLabels'
 
 vi.mock('../../utils/api', async (orig) => {
   const real = await orig()
@@ -320,6 +320,44 @@ describe('💎저평가 하루 거래대금 · 거래되는 종목만', () => {
 
 /** 👑주도주 목록은 발굴 탭 목록 줄에서 연다(2026-11-19) — 스스로 읽는 컴포넌트라 허브가 따로 부르지 않는다. */
 /** 💎저평가 — '이 목록대로 샀다면'(2026-12-28). 보기(크기)마다 따로 잰 성적이라, 보기를 바꾸면 이전 보기의 성적부터 지운다. */
+describe('💎저평가 카드의 외국인+기관 순매수', () => {
+  const NET = { available: true, windowDays: 20, from: '2026-11-27', through: '2026-12-24',
+    byCode: { 105630: { sumEok: 0.33, days: 20 }, 225590: { sumEok: -12.4, days: 11 }, '000660': { sumEok: 0, days: 20 } } }
+
+  it('작은 회사의 순매수도 읽히는 단위로 — 스무 날을 못 채웠으면 며칠치인지, 색은 부호를 따른다', () => {
+    expect(valueNetLine({ stockCode: '105630' }, NET)).toEqual({ label: '외국인+기관 20일', amount: '+3,300만원', sign: 'positive' })
+    expect(valueNetLine({ stockCode: '225590' }, NET)).toEqual({ label: '외국인+기관 20일', amount: '-12.4억 (11일치)', sign: 'negative' })
+    expect(valueNetLine({ stockCode: '000660' }, NET)).toEqual({ label: '외국인+기관 20일', amount: '0원', sign: '' })
+  })
+
+  it('표에 없는 종목·조회 실패·옛 응답은 줄을 만들지 않는다 — 0 으로 보이지 않는다', () => {
+    expect(valueNetLine({ stockCode: '005930' }, NET)).toBeNull()
+    expect(valueNetLine({ stockCode: '105630' }, { available: false, windowDays: 20, byCode: {} })).toBeNull()
+    expect(valueNetLine({ stockCode: '105630' }, null)).toBeNull()
+  })
+
+  it('목록 아래에 언제까지 더한 값인지 적고, 못 읽었으면 그렇게 말한다', () => {
+    const foot = (valueNetBuy, basisDate = '2026-12-24') => Comp.computed.valueListFoot.call(
+      { valueTraded: { floor: 5, basisDate, depth: null }, valueTradableOnly: false, valueNetBuy })
+    expect(foot(NET)).toContain('외국인+기관은 20거래일 순매수 합(장 마감 확정치, 12/24까지)')
+    expect(foot(NET, null)).toContain('12/24까지')
+    expect(foot({ available: false })).toContain('외국인+기관 순매수는 조회하지 못했습니다')
+    expect(foot({ available: true, through: null, byCode: {} })).not.toContain('외국인')
+    expect(foot(null)).not.toContain('외국인')
+  })
+
+  it('응답의 순매수를 담고, 보기를 바꾸면 새 응답이 올 때까지 비운다', async () => {
+    recommendationAPI.getValueTop10.mockResolvedValueOnce({ data: { dataAvailable: true, data: [{ stockCode: '105630' }], netBuy: NET } })
+    const ctx = { valueTopLoading: false, valueTop10: [], valueNetBuy: null }
+    await Comp.methods.refreshValueTop10.call(ctx)
+    expect(ctx.valueNetBuy).toEqual(NET)
+
+    ctx.refreshValueTop10 = vi.fn()
+    Comp.methods.reloadValueList.call(ctx)
+    expect(ctx.valueNetBuy).toBeNull()
+  })
+})
+
 describe('💎저평가 이 목록대로 샀다면', () => {
   const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8')
   const report = { through: '2026-12-24', horizons: [{ holdingDays: 20, startDays: 26, aheadDays: 15, separateTests: 2, listPct: 0.28, peerPct: -0.58,

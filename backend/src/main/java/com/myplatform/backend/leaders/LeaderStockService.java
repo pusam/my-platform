@@ -11,6 +11,7 @@ import com.myplatform.backend.service.SignalD3EvaluationService;
 import com.myplatform.backend.service.StockMasterService;
 import com.myplatform.backend.service.StockStatusService;
 import com.myplatform.backend.service.SupplyDisplaySource;
+import com.myplatform.backend.util.NetBuySum;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -378,7 +379,7 @@ public class LeaderStockService implements SupplyDisplaySource {
         List<LeaderItem> items = new ArrayList<>(rows.size());
         for (LeaderStockDaily r : rows) {
             LeaderRules.Multiples m = multiples.getOrDefault(r.getStockCode(), LeaderRules.Multiples.UNKNOWN);
-            LeaderRules.NetBuy net = netRows == null ? null : LeaderRules.netBuy(netRows.get(r.getStockCode()));
+            NetBuySum net = netRows == null ? null : NetBuySum.of(netRows.get(r.getStockCode()));
             items.add(new LeaderItem(r.getRankOrder(), r.getStockCode(), r.getStockName(), r.getMarket(), r.getMarketCapEok(),
                     r.getClosePrice(), r.getAvgTradedValueEok(), r.getReturn20d(), r.getReturn60d(),
                     net == null ? null : net.sumEok(), net == null ? null : net.days(), m.per(), m.pbr()));

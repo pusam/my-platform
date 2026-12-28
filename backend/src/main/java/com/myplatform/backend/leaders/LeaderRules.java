@@ -1,6 +1,5 @@
 package com.myplatform.backend.leaders;
 
-import com.myplatform.backend.entity.InvestorStockDaily;
 import com.myplatform.backend.entity.StockFinancialData;
 import com.myplatform.backend.entity.StockPriceHistory;
 import com.myplatform.backend.service.LiquidityFloor;
@@ -119,9 +118,6 @@ public final class LeaderRules {
         return (universe - measured) <= universe * MAX_UNMEASURED_SHARE;
     }
 
-    /** 외국인 + 기관 순매수 합(억 원)과 그 합에 든 날 수. */
-    public record NetBuy(BigDecimal sumEok, int days) {}
-
     /** PER·PBR — PER 이 음수면 최근 4분기 적자다(화면이 '적자'라 말한다). 모르면 null(0 은 파싱 실패라 모름 — §4c). */
     public record Multiples(BigDecimal per, BigDecimal pbr) {
         static final Multiples UNKNOWN = new Multiples(null, null);
@@ -142,21 +138,5 @@ public final class LeaderRules {
         if (newest == null) return Multiples.UNKNOWN;
         BigDecimal per = newest.getPer(), pbr = newest.getPbr();
         return new Multiples(per != null && per.signum() != 0 ? per : null, pbr != null && pbr.signum() > 0 ? pbr : null);
-    }
-
-    /**
-     * 외국인 + 기관 순매수 합 — 두 값이 다 있는 날만 더한다(한쪽만 있으면 그날 합은 모른다). 기관 계에 연기금이 들어 있으므로
-     * 연기금을 따로 더하지 않는다(§4c 수급). 더한 날이 없으면 null.
-     */
-    static NetBuy netBuy(java.util.Collection<InvestorStockDaily> rows) {
-        if (rows == null) return null;
-        BigDecimal sum = BigDecimal.ZERO;
-        int days = 0;
-        for (InvestorStockDaily r : rows) {
-            if (r == null || r.getForeignNet() == null || r.getInstitutionNet() == null) continue;
-            sum = sum.add(r.getForeignNet()).add(r.getInstitutionNet());
-            days++;
-        }
-        return days == 0 ? null : new NetBuy(sum.setScale(2, RoundingMode.HALF_UP), days);
     }
 }

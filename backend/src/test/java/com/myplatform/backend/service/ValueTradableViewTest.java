@@ -136,7 +136,7 @@ class ValueTradableViewTest {
     @DisplayName("응답 — 고른 보기·하한·잰 날짜·어디까지 쟀는지. 아직 재지 못했으면 날짜가 null 이라 '조건에 맞는 종목 없음'과 구분된다")
     @SuppressWarnings("unchecked")
     void responseSaysWhatWasMeasured() {
-        RecommendationController controller = new RecommendationController(service, mock(JudgmentBoardService.class), mock(ValueListPerformanceService.class));
+        RecommendationController controller = new RecommendationController(service, mock(JudgmentBoardService.class), mock(ValueListPerformanceService.class), mock(com.myplatform.backend.service.RecentNetBuyService.class));
 
         Map<String, Object> body = (Map<String, Object>) controller.getValueTop10(0, true).getBody();
         assertThat(body).containsEntry("tradable", true).containsEntry("minAvgTradedValueEok", 5.0)

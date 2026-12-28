@@ -1,6 +1,7 @@
 package com.myplatform.backend.controller;
 
 import com.myplatform.backend.service.JudgmentBoardService;
+import com.myplatform.backend.service.RecentNetBuyService;
 import com.myplatform.backend.service.RecommendationService;
 import com.myplatform.backend.service.ValueListPerformanceService;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +18,7 @@ public class RecommendationController {
     private final RecommendationService recommendationService;
     private final JudgmentBoardService judgmentBoardService;
     private final ValueListPerformanceService valueListPerformanceService;
+    private final RecentNetBuyService recentNetBuyService;
 
     @GetMapping("/top5")
     public ResponseEntity<?> getTop5() {
@@ -76,6 +78,9 @@ public class RecommendationController {
         body.put("tradedDepth", response.getTradedDepth());
         // 이 목록의 지난 성적(2026-12-28) — '거래되는 종목만' 보기는 지난 거래대금 기록이 없어 재지 못했다(다른 목록의 성적을 대신 주지 않는다)
         body.put("performance", tradable ? null : valueListPerformanceService.of(minCapEok));
+        // 카드의 외국인+기관 20거래일 순매수(2026-12-28) — 표시 전용. 👑주도주 목록의 순매수 칸과 같은 계산이다
+        body.put("netBuy", recentNetBuyService.of(response.getItems().stream()
+                .map(RecommendationService.RecommendationDto::getStockCode).toList()));
         return ResponseEntity.ok(body);
     }
 

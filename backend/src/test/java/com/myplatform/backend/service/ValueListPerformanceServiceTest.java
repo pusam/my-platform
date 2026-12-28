@@ -172,7 +172,7 @@ class ValueListPerformanceServiceTest {
         RecommendationService service = mock(RecommendationService.class);
         when(service.getValueTop10View(org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyBoolean()))
                 .thenReturn(new RecommendationService.Top5Response(List.of(), "10:00 기준", true, Map.of()));
-        var controller = new com.myplatform.backend.controller.RecommendationController(service, mock(JudgmentBoardService.class), performance);
+        var controller = new com.myplatform.backend.controller.RecommendationController(service, mock(JudgmentBoardService.class), performance, mock(RecentNetBuyService.class));
 
         assertThat(((Map<?, ?>) controller.getValueTop10(3000, false).getBody()).get("performance")).isSameAs(report);
         assertThat(((Map<?, ?>) controller.getValueTop10(3000, true).getBody()).get("performance")).isNull();

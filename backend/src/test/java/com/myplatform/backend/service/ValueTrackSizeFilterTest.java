@@ -170,7 +170,7 @@ class ValueTrackSizeFilterTest {
         assertThatThrownBy(() -> service.getValueTop10BySize(5000)).isInstanceOf(IllegalArgumentException.class);
 
         RecommendationService mocked = mock(RecommendationService.class);
-        RecommendationController controller = new RecommendationController(mocked, mock(JudgmentBoardService.class), mock(ValueListPerformanceService.class));
+        RecommendationController controller = new RecommendationController(mocked, mock(JudgmentBoardService.class), mock(ValueListPerformanceService.class), mock(com.myplatform.backend.service.RecentNetBuyService.class));
         assertThat(controller.getValueTop10(5000, false).getStatusCode().value()).isEqualTo(400);
         verify(mocked, never()).getValueTop10View(anyInt(), org.mockito.ArgumentMatchers.anyBoolean());
     }
@@ -183,7 +183,7 @@ class ValueTrackSizeFilterTest {
         when(mocked.getValueTop10View(3000, false)).thenReturn(
                 new RecommendationService.Top5Response(List.of(), "10:00 기준", true, Map.of()));
 
-        Map<String, Object> body = (Map<String, Object>) new RecommendationController(mocked, mock(JudgmentBoardService.class), mock(ValueListPerformanceService.class))
+        Map<String, Object> body = (Map<String, Object>) new RecommendationController(mocked, mock(JudgmentBoardService.class), mock(ValueListPerformanceService.class), mock(com.myplatform.backend.service.RecentNetBuyService.class))
                 .getValueTop10(3000, false).getBody();
 
         assertThat(body).containsEntry("minCapEok", 3000).containsEntry("dataAvailable", true)

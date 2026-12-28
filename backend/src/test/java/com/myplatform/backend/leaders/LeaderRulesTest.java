@@ -143,32 +143,4 @@ class LeaderRulesTest {
         assertThat(LeaderRules.publishable(40, 40)).isFalse();       // 대상이 비정상적으로 적다(시가총액·마스터 입력 이상)
         assertThat(LeaderRules.publishable(286, 0)).isFalse();       // 잰 종목이 없다
     }
-
-    private static com.myplatform.backend.entity.InvestorStockDaily net(String foreign, String institution, String pension) {
-        return com.myplatform.backend.entity.InvestorStockDaily.builder()
-                .foreignNet(foreign == null ? null : new BigDecimal(foreign))
-                .institutionNet(institution == null ? null : new BigDecimal(institution))
-                .pensionNet(pension == null ? null : new BigDecimal(pension)).build();
-    }
-
-    @Test
-    @DisplayName("외국인+기관 순매수 합 — 기관 계에 연기금이 들어 있어 연기금을 또 더하지 않는다, 한쪽을 모르는 날은 세지 않는다")
-    void netBuyAddsForeignAndInstitutionOnly() {
-        LeaderRules.NetBuy n = LeaderRules.netBuy(List.of(
-                net("100.5", "-30.25", "999"),     // 연기금 999 는 기관 −30.25 안에 이미 있다
-                net("-20", "5", null),
-                net(null, "77", null),             // 외국인을 모른다 — 그날 합은 모른다
-                net("1", null, null)));
-
-        assertThat(n.sumEok()).isEqualByComparingTo("55.25");
-        assertThat(n.days()).isEqualTo(2);
-    }
-
-    @Test
-    @DisplayName("더한 날이 하나도 없으면 0 이 아니라 모름(null)")
-    void netBuyWithoutUsableDaysIsUnknown() {
-        assertThat(LeaderRules.netBuy(List.of())).isNull();
-        assertThat(LeaderRules.netBuy(List.of(net(null, "1", null)))).isNull();
-        assertThat(LeaderRules.netBuy(null)).isNull();
-    }
 }

@@ -219,6 +219,9 @@
                 <!-- 하루 평균 거래대금(2026-12-28) — 하한(5억)이 안 되면 경고색. 폰에서도 보인다 -->
                 <span v-if="valueTradedLine(rec, valueTraded)" class="rec-multiples"
                       :class="{ 'rec-traded-thin': valueTradedLine(rec, valueTraded).thin }">{{ valueTradedLine(rec, valueTraded).text }}</span>
+                <!-- 외국인+기관 20거래일 순매수(2026-12-28) — 표시 전용. 표에 없는 종목은 줄을 만들지 않는다 -->
+                <span v-if="valueNetLine(rec, valueNetBuy)" class="rec-multiples">{{ valueNetLine(rec, valueNetBuy).label }}
+                  <b class="rec-net" :class="valueNetLine(rec, valueNetBuy).sign">{{ valueNetLine(rec, valueNetBuy).amount }}</b></span>
                 <div class="rec-tags">
                   <span v-for="(tag, ti) in cardTags(rec.tags, 4)" :key="'vt-' + i + '-' + ti" class="rec-tag" :class="{ 'rec-tag-warn': isWarnTag(tag) }">{{ tag }}</span>
                 </div>
@@ -679,7 +682,8 @@ import {
 import { botSummarySignal, investorReason, withUnifiedChange, signalCodes } from '../utils/phaseSignals'
 import {
   topNetSum, supplyBasisLabel, supplyTotalNote, consecutiveThroughLabel, VALUE_LIST_BASIS, VALUE_LIST_RULES, valueMultiplesLine,
-  VALUE_SIZE_CHOICES, normalizeValueSize, valueTradedLine, isThinTraded, signClass, signedPercentOrDash
+  VALUE_SIZE_CHOICES, normalizeValueSize, valueTradedLine, valueNetLine, valueNetNote,
+  isThinTraded, signClass, signedPercentOrDash
 } from '../utils/marketDataLabels'
 
 /** 발굴 심화 화면 키 — 이 값이 ?sub= 로 오면 심화(종합판단 등)로, 그 밖엔 목록(💎저평가·👑주도주)으로 연다. */
@@ -794,6 +798,8 @@ export default {
       // 거래되는 종목만(2026-12-28) — 기본 꺼짐. valueTraded = 서버가 말한 하한(억)·기준일·확인한 순위 깊이
       valueTradableOnly: this.resolveInitialValueTradable(),
       valueTraded: { floor: null, basisDate: null, depth: null },
+      // 카드의 외국인+기관 20거래일 순매수(2026-12-28) — 서버가 수급 확정치에서 더한 값, 표시 전용
+      valueNetBuy: null,
       // 고른 보기의 지난 성적 — '이 목록대로 샀다면'(2026-12-28). 아직 재지 않았으면 null
       valuePerformance: null,
       // 발굴 리스트 서브탭 — 하나만 표시 (기본 저평가, ?sub=leaders 면 주도주)
@@ -1023,12 +1029,14 @@ export default {
     // 목록 아래 한 문단 — 순서 규칙과 '하루 거래'의 정의, 거래되는 종목만 볼 때는 어디까지 확인했는지.
     valueListFoot() {
       const { floor, basisDate, depth } = this.valueTraded
-      if (!basisDate) return VALUE_LIST_RULES
+      const net = valueNetNote(this.valueNetBuy)
+      const netPart = net ? ` · ${net}` : ''
+      if (!basisDate) return VALUE_LIST_RULES + netPart
       const day = `${Number(String(basisDate).slice(5, 7))}/${Number(String(basisDate).slice(8, 10))}`
       const only = this.valueTradableOnly && floor != null
         ? ` · ${floor}억 원 이상인 종목만 보는 중` + (depth ? `(순위 ${depth}위까지 확인)` : '') + ' — 점수와 순서는 그대로입니다'
         : ''
-      return `${VALUE_LIST_RULES} · 하루 거래는 20거래일 평균 거래대금(KRX, ${day}까지)${only}`
+      return `${VALUE_LIST_RULES} · 하루 거래는 20거래일 평균 거래대금(KRX, ${day}까지)${netPart}${only}`
     },
     // '거래되는 종목만'을 골랐는데 목록이 빈 이유 — 아직 못 쟀는지, 그런 종목이 없는지 가른다(§4c).
     valueTradableEmpty() {
@@ -1173,6 +1181,7 @@ export default {
     signedPercentOrDash,
     valueMultiplesLine,
     valueTradedLine,
+    valueNetLine,
     cardTags,
     isWarnTag,
     // ---- 차트 신호 universe 로드: watchlist 우선, 비었으면 거래량 상위 fallback ----
@@ -1419,6 +1428,7 @@ export default {
           floor: body?.minAvgTradedValueEok ?? null, basisDate: body?.tradedBasisDate ?? null, depth: body?.tradedDepth ?? null
         }
         this.valuePerformance = body?.performance ?? null
+        this.valueNetBuy = body?.netBuy ?? null
       } catch {
         if (seq !== this._valueReqSeq) return
         // 갱신 실패 시 기존 값 유지 — 보여 줄 값이 없을 때만 '불러오지 못했습니다'
@@ -1446,6 +1456,7 @@ export default {
       this.valueTopDataTime = ''
       this.valueTopUnavailable = false
       this.valuePerformance = null
+      this.valueNetBuy = null
       this.refreshValueTop10()
     },
     // 성장주 TOP 10 — 저평가와 별도 트랙. 분기 데이터라 첫 진입 + 30분 캐시.
@@ -2135,6 +2146,9 @@ export default {
 }
 /* 크기(하나만 고른다)와 다른 축(켜고 끈다)이라 조금 띄운다 */
 .value-tradable-chip { margin-left: 8px; }
+.rec-net { font-weight: 600; }
+.rec-net.positive { color: var(--stock-up, #f87171); }
+.rec-net.negative { color: var(--stock-down, #60a5fa); }
 .rec-multiples.rec-traded-thin { color: #fbbf24; }   /* .rec-multiples 가 뒤에 있어 한 클래스로는 회색으로 덮인다 */
 .value-size-chip:focus-visible { outline: 2px solid var(--primary-start, #8b93ff); outline-offset: 1px; }
 .embedded-content {

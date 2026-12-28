@@ -247,6 +247,37 @@ export function valueTradedLine(rec, traded) {
   return { text: `하루 거래 ${text}` + (thin ? ' · 거래 적음' : ''), thin }
 }
 
+/** 부호 있는 금액(억 원) → '+3,300만원'·'-1.25억'·'+909억'·'0원'(2026-12-28). 작은 회사의 순매수가 '0억'으로 뭉개지지 않게 — 모르면 '-'. */
+export function signedTradedText(eok) {
+  if (eok == null || eok === '') return '-'
+  const n = Number(eok)
+  if (!Number.isFinite(n)) return '-'
+  return n === 0 ? '0원' : (n > 0 ? '+' : '-') + tradedEokText(Math.abs(n))
+}
+
+/**
+ * 💎저평가 카드의 '외국인+기관 20일 +3,300만원'(2026-12-28). netBuy = 서버가 확정치 표에서 더한 값(표시 전용 — 점수·순서와 무관).
+ * 표에 없는 종목·조회 실패는 null(줄을 만들지 않는다), 스무 날을 다 채우지 못했으면 며칠치인지 적는다.
+ */
+export function valueNetLine(rec, netBuy) {
+  const own = netBuy?.byCode?.[rec?.stockCode]
+  if (own?.sumEok == null) return null
+  const window = Number(netBuy.windowDays) || 20
+  const days = Number(own.days)
+  const partial = Number.isFinite(days) && days > 0 && days < window ? ` (${days}일치)` : ''
+  return { label: `외국인+기관 ${window}일`, amount: signedTradedText(own.sumEok) + partial, sign: signClass(own.sumEok) }
+}
+
+/** 목록 아래 한 줄 — 그 순매수를 언제까지 더했는지. 못 읽었으면 그렇게 말하고, 표에 아무 종목도 없으면 빈 문자열. */
+export function valueNetNote(netBuy) {
+  if (!netBuy) return ''
+  if (netBuy.available === false) return '외국인+기관 순매수는 조회하지 못했습니다'
+  const iso = netBuy.through
+  if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return ''
+  const day = `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`
+  return `외국인+기관은 ${Number(netBuy.windowDays) || 20}거래일 순매수 합(장 마감 확정치, ${day}까지)`
+}
+
 /** 하루 평균 거래대금이 하한보다 적은 것이 확인됐는가 — 모르면 false(모르는 것을 '적다'고 하지 않는다). */
 export function isThinTraded(rec, traded) {
   const v = rec?.avgTradedValueEok
