@@ -217,6 +217,21 @@ public class MarketCalendarService {
     }
 
     /**
+     * 그 해 연말 배당락일(2026-12-28) — 결산배당 기준일을 12월 말로 둔 회사의 주식을 이날부터 사면 그 배당을 받지 못한다. 결제가 이틀 뒤라
+     * (T+2) 마지막 거래일의 직전 거래일이다: 2024 12/27 · 2025 12/29 · 2026 12/29(거래소 공지와 일치). 결제 주기가 바뀌면 같이 바꿀 것.
+     *
+     * <p>거래소는 현금배당만큼 기준가격을 내리지 않는다 — 이날의 지수·종목 등락률엔 배당만큼 내린 몫이 섞인다. 표시에만 쓴다.
+     */
+    public LocalDate yearEndExDividendDay(int year) {
+        return minusTradingDays(LocalDate.of(year + 1, 1, 1), 2);
+    }
+
+    /** {@code date} 가 연말 배당락일인가. */
+    public boolean isYearEndExDividendDay(LocalDate date) {
+        return date != null && date.equals(yearEndExDividendDay(date.getYear()));
+    }
+
+    /**
      * 두 날 사이에 낀 '평일인데 장이 닫힌 날' 수 — {@code fromExclusive} 다음 날부터 {@code toInclusive} 까지(2026-12-24).
      *
      * <p>달력일로 재는 '오래됨' 임계들은 주말까지만 셈에 넣고 정해졌다. 연말·설·추석처럼 휴장일이 붙은 연휴엔 거래일에만 도는 잡이

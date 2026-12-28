@@ -107,6 +107,35 @@ class WatchlistRiskAlertDedupTest {
     }
 
     @Test
+    @DisplayName("연말 배당락일의 하락엔 배당 몫이 섞여 있다고 말한다 — 다른 날엔 붙이지 않는다(2026-12-28)")
+    void exDividendDayIsSaidInTheDropAlert() {
+        for (boolean exDividendDay : new boolean[]{true, false}) {
+            StockWatchlistRepository watchlist = mock(StockWatchlistRepository.class);
+            StockWatchlist w = new StockWatchlist();
+            w.setStockCode("003800");
+            w.setStockName("에이스침대");
+            when(watchlist.findByIsActiveTrue()).thenReturn(List.of(w));
+            StockPriceService prices = mock(StockPriceService.class);
+            StockPriceDto p = new StockPriceDto();
+            p.setCurrentPrice(new BigDecimal("29300"));
+            p.setChangeRate(new BigDecimal("-6.7"));   // 배당수익률 7.3%
+            when(prices.getStockPrices(anyList())).thenReturn(Map.of("003800", p));
+            MarketCalendarService calendar = mock(MarketCalendarService.class);
+            when(calendar.isYearEndExDividendDay(any())).thenReturn(exDividendDay);
+            when(calendar.minusTradingDays(any(), org.mockito.ArgumentMatchers.anyInt()))
+                    .thenAnswer(inv -> ((LocalDate) inv.getArgument(0)).minusDays(1));
+
+            var risks = new WatchlistRiskMonitorService(watchlist, mock(AlertHistoryRepository.class), prices, mock(DartService.class),
+                    mock(InvestorStockDailyRepository.class), mock(TelegramNotificationService.class), mock(SchedulerLockService.class),
+                    calendar, mock(RedisCacheService.class)).monitorWatchlistRisks();
+
+            String detail = risks.get(0).getRisks().get(0).getDetail();
+            assertThat(detail).startsWith("장중 -5% 이상 급락");
+            assertThat(detail.contains("배당락일")).as("배당락일 %s", exDividendDay).isEqualTo(exDividendDay);
+        }
+    }
+
+    @Test
     @DisplayName("새 위험 공시는 알린다 — 같은 날 다음 감시에선 되풀이하지 않는다")
     void newDisclosureAlertsOnce() {
         StockWatchlistRepository watchlist = mock(StockWatchlistRepository.class);

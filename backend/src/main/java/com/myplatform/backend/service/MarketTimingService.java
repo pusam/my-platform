@@ -343,6 +343,9 @@ public class MarketTimingService {
             lastOverrideKey.set("");    // 오버라이드 해제 — 다음 발동은 다시 알린다
         }
 
+        String exDividend = exDividendNote(now(), kospiStatus == null ? null : kospiStatus.getIndexAsOf(), marketCalendar);
+        if (exDividend != null) diagnosis = diagnosis + " " + exDividend;
+
         return MarketTimingDto.builder()
                 .analysisDate(analysisDate)
                 .kospi(kospiStatus)
@@ -721,6 +724,27 @@ public class MarketTimingService {
         }
         if (asOf == null || asOf.equals(today)) return null;
         return asOf.format(java.time.format.DateTimeFormatter.ofPattern("MM/dd")) + " ";
+    }
+
+    /**
+     * 연말 배당락일 앞뒤의 한 문장(2026-12-28) — 그 밖의 날은 null. 순수 함수.
+     *
+     * <p>거래소는 현금배당만큼 기준가격을 내리지 않아서 배당락일의 지수·종목 등락률엔 배당만큼 내린 몫이 섞인다. 그 말 없이 '당일 급락'이라고만
+     * 하면 시장이 나빠진 것으로 읽힌다. 시장 한 줄('오늘' 탭)·모닝브리핑·시장 상태 알림이 같은 문장({@code diagnosis})을 쓴다. 상태 판정은 그대로다.
+     */
+    static String exDividendNote(java.time.LocalDateTime now, LocalDate indexSession, MarketCalendarService calendar) {
+        LocalDate today = now.toLocalDate();
+        LocalDate exDay = calendar.yearEndExDividendDay(today.getYear());
+        if (exDay == null) return null;
+        if (today.equals(calendar.minusTradingDays(exDay, 1))) {
+            return now.toLocalTime().isBefore(MarketCalendarService.NXT_CLOSE)
+                    ? "오늘까지 사야 12월 말 기준 결산배당을 받습니다(기준일이 다른 회사도 있습니다)." : null;
+        }
+        if (exDay.equals(indexSession)) {
+            return (today.equals(exDay) ? "오늘은" : exDay.getMonthValue() + "/" + exDay.getDayOfMonth() + "은")
+                    + " 연말 배당락일 — 지수·종목 등락률에 배당만큼 내린 몫이 섞여 있습니다.";
+        }
+        return today.equals(exDay) ? "오늘은 연말 배당락일 — 배당만큼 낮게 시작하는 종목이 많습니다." : null;
     }
 
     /**

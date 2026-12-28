@@ -250,20 +250,23 @@ public class WatchlistRiskMonitorService {
         if (price == null || price.getChangeRate() == null) return;
 
         BigDecimal changeRate = price.getChangeRate();
+        // 배당락일엔 거래소가 현금배당만큼 기준가격을 내리지 않아 배당이 큰 종목은 그만큼 '하락'으로 보인다(2026-12-28)
+        String exDividend = marketCalendar.isYearEndExDividendDay(DateTimeUtil.kstNow().toLocalDate())
+                ? " · 오늘은 연말 배당락일이라 배당만큼 내린 몫이 섞여 있을 수 있습니다" : "";
 
         if (changeRate.compareTo(new BigDecimal("-5")) <= 0) {
             risks.add(RiskDetail.builder()
                     .type("PRICE_CRASH")
                     .level(RiskLevel.DANGER)
                     .message(String.format("급락 %s%%", changeRate))
-                    .detail("장중 -5% 이상 급락")
+                    .detail("장중 -5% 이상 급락" + exDividend)
                     .build());
         } else if (changeRate.compareTo(new BigDecimal("-3")) <= 0) {
             risks.add(RiskDetail.builder()
                     .type("PRICE_DROP")
                     .level(RiskLevel.WARNING)
                     .message(String.format("하락 %s%%", changeRate))
-                    .detail("장중 -3% 이상 하락")
+                    .detail("장중 -3% 이상 하락" + exDividend)
                     .build());
         }
     }

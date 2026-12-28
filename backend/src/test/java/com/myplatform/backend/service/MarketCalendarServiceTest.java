@@ -41,6 +41,28 @@ class MarketCalendarServiceTest {
         void afterClose() { assertThat(svc.isRegularSession(WEEKDAY, LocalTime.of(15, 41))).isFalse(); }
     }
 
+    /**
+     * 연말 배당락일(2026-12-28) — 결제가 이틀 뒤라 마지막 거래일의 직전 거래일이다. 거래소 공지로 확인한 세 해.
+     */
+    @Nested
+    @DisplayName("연말 배당락일 = 그 해 마지막 거래일의 직전 거래일")
+    class YearEndExDividend {
+        @Test @DisplayName("2024 12/27(금) · 2025 12/29(월) · 2026 12/29(화) — 거래소 공지와 같다")
+        void matchesExchangeNotices() {
+            assertThat(svc.yearEndExDividendDay(2024)).isEqualTo(LocalDate.of(2024, 12, 27));
+            assertThat(svc.yearEndExDividendDay(2025)).isEqualTo(LocalDate.of(2025, 12, 29));
+            assertThat(svc.yearEndExDividendDay(2026)).isEqualTo(LocalDate.of(2026, 12, 29));
+        }
+
+        @Test @DisplayName("그날만 배당락일이다 — 마지막 거래일·직전 날은 아니다")
+        void onlyThatDay() {
+            assertThat(svc.isYearEndExDividendDay(LocalDate.of(2026, 12, 29))).isTrue();
+            assertThat(svc.isYearEndExDividendDay(LocalDate.of(2026, 12, 28))).isFalse();
+            assertThat(svc.isYearEndExDividendDay(LocalDate.of(2026, 12, 30))).isFalse();
+            assertThat(svc.isYearEndExDividendDay(LocalDate.of(2026, 6, 29))).isFalse();
+        }
+    }
+
     @Nested
     @DisplayName("P2-8: 음력 유래 공휴일은 휴장 + 정규장 false")
     class LunarHolidays {
