@@ -128,7 +128,17 @@ class StockMessageHonestyTest {
         assertThat(m).startsWith("<b>\uD83C\uDFAF 새 분기 실적 — 이익이 크게 는 종목 2곳</b>\n12/21 뒤에 들어온 실적만 · 이익이 많이 는 순\n");
         assertThat(m).contains("<b>1. 피델릭스</b> (032580)\n⚠️ " + THIN + "\n⚠️ " + NOTE
                 + "\n   영업이익 145억 — 직전 분기 100억, 작년 같은 분기 120억\n   매출 1,200억 (직전 분기보다 +12.0%)\n   2026.09 분기\n");
-        assertThat(m).contains("<b>2. F&amp;F방림</b> (003610) 흑자 전환\n   영업이익 16억 — 직전 분기 -9.3억\n   2026.09 분기\n");
+        assertThat(m).contains("<b>2. F&amp;F방림</b> (003610) 흑자 전환\n   영업이익 16.4억 — 직전 분기 -9.31억\n   2026.09 분기\n");
+    }
+
+    @Test
+    @DisplayName("재현: 큰 회사의 금액은 화면처럼 '83.3조' — '833,338억'은 폰에서 읽을 수 없다")
+    void bigCompaniesInTrillions() {
+        earningService(earning("000660", "SK하이닉스", "605426.08", "833338.18", "113833.90")
+                .latestRevenue(new BigDecimal("1046154.83")).revenueChangeRate(new BigDecimal("31.9")).build())
+                .sendEarningSurpriseAlert(LocalDate.of(2026, 12, 21));
+
+        assertThat(earningsMessage()).contains("영업이익 83.3조 — 직전 분기 60.5조, 작년 같은 분기 11.4조\n   매출 105조 (직전 분기보다 +31.9%)");
     }
 
     /** 재현(운영): 11/30 부터 12/28 까지 다섯 번의 월요일에 같은 10종목이 같은 순서로 나갔다 — 다음 분기 보고서가 나오는 4월까지 그럴 참이었다. */

@@ -10,6 +10,7 @@ import com.myplatform.backend.entity.StockFinancialData;
 import com.myplatform.backend.entity.StockQuarterlyFinancial;
 import com.myplatform.backend.repository.StockFinancialDataRepository;
 import com.myplatform.backend.repository.StockQuarterlyFinancialRepository;
+import com.myplatform.backend.util.EokText;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -605,7 +606,7 @@ public class EarningSurpriseService {
             }
             sb.append("   ").append(profitLine(s)).append('\n');
             if (s.getLatestRevenue() != null && s.getRevenueChangeRate() != null) {
-                sb.append(String.format("   매출 %s (직전 분기보다 %+.1f%%)\n", eok(s.getLatestRevenue()), s.getRevenueChangeRate()));
+                sb.append(String.format("   매출 %s (직전 분기보다 %+.1f%%)\n", EokText.of(s.getLatestRevenue()), s.getRevenueChangeRate()));
             }
             if (s.getLatestReportDate() != null) {
                 sb.append("   ").append(QUARTER_MONTH.format(s.getLatestReportDate())).append(" 분기\n");
@@ -676,12 +677,8 @@ public class EarningSurpriseService {
         BigDecimal before = op ? s.getPreviousOperatingProfit() : s.getPreviousNetIncome();
         BigDecimal yearAgo = op ? s.getYearAgoOperatingProfit() : s.getYearAgoNetIncome();
         if (now == null || before == null) return s.getSummary();
-        return (op ? "영업이익 " : "순이익 ") + eok(now) + " — 직전 분기 " + eok(before)
-                + (yearAgo == null ? "" : ", 작년 같은 분기 " + eok(yearAgo));
-    }
-
-    private static String eok(BigDecimal v) {
-        return String.format(v.abs().compareTo(BigDecimal.TEN) < 0 ? "%,.1f억" : "%,.0f억", v);
+        return (op ? "영업이익 " : "순이익 ") + EokText.of(now) + " — 직전 분기 " + EokText.of(before)
+                + (yearAgo == null ? "" : ", 작년 같은 분기 " + EokText.of(yearAgo));
     }
 
     /**
