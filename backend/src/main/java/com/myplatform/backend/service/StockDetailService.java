@@ -231,7 +231,7 @@ public class StockDetailService {
         if (financial != null) {
             applyDividendYield(financial, naverConsensus);
             enrichWithForwardMetrics(stockCode, financial, builder.build().getPrice());
-            financial.setInvestmentTags(generateInvestmentTags(financial, stockName));
+            financial.setInvestmentTags(generateInvestmentTags(financial));
         }
         builder.financial(financial);
 
@@ -411,7 +411,7 @@ public class StockDetailService {
                         if (financial != null) {
                             applyDividendYield(financial, naverConsensus);
                             enrichWithForwardMetrics(stockCode, financial, finalPriceInfo);
-                            financial.setInvestmentTags(generateInvestmentTags(financial, finalStockName));
+                            financial.setInvestmentTags(generateInvestmentTags(financial));
                         }
                         enrichData.put("financial", financial);
                         enrichData.put("naverConsensus", naverConsensus);
@@ -1490,9 +1490,10 @@ public class StockDetailService {
     }
 
     /**
-     * 핵심 투자 포인트 태그 생성
+     * 핵심 재무 꼬리표 — 화면에 있는 숫자를 다시 말할 뿐이다. 우리가 모르는 것(총주주환원율·밸류업 여부)은 붙이지 않는다(2026-12-29, §4c):
+     * '#TSR 9%+' 는 배당수익률 × 1.5 였고 '#밸류업 대장주' 는 이름에 지주·금융·은행·보험이 들어가면 무조건 붙었다.
      */
-    private List<String> generateInvestmentTags(FinancialInfo financial, String stockName) {
+    private List<String> generateInvestmentTags(FinancialInfo financial) {
         List<String> tags = new ArrayList<>();
 
         // 배당 관련
@@ -1511,20 +1512,6 @@ public class StockDetailService {
         // 수익성 관련
         if (financial.getRoe() != null && financial.getRoe().doubleValue() > 10) {
             tags.add("#ROE " + financial.getRoe().setScale(1, RoundingMode.HALF_UP) + "%");
-        }
-
-        // 밸류업 / TSR (총주주환원율) 추정
-        if (financial.getDividendYield() != null && financial.getDividendYield().doubleValue() > 2) {
-            double estimatedTsr = financial.getDividendYield().doubleValue() * 1.5; // 자사주 매입 포함 추정
-            if (estimatedTsr > 5) {
-                tags.add("#TSR " + String.format("%.0f", estimatedTsr) + "%+");
-            }
-        }
-
-        // 밸류업 프로그램 대상 (금융, 지주, 저PBR)
-        if (stockName != null && (stockName.contains("금융") || stockName.contains("지주")
-                || stockName.contains("은행") || stockName.contains("보험"))) {
-            tags.add("#밸류업 대장주");
         }
 
         // 성장성

@@ -144,7 +144,7 @@ public class StockDetailDto {
         private String buybackInfo;           // 자사주 매입/소각 정보
 
         // ========== 핵심 투자 포인트 태그 ==========
-        private java.util.List<String> investmentTags; // 예: ["#TSR 50%", "#밸류업 대장주"]
+        private java.util.List<String> investmentTags; // 예: ["#고배당 6.1%", "#저PBR 0.45배"]
     }
 
     /**

@@ -814,6 +814,18 @@ class StockDetailServiceTest {
         }
 
         @Test
+        @DisplayName("재현: 꼬리표에 '#TSR 9%+'(배당 6.1% × 1.5)와 '#밸류업 대장주'(이름에 지주·금융이 들어가면 무조건)가 붙던 것(2026-12-29)")
+        void tagsCarryOnlyMeasuredFacts() {
+            FinancialInfo f = FinancialInfo.builder().dividendYield(new BigDecimal("6.10")).pbr(new BigDecimal("0.45"))
+                    .roe(new BigDecimal("12.34")).build();
+
+            List<String> tags = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                    stockDetailService, "generateInvestmentTags", f);   // 하나금융지주의 값
+
+            assertThat(tags).containsExactly("#고배당 6.1%", "#저PBR 0.45배", "#ROE 12.3%");
+        }
+
+        @Test
         @DisplayName("재현: Peer 표가 손으로 적은 상수(PBR·PER·ROE·배당)로 시작하던 것 — KIS 가 못 주면 값 없음")
         void peerValuesAreLiveOnly() {
             when(kisService.getStockPrice(anyString())).thenReturn(null);   // KIS 실패
