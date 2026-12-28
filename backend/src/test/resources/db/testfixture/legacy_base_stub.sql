@@ -126,3 +126,16 @@ CREATE TABLE stock_financial_data (
     revenue_growth DECIMAL(10,2),
     peg DECIMAL(10,2)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;  -- 운영과 같게(V68 이 V55 표와 조인한다)
+
+-- V86: 다른 회사에 붙은 종목코드를 DART 회사코드로 되찾는다(V9 가 만든 표 — baseline 앞이라 여기 심는다).
+CREATE TABLE earnings_disclosure (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    corp_code VARCHAR(20),
+    corp_name VARCHAR(100) NOT NULL,
+    stock_code VARCHAR(20),
+    report_nm VARCHAR(500) NOT NULL,
+    rcept_no VARCHAR(20) NOT NULL,
+    rcept_dt VARCHAR(8) NOT NULL,
+    disclosure_type VARCHAR(30) NOT NULL,
+    UNIQUE KEY uk_rcept_no (rcept_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

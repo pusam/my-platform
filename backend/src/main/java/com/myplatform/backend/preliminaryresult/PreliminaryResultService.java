@@ -119,7 +119,9 @@ public class PreliminaryResultService {
         int asked = 0, unknownStock = 0, notYet = 0, failed = 0, failedInARow = 0, dated = 0;
         String stopped = null;
         for (EarningsDisclosure d : pending) {
-            String code = d.getStockCode() != null && !d.getStockCode().isBlank() ? d.getStockCode() : stockByCorp.get(d.getCorpCode());
+            // 공시에 적힌 종목코드는 뒷전 — 2026-11-05 까지 손으로 적은 표에서 온 값이라 25건이 다른 회사 것이었다(LG전자 → SK)
+            String written = d.getStockCode() == null || d.getStockCode().isBlank() ? null : d.getStockCode();
+            String code = stockByCorp.getOrDefault(d.getCorpCode(), written);
             if (code == null) {
                 unknownStock++;
                 continue;

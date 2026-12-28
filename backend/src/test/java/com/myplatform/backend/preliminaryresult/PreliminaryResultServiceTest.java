@@ -383,6 +383,7 @@ class PreliminaryResultServiceTest {
         EarningsDisclosure annual = filing("20260210800001", "매출액또는손익구조30%(대규모법인은15%)이상변동              ");
         EarningsDisclosure unknownYear = filing("20260211800001", "매출액또는손익구조30%(대규모법인은15%)이상변경              ");
         unknownYear.setStockCode("000001");
+        unknownYear.setCorpCode("99999999");   // 회사 표에 없는 회사 — 적힌 종목코드를 쓰고 결산월은 모른다
         listedYearAgo(filing("20260105800001", CONSOLIDATED), filing("20260108800001", CONSOLIDATED), annual, unknownYear);
         when(companies.findAll()).thenReturn(List.of(DartCompany.builder().stockCode("005930").corpCode("00126380").fiscalMonth("12").build()));
         answers("20260105800001", zip(period("2025-12-01", "2025-12-31") + results("억원", row("매출액", "당해실적", "400", "390", "3", "-", "380", "5", "-"))));
@@ -399,6 +400,28 @@ class PreliminaryResultServiceTest {
         assertThat(saved.get(1).getOperatingProfit()).as("금액은 남기지 않는다").isNull();
         assertThat(saved.get(2).getPeriodEnd()).isEqualTo(dec);
         verify(restTemplate, times(2)).getForObject(any(URI.class), eq(byte[].class));
+    }
+
+    /** 운영 12/28: 이런 공시가 25건 — LG전자 10건이 SK 에, 삼성에스디에스 11건이 삼성SDI 에, HMM 4건이 삼성전기에 붙어 있었다. */
+    @Test
+    @DisplayName("재현: 적힌 종목코드가 아니라 DART 회사코드로 회사를 찾는다 — SK 카드에 LG전자의 발표일(1/9)이 '1년 전'으로 뜰 뻔했다")
+    void theCompanyComesFromItsDartCode() {
+        when(companies.findAll()).thenReturn(List.of(DartCompany.builder().stockCode("034730").corpCode("00181712").fiscalMonth("12").build(),
+                DartCompany.builder().stockCode("066570").corpCode("00401731").fiscalMonth("12").build()));
+        EarningsDisclosure lg = filing("20260109800001", CONSOLIDATED);
+        lg.setCorpCode("00401731");
+        lg.setCorpName("LG전자");
+        lg.setStockCode("034730");
+        listedYearAgo(lg);
+        answers("20260109800001", zip(period("2025-10-01", "2025-12-31") + results("억원",
+                row("영업이익", "당해실적", "-1,094", "6,889", "-", "-", "1,354", "-", "-"))));
+
+        service().readNew();
+
+        assertThat(saved).singleElement().satisfies(r -> {
+            assertThat(r.getStatus()).isEqualTo(PreliminaryResult.PAST);
+            assertThat(r.getStockCode()).isEqualTo("066570");
+        });
     }
 
     @Test

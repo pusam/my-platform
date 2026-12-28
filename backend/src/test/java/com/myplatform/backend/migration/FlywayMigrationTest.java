@@ -89,6 +89,16 @@ class FlywayMigrationTest {
         seedStaleFinancialRowsForV68();
         seedTallyRowForV70();
         seedEstimateRowsForV73();
+        // V86 도 데이터 마이그레이션 — 잠정실적 표(V84)가 생긴 뒤에 심는다.
+        Flyway.configure()
+                .dataSource(MARIADB.getJdbcUrl(), MARIADB.getUsername(), MARIADB.getPassword())
+                .locations("classpath:db/migration")
+                .baselineOnMigrate(true)
+                .baselineVersion("14")
+                .target("85")
+                .load()
+                .migrate();
+        seedMisattributedDisclosuresForV86();
 
         // --- 검증 1: 마이그레이션이 예외 없이 성공하고 실제로 무언가 적용되었다 ---
         MigrateResult result = flyway.migrate();
@@ -319,6 +329,13 @@ class FlywayMigrationTest {
         // --- 검증 30 (V84·V85): 잠정실적 공시에서 읽은 분기 실적과 예고한 발표일 — 접수번호 하나에 한 행, 공시가 적지 않은 칸은 비워 둔다 ---
         validateEntityClassesAgainstSchema(com.myplatform.backend.preliminaryresult.PreliminaryResult.class);
 
+        // --- 검증 31 (V86): 다른 회사에 붙은 공시만 DART 회사코드로 되찾고, 틀린 회사로 읽어 둔 원문만 지운다(다음 회차가 다시 읽는다) ---
+        assertThat(scalarString("SELECT GROUP_CONCAT(CONCAT(rcept_no, '=', IFNULL(stock_code, 'null')) ORDER BY rcept_no) FROM earnings_disclosure"))
+                .as("V86 LG전자는 SK 에서 되찾고, SK 것·빈 코드·회사 표에 없는 회사는 그대로")
+                .isEqualTo("R1=066570,R2=034730,R3=null,R4=999990");
+        assertThat(scalarString("SELECT GROUP_CONCAT(CONCAT(rcept_no, '=', stock_code) ORDER BY rcept_no) FROM preliminary_result"))
+                .as("V86 틀린 회사로 읽은 행만 지운다").isEqualTo("R2=034730,R3=066570");
+
         // --- 검증 19 (V68): 끊긴 KIS 분기로 만든 값만 비운다 — 그날엔 최신이던 행·정상 종목·네이버 행은 그대로 ---
         assertThat(scalarLong("SELECT COUNT(*) FROM stock_financial_data WHERE stock_code = 'S00001' AND report_date = '2026-11-04' "
                 + "AND revenue IS NULL AND operating_profit IS NULL AND net_income IS NULL AND operating_margin IS NULL "
@@ -404,6 +421,24 @@ class FlywayMigrationTest {
         }
         assertThat(scalarLong("SELECT COUNT(*) FROM external_crosscheck_row WHERE run_id = 900001"))
                 .as("V76 실행을 지우면 종목 행도 지워진다(ON DELETE CASCADE)").isZero();
+    }
+
+    /** V86 검증용 — 회사코드는 LG전자인데 SK 로 적힌 공시(R1), 맞는 공시(R2), 코드가 빈 공시(R3), 회사 표에 없는 회사(R4). */
+    private void seedMisattributedDisclosuresForV86() throws Exception {
+        try (Connection conn = DriverManager.getConnection(
+                        MARIADB.getJdbcUrl(), MARIADB.getUsername(), MARIADB.getPassword());
+                Statement stmt = conn.createStatement()) {
+            stmt.execute("INSERT INTO dart_company (stock_code, corp_code, fiscal_month, collected_at) VALUES "
+                    + "('066570', '00401731', '12', NOW()), ('034730', '00181712', '12', NOW())");
+            stmt.execute("INSERT INTO earnings_disclosure (corp_code, corp_name, stock_code, report_nm, rcept_no, rcept_dt, disclosure_type) VALUES "
+                    + "('00401731', 'LG전자', '034730', '영업(잠정)실적', 'R1', '20260109', 'PRELIMINARY'), "
+                    + "('00181712', 'SK', '034730', '영업(잠정)실적', 'R2', '20260206', 'PRELIMINARY'), "
+                    + "('00401731', 'LG전자', NULL, '영업(잠정)실적', 'R3', '20260428', 'PRELIMINARY'), "
+                    + "('77777777', '모르는회사', '999990', '영업(잠정)실적', 'R4', '20260301', 'PRELIMINARY')");
+            stmt.execute("INSERT INTO preliminary_result (rcept_no, stock_code, announced_on, status, collected_at) VALUES "
+                    + "('R1', '034730', '2026-01-09', 'MISMATCH', NOW()), ('R2', '034730', '2026-02-06', 'OK', NOW()), "
+                    + "('R3', '066570', '2026-04-28', 'OK', NOW())");
+        }
     }
 
     /** V73 검증용 — 기준일이 아직 오지 않은 네이버 행(추정치)·기간이 끝난 네이버 행·KIS 일별 행. */
