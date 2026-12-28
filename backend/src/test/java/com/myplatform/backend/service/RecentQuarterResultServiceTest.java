@@ -94,18 +94,18 @@ class RecentQuarterResultServiceTest {
         assertThat(own.yearAgoNetIncomeEok()).isNull();
     }
 
-    /** 운영 12/28: 한화시스템 3분기 991.5억. 작년에 낸 3분기는 225.21억이지만 올해 보고서의 비교 칸은 1,175.2억이다(작년 숫자를 다시 적었다). */
+    /** 운영 12/28: 펄어비스 3분기 206.65억. 작년에 낸 3분기는 106.19억이지만 올해 보고서의 비교 칸은 227.13억이다(작년 숫자를 다시 적었다). */
     @Test
-    @DisplayName("재현: 회사가 작년 분기를 다시 적어 냈으면 그 값과 견준다 — '4.4배 늘었다'가 아니라 줄었다. 비교 칸이 없는 항목은 작년에 낸 값")
+    @DisplayName("재현: 회사가 작년 분기를 다시 적어 냈으면 그 값과 견준다 — '두 배로 늘었다'가 아니라 줄었다. 비교 칸이 없는 항목은 작년에 낸 값")
     void restatedYearAgoQuarterWins() {
-        StockQuarterlyFinancial latest = row("272210", SEP, "991.50", "700");
-        latest.setYearAgoOperatingProfit(new BigDecimal("1175.20"));
-        stored(row("272210", LocalDate.of(2025, 9, 30), "225.21", "300"), latest);
+        StockQuarterlyFinancial latest = row("263750", SEP, "206.65", "108.07");
+        latest.setYearAgoOperatingProfit(new BigDecimal("227.13"));
+        stored(row("263750", LocalDate.of(2025, 9, 30), "106.19", "289.95"), latest);
 
-        RecentQuarterResultService.Quarter own = service().of(List.of("272210")).byCode().get("272210");
+        RecentQuarterResultService.Quarter own = service().of(List.of("263750")).byCode().get("263750");
 
-        assertThat(own.yearAgoOperatingProfitEok()).isEqualByComparingTo("1175.20");
-        assertThat(own.yearAgoNetIncomeEok()).isEqualByComparingTo("300");
+        assertThat(own.yearAgoOperatingProfitEok()).isEqualByComparingTo("227.13");
+        assertThat(own.yearAgoNetIncomeEok()).isEqualByComparingTo("289.95");
     }
 
     /** 카프로(006380)는 작년 보고서에 영업손실 48.42억을 양수로 적었고, 올해 비교 칸은 −48.42억이다. 비교 칸이 거꾸로인 회사도 있다. */
@@ -308,17 +308,17 @@ class RecentQuarterResultServiceTest {
     }
 
     @Test
-    @DisplayName("작년 같은 분기 칸은 머리 줄이 견준 값이다 — 회사가 다시 적은 1,175억 옆에 옛 225억을 두면 '줄었다'는 말과 표가 어긋난다")
+    @DisplayName("작년 같은 분기 칸은 머리 줄이 견준 값이다 — 회사가 다시 적은 227억 옆에 옛 106억을 두면 '줄었다'는 말과 표가 어긋난다")
     void yearAgoRowIsTheValueTheHeadlineCompares() {
-        StockQuarterlyFinancial latest = row("272210", SEP, "991.50", "700");
-        latest.setYearAgoOperatingProfit(new BigDecimal("1175.20"));
-        stored(row("272210", LocalDate.of(2025, 9, 30), "225.21", "300"), row("272210", LocalDate.of(2026, 6, 30), "500", "400"), latest);
+        StockQuarterlyFinancial latest = row("263750", SEP, "206.65", "108.07");
+        latest.setYearAgoOperatingProfit(new BigDecimal("227.13"));
+        stored(row("263750", LocalDate.of(2025, 9, 30), "106.19", "300"), row("263750", LocalDate.of(2026, 6, 30), "500", "400"), latest);
 
-        RecentQuarterResultService.History h = service().historyOf("272210");
+        RecentQuarterResultService.History h = service().historyOf("263750");
 
         RecentQuarterResultService.QuarterRow yearAgo = h.rows().get(4);
         assertThat(yearAgo.periodEnd()).isEqualTo(LocalDate.of(2025, 9, 30));
-        assertThat(yearAgo.operatingProfitEok()).isEqualByComparingTo("1175.20");
+        assertThat(yearAgo.operatingProfitEok()).isEqualByComparingTo("227.13");
         assertThat(yearAgo.netIncomeEok()).isEqualByComparingTo("300");
         assertThat(yearAgo.revenueEok()).as("다시 적지 않은 칸은 작년에 낸 값").isEqualByComparingTo("1000");
     }

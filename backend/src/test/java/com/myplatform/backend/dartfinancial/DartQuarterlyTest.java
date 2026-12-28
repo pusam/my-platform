@@ -432,13 +432,13 @@ class DartQuarterlyTest {
         Map<String, YearAgo> out = DartQuarterly.yearAgoQuarters(List.of(
                 prior(2026, ReportCode.Q1, "CFS", "100", "30", "20", null, null),
                 prior(2026, ReportCode.H1, "CFS", "220", "70", "50", "41", "29"),
-                prior(2026, ReportCode.Q3, "CFS", "360", "120", "90", "1175.20", "44"),
+                prior(2026, ReportCode.Q3, "CFS", "360", "120", "90", "61", "44"),
                 prior(2026, ReportCode.FY, "CFS", "500", "150", "100", null, null)));
 
         assertThat(out).containsOnlyKeys("202603", "202606", "202609", "202612");
         assertThat(out.get("202603").operatingProfit()).isEqualByComparingTo("30");
         assertThat(out.get("202606").operatingProfit()).as("70 − 30 = 40 이 아니라 그 보고서가 적은 3개월").isEqualByComparingTo("41");
-        assertThat(out.get("202609").operatingProfit()).isEqualByComparingTo("1175.20");
+        assertThat(out.get("202609").operatingProfit()).as("120 − 70 = 50 이 아니라").isEqualByComparingTo("61");
         assertThat(out.get("202609").netIncome()).isEqualByComparingTo("44");
         assertThat(out.get("202612").operatingProfit()).isEqualByComparingTo("30");
         assertThat(out.get("202612").netIncome()).isEqualByComparingTo("10");
