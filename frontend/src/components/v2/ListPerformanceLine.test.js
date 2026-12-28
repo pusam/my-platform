@@ -30,7 +30,7 @@ describe('ListPerformanceLine', () => {
     expect(t).toContain('10/13~11/25에 나온 목록 26개')
     expect(t).toContain('다음 거래일 종가')
     expect(t).toContain('따로 시험한 것은 2번뿐')
-    expect(t).toContain('왕복 약 0.23%')
+    expect(t).toContain('사고파는 비용(왕복 약 0.23%)과 배당은 넣지 않았습니다')   // 저평가 목록은 배당이 큰 종목이 많아 그만큼 낮게 나온다
     expect(t).toContain('참고만 하세요. 위험 공시 감점은 넣지 못했습니다')   // 문장 사이 빈칸이 사라져 '하세요.위험' 으로 붙었다
   })
 

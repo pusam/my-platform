@@ -213,15 +213,27 @@ export function multipleOrDash(v, digits = 1) {
 /**
  * 💎저평가 카드의 'PER 1.3배 · PBR 0.18배'(2026-11-10). 상위 10 이 전부 만점이라 순서는 PER → PBR 로 정해지는데(VALUE_LIST_BASIS)
  * 카드엔 그 값이 없어 왜 1위인지 알 수 없었다. 둘 다 모르면 null — 줄을 만들지 않는다.
+ * dividend(선택) = 서버가 아침에 받아 둔 배당수익률 { basisDate, yieldPct }(2026-12-28, 표시 전용). 배당이 없거나 모르는 종목은 말하지 않는다.
  */
-export function valueMultiplesLine(rec) {
+export function valueMultiplesLine(rec, dividend) {
   const per = multipleOrDash(rec?.valuePer, 1)
   const pbr = multipleOrDash(rec?.valuePbr, 2)
   // 시가총액(2026-11-19) — 작은 회사인지 큰 회사인지 카드에서 보이게. 모르면 붙이지 않는다.
   const cap = eokLabel(rec?.valueMarketCapEok)
-  const capPart = cap === '-' ? null : `시총 ${cap}`
-  if (per === '-' && pbr === '-') return capPart
-  return `PER ${per} · PBR ${pbr}` + (capPart ? ` · ${capPart}` : '')
+  const yieldPct = Number(dividend?.yieldPct?.[rec?.stockCode])
+  const parts = [
+    per === '-' && pbr === '-' ? null : `PER ${per} · PBR ${pbr}`,
+    yieldPct > 0 ? `배당 ${yieldPct.toFixed(1)}%` : null,
+    cap === '-' ? null : `시총 ${cap}`
+  ].filter(Boolean)
+  return parts.length ? parts.join(' · ') : null
+}
+
+/** 목록 아래 한 줄 — 배당수익률이 무엇을 무엇으로 나눈 값인지. 보이는 배당이 하나도 없으면 빈 문자열. */
+export function valueDividendNote(dividend) {
+  const iso = dividend?.basisDate
+  if (typeof iso !== 'string' || !Object.keys(dividend.yieldPct || {}).length) return ''
+  return `배당은 최근 1년 배당 ÷ ${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))} 종가(네이버 증권)`
 }
 
 /** 하루 평균 거래대금(억 원) → '3,300만원'·'4.96억'·'12.3억'·'909억'(2026-12-28). 작은 값이 '0억'으로 뭉개지지 않게 — 모르면 '-'. */

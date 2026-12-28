@@ -73,7 +73,7 @@ describe('발굴 탭 💎저평가 목록', () => {
 
   it('재현(11/10): 상위가 전부 만점이라 순서는 PER → PBR 인데 카드엔 그 값이 없었다 — 카드가 PER·PBR 을 보인다', () => {
     const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8')
-    expect(src).toContain('{{ valueMultiplesLine(rec) }}')
+    expect(src).toContain('{{ valueMultiplesLine(rec, valueDividend) }}')
     expect(Comp.methods.valueMultiplesLine({ valuePer: 1.3, valuePbr: 0.18 })).toBe('PER 1.3배 · PBR 0.18배')
     // 하나만 모르면 '-', 둘 다 모르면 줄을 만들지 않는다(0 은 결측 — §4c)
     expect(Comp.methods.valueMultiplesLine({ valuePer: null, valuePbr: 0.5 })).toBe('PER - · PBR 0.50배')
@@ -320,6 +320,45 @@ describe('💎저평가 하루 거래대금 · 거래되는 종목만', () => {
 
 /** 👑주도주 목록은 발굴 탭 목록 줄에서 연다(2026-11-19) — 스스로 읽는 컴포넌트라 허브가 따로 부르지 않는다. */
 /** 💎저평가 — '이 목록대로 샀다면'(2026-12-28). 보기(크기)마다 따로 잰 성적이라, 보기를 바꾸면 이전 보기의 성적부터 지운다. */
+describe('💎저평가 카드의 배당수익률(2026-12-28)', () => {
+  const DIVIDEND = { basisDate: '2026-12-24', yieldPct: { '003800': 7.33, '000270': 6.1 } }
+
+  it('재현: 싸게 사서 오래 갖는 목록인데 카드가 배당을 말하지 않았다 — PER·PBR 옆에 적는다', () => {
+    expect(Comp.methods.valueMultiplesLine({ stockCode: '003800', valuePer: 6.7, valuePbr: 0.45, valueMarketCapEok: 3482 }, DIVIDEND))
+      .toBe('PER 6.7배 · PBR 0.45배 · 배당 7.3% · 시총 3,482억')
+    expect(Comp.methods.valueMultiplesLine({ stockCode: '003800', valuePer: null, valuePbr: null, valueMarketCapEok: 3482 }, DIVIDEND))
+      .toBe('배당 7.3% · 시총 3,482억')
+    const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8')
+    expect(src).toContain('{{ valueMultiplesLine(rec, valueDividend) }}')
+  })
+
+  it('배당이 없거나 모르는 종목·받지 못한 날은 말하지 않는다 — 0% 로 보이지 않는다', () => {
+    const rec = { stockCode: '225590', valuePer: 1.6, valuePbr: 0.19 }
+    for (const dividend of [DIVIDEND, { basisDate: '2026-12-24', yieldPct: { 225590: 0 } }, { basisDate: '2026-12-24', yieldPct: { 225590: null } }, null, undefined, {}]) {
+      expect(Comp.methods.valueMultiplesLine(rec, dividend)).toBe('PER 1.6배 · PBR 0.19배')
+    }
+  })
+
+  it('목록 아래에 무엇을 무엇으로 나눈 값인지 적는다 — 보이는 배당이 없으면 적지 않는다', () => {
+    const foot = (valueDividend) => Comp.computed.valueListFoot.call(
+      { valueTraded: { floor: 5, basisDate: '2026-12-24', depth: null }, valueTradableOnly: false, valueNetBuy: null, valueDividend })
+    expect(foot(DIVIDEND)).toContain('배당은 최근 1년 배당 ÷ 12/24 종가(네이버 증권)')
+    expect(foot({ basisDate: '2026-12-24', yieldPct: {} })).not.toContain('배당은')
+    expect(foot(null)).not.toContain('배당은')
+  })
+
+  it('응답의 배당을 담고, 보기를 바꾸면 새 응답이 올 때까지 비운다', async () => {
+    recommendationAPI.getValueTop10.mockResolvedValueOnce({ data: { dataAvailable: true, data: [{ stockCode: '003800' }], dividend: DIVIDEND } })
+    const ctx = { valueTopLoading: false, valueTop10: [], valueDividend: null }
+    await Comp.methods.refreshValueTop10.call(ctx)
+    expect(ctx.valueDividend).toEqual(DIVIDEND)
+
+    ctx.refreshValueTop10 = vi.fn()
+    Comp.methods.reloadValueList.call(ctx)
+    expect(ctx.valueDividend).toBeNull()
+  })
+})
+
 describe('💎저평가 카드의 외국인+기관 순매수', () => {
   const NET = { available: true, windowDays: 20, from: '2026-11-27', through: '2026-12-24',
     byCode: { 105630: { sumEok: 0.33, days: 20 }, 225590: { sumEok: -12.4, days: 11 }, '000660': { sumEok: 0, days: 20 } } }

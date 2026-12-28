@@ -216,7 +216,7 @@
               <div class="rec-info">
                 <span class="rec-name">{{ rec.stockName }}</span>
                 <!-- 순서를 정한 PER·PBR(2026-11-10) — 상위가 전부 만점이라 순서는 이 값으로 정해진다 -->
-                <span v-if="valueMultiplesLine(rec)" class="rec-multiples">{{ valueMultiplesLine(rec) }}</span>
+                <span v-if="valueMultiplesLine(rec, valueDividend)" class="rec-multiples">{{ valueMultiplesLine(rec, valueDividend) }}</span>
                 <!-- 하루 평균 거래대금(2026-12-28) — 하한(5억)이 안 되면 경고색. 폰에서도 보인다 -->
                 <span v-if="valueTradedLine(rec, valueTraded)" class="rec-multiples"
                       :class="{ 'rec-traded-thin': valueTradedLine(rec, valueTraded).thin }">{{ valueTradedLine(rec, valueTraded).text }}</span>
@@ -683,7 +683,7 @@ import {
 import { botSummarySignal, investorReason, withUnifiedChange, signalCodes } from '../utils/phaseSignals'
 import {
   topNetSum, supplyBasisLabel, supplyTotalNote, consecutiveThroughLabel, VALUE_LIST_BASIS, VALUE_LIST_RULES, valueMultiplesLine,
-  VALUE_SIZE_CHOICES, normalizeValueSize, valueTradedLine, valueNetLine, valueNetNote,
+  VALUE_SIZE_CHOICES, normalizeValueSize, valueTradedLine, valueNetLine, valueNetNote, valueDividendNote,
   isThinTraded, signClass, signedPercentOrDash
 } from '../utils/marketDataLabels'
 
@@ -802,6 +802,8 @@ export default {
       valueTraded: { floor: null, basisDate: null, depth: null },
       // 카드의 외국인+기관 20거래일 순매수(2026-12-28) — 서버가 수급 확정치에서 더한 값, 표시 전용
       valueNetBuy: null,
+      // 배당수익률(2026-12-28, 표시 전용) — { basisDate, yieldPct: { 종목코드: % } }. 서버가 아직 받지 못했으면 null
+      valueDividend: null,
       // 고른 보기의 지난 성적 — '이 목록대로 샀다면'(2026-12-28). 아직 재지 않았으면 null
       valuePerformance: null,
       valueTradablePerformance: null,
@@ -1046,14 +1048,13 @@ export default {
     // 목록 아래 한 문단 — 순서 규칙과 '하루 거래'의 정의, 거래되는 종목만 볼 때는 어디까지 확인했는지.
     valueListFoot() {
       const { floor, basisDate, depth } = this.valueTraded
-      const net = valueNetNote(this.valueNetBuy)
-      const netPart = net ? ` · ${net}` : ''
-      if (!basisDate) return VALUE_LIST_RULES + netPart
+      const extra = [valueNetNote(this.valueNetBuy), valueDividendNote(this.valueDividend)].filter(Boolean).map(t => ` · ${t}`).join('')
+      if (!basisDate) return VALUE_LIST_RULES + extra
       const day = `${Number(String(basisDate).slice(5, 7))}/${Number(String(basisDate).slice(8, 10))}`
       const only = this.valueTradableOnly && floor != null
         ? ` · ${floor}억 원 이상인 종목만 보는 중` + (depth ? `(순위 ${depth}위까지 확인)` : '') + ' — 점수와 순서는 그대로입니다'
         : ''
-      return `${VALUE_LIST_RULES} · 하루 거래는 20거래일 평균 거래대금(KRX, ${day}까지)${netPart}${only}`
+      return `${VALUE_LIST_RULES} · 하루 거래는 20거래일 평균 거래대금(KRX, ${day}까지)${extra}${only}`
     },
     // '거래되는 종목만'을 골랐는데 목록이 빈 이유 — 아직 못 쟀는지, 그런 종목이 없는지 가른다(§4c).
     valueTradableEmpty() {
@@ -1454,6 +1455,7 @@ export default {
         this.valuePerformance = body?.performance ?? null
         this.valueTradablePerformance = body?.tradablePerformance ?? null
         this.valueNetBuy = body?.netBuy ?? null
+        this.valueDividend = body?.dividend ?? null
       } catch {
         if (seq !== this._valueReqSeq) return
         // 갱신 실패 시 기존 값 유지 — 보여 줄 값이 없을 때만 '불러오지 못했습니다'
@@ -1483,6 +1485,7 @@ export default {
       this.valuePerformance = null
       this.valueTradablePerformance = null
       this.valueNetBuy = null
+      this.valueDividend = null
       this.refreshValueTop10()
     },
     // 성장주 TOP 10 — 저평가와 별도 트랙. 분기 데이터라 첫 진입 + 30분 캐시.

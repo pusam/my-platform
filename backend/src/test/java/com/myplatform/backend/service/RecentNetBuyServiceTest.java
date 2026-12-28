@@ -98,7 +98,7 @@ class RecentNetBuyServiceTest {
                 List.of(RecommendationService.RecommendationDto.builder().stockCode("105630").build(),
                         RecommendationService.RecommendationDto.builder().stockCode("225590").build()), "10:00 기준", true, Map.of()));
         RecommendationController controller = new RecommendationController(recommendations, mock(JudgmentBoardService.class),
-                mock(ValueListPerformanceService.class), service());
+                mock(ValueListPerformanceService.class), service(), mock(ValueDividendService.class));
 
         Map<?, ?> body = (Map<?, ?>) controller.getValueTop10(0, false).getBody();
 

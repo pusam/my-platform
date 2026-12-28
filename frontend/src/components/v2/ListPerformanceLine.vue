@@ -33,7 +33,7 @@
     <p>
       {{ period }}에 나온 목록{{ headline.startDays > 1 ? ` ${headline.startDays}개를` : '을' }} 다음 거래일 종가에 똑같이 나눠 샀다고 친 평균입니다.
       기간이 서로 겹쳐 {{ headline.holdingDays }}거래일씩 따로 시험한 것은 {{ headline.separateTests }}번뿐이고,
-      사고파는 비용(왕복 약 0.23%)은 빼지 않았습니다 — 참고만 하세요.{{ note ? ` ${note}` : '' }}
+      사고파는 비용(왕복 약 0.23%)과 배당은 넣지 않았습니다 — 참고만 하세요.{{ note ? ` ${note}` : '' }}
     </p>
   </details>
   <p v-else-if="waiting || unmeasured" class="list-perf-none">{{ waiting || unmeasured }}</p>

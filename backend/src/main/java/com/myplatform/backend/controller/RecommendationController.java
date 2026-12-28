@@ -2,6 +2,7 @@ package com.myplatform.backend.controller;
 
 import com.myplatform.backend.service.JudgmentBoardService;
 import com.myplatform.backend.service.RecentNetBuyService;
+import com.myplatform.backend.service.ValueDividendService;
 import com.myplatform.backend.service.RecommendationService;
 import com.myplatform.backend.service.ValueListPerformanceService;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +20,7 @@ public class RecommendationController {
     private final JudgmentBoardService judgmentBoardService;
     private final ValueListPerformanceService valueListPerformanceService;
     private final RecentNetBuyService recentNetBuyService;
+    private final ValueDividendService valueDividendService;
 
     @GetMapping("/top5")
     public ResponseEntity<?> getTop5() {
@@ -81,6 +83,9 @@ public class RecommendationController {
         body.put("performance", valueListPerformanceService.of(minCapEok, tradable));
         body.put("tradablePerformance", tradable ? null : valueListPerformanceService.of(minCapEok, true));
         body.put("netBuy", netBuyOf(response));
+        // 카드의 배당수익률(2026-12-28) — 표시 전용. 아침에 받아 둔 값만 읽는다(이 요청이 바깥 사이트를 기다리지 않는다). 아직 받지 못했으면 null
+        body.put("dividend", valueDividendService.of(response.getItems().stream()
+                .map(RecommendationService.RecommendationDto::getStockCode).toList()));
         return ResponseEntity.ok(body);
     }
 
