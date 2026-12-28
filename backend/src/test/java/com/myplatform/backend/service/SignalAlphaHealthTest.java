@@ -177,6 +177,47 @@ class SignalAlphaHealthTest {
         verify(telegram, times(3)).sendRisk(anyString());
     }
 
+    /** 재현(리뷰): 이레 간격을 메모리로만 기억해, 저녁에 배포해 재시작하면 같은 경보가 그날 19:30 에 또 나갔다. */
+    @Test
+    @DisplayName("재시작해도 이레 간격을 지킨다 — 회복하면 기억을 지운다")
+    void repeatIntervalSurvivesRestart() {
+        List<SignalOutcome> bad = List.of(strongBuy("005930", "0", "-2.00", 5), strongBuy("000660", "0", "-1.00", 6),
+                strongBuy("035420", "0", "-3.00", 7));
+        List<SignalOutcome> good = List.of(strongBuy("005930", "0", "2.00", 5), strongBuy("000660", "0", "1.00", 6),
+                strongBuy("035420", "0", "3.00", 7));
+        java.util.Map<String, Object> redis = new java.util.HashMap<>();
+        LocalDate d = LocalDate.of(2026, 12, 28);
+        when(repo.findD3OkSince(any(), anyString())).thenReturn(bad);
+
+        restarted(redis).checkStrongBuyAlphaHealth(d);
+        restarted(redis).checkStrongBuyAlphaHealth(d.plusDays(1));
+        restarted(redis).checkStrongBuyAlphaHealth(d.plusDays(6));
+        verify(telegram, times(1)).sendRisk(anyString());
+        restarted(redis).checkStrongBuyAlphaHealth(d.plusDays(7));
+        verify(telegram, times(2)).sendRisk(anyString());
+        when(repo.findD3OkSince(any(), anyString())).thenReturn(good);
+        restarted(redis).checkStrongBuyAlphaHealth(d.plusDays(8));
+        when(repo.findD3OkSince(any(), anyString())).thenReturn(bad);
+        restarted(redis).checkStrongBuyAlphaHealth(d.plusDays(9));
+        verify(telegram, times(3)).sendRisk(anyString());
+    }
+
+    /** 새로 뜬 서버 — 메모리는 비어 있고 Redis 만 이어진다. */
+    private SignalOutcomeService restarted(java.util.Map<String, Object> redis) {
+        SignalOutcomeService s = new SignalOutcomeService(repo, mock(StockPriceService.class), mock(StockCatalystRepository.class),
+                provider(), provider(), provider(), provider(), provider(), provider(),
+                providerOf(telegram), provider(), provider(), provider(), provider(), providerOf(boundary));
+        RedisCacheService cache = mock(RedisCacheService.class);
+        org.mockito.Mockito.doAnswer(i -> redis.put(i.getArgument(0) + ":" + i.getArgument(1), i.getArgument(2)))
+                .when(cache).put(anyString(), anyString(), any(), any());
+        org.mockito.Mockito.doAnswer(i -> redis.remove(i.getArgument(0) + ":" + i.getArgument(1)))
+                .when(cache).evict(anyString(), anyString());
+        org.mockito.Mockito.doAnswer(i -> redis.get(i.getArgument(0) + ":" + i.getArgument(1)))
+                .when(cache).get(anyString(), anyString(), org.mockito.ArgumentMatchers.<Class<Object>>any());
+        org.springframework.test.util.ReflectionTestUtils.setField(s, "redisCacheService", cache);
+        return s;
+    }
+
     private static String md(LocalDate d) {
         return d.format(java.time.format.DateTimeFormatter.ofPattern("MM/dd"));
     }

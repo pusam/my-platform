@@ -76,6 +76,9 @@ public class SignalOutcomeService {
     // 현재 산식 표본 시작일(단일 출처, 2026-10-01) — 미주입(단위테스트)이면 미정.
     private final org.springframework.beans.factory.ObjectProvider<SignalSampleBoundary> sampleBoundaryProvider;
     private volatile LocalDate lastAlphaAlertDate = null;
+    /** 위 날짜를 재시작 뒤에도 이어 준다(2026-12-28) — 없거나 장애면 메모리만 쓰던 종전 동작. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RedisCacheService redisCacheService;
 
     /** 현재 산식 표본 경계 — 빈 미가용이면 미정(UNSET). 화면·관제실이 같은 값을 쓴다. */
     public SignalSampleBoundary.Boundary sampleBoundary() {
@@ -523,10 +526,11 @@ public class SignalOutcomeService {
             BigDecimal avgAlpha = com.myplatform.backend.controlroom.TrustGateRules.meanOf(
                     rows.stream().map(SignalOutcome::getD3Alpha).collect(Collectors.toList()));
             if (avgAlpha.signum() >= 0) {
-                lastAlphaAlertDate = null;   // 회복 — 다시 나빠지면 바로 알린다
+                forgetAlphaAlert();   // 회복 — 다시 나빠지면 바로 알린다
                 return;
             }
-            if (lastAlphaAlertDate != null && today.isBefore(lastAlphaAlertDate.plusDays(ALPHA_HEALTH_REPEAT_DAYS))) return;
+            LocalDate last = lastAlphaAlert();
+            if (last != null && today.isBefore(last.plusDays(ALPHA_HEALTH_REPEAT_DAYS))) return;
 
             java.time.format.DateTimeFormatter md = java.time.format.DateTimeFormatter.ofPattern("MM/dd");
             String scaled = avgAlpha.setScale(2, RoundingMode.HALF_UP).toPlainString();
@@ -548,11 +552,35 @@ public class SignalOutcomeService {
                     ScheduledJobRun.markFailed("강력 매수 성적 알림", e);
                 }
             }
-            lastAlphaAlertDate = today;
+            rememberAlphaAlert(today);
         } catch (Exception e) {
             log.debug("[SignalOutcome] STRONG_BUY 헬스 체크 실패: {}", e.getMessage());
             ScheduledJobRun.markFailed("강력 매수 성적 점검", e);
         }
+    }
+
+    // 마지막으로 알린 날 — 메모리만 쓰면 재시작(저녁 배포)마다 이레 간격이 풀려 같은 경보가 되풀이된다(2026-12-28). Redis 로 잇는다.
+    private static final String ALPHA_ALERT_CACHE = "signal-health";
+    private static final String ALPHA_ALERT_KEY = "strong-buy-alpha-alerted";
+
+    private LocalDate lastAlphaAlert() {
+        if (lastAlphaAlertDate == null && redisCacheService != null) {
+            String stored = redisCacheService.get(ALPHA_ALERT_CACHE, ALPHA_ALERT_KEY, String.class);
+            if (stored != null) lastAlphaAlertDate = LocalDate.parse(stored);
+        }
+        return lastAlphaAlertDate;
+    }
+
+    private void rememberAlphaAlert(LocalDate day) {
+        lastAlphaAlertDate = day;
+        if (redisCacheService != null) {
+            redisCacheService.put(ALPHA_ALERT_CACHE, ALPHA_ALERT_KEY, day.toString(), java.time.Duration.ofDays(ALPHA_HEALTH_REPEAT_DAYS + 1L));
+        }
+    }
+
+    private void forgetAlphaAlert() {
+        lastAlphaAlertDate = null;
+        if (redisCacheService != null) redisCacheService.evict(ALPHA_ALERT_CACHE, ALPHA_ALERT_KEY);
     }
 
     /** 시그널별 적중률 통계 — 최근 days 일 기준. */
