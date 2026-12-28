@@ -3,6 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
 import { TokenManager, UserManager } from './utils/auth'
 import { consumeInjectedAuthToken } from './utils/nativeBridge'
+import { installAppUpdate } from './utils/appUpdate'
 
 // 초기 로딩에 필요한 페이지만 정적 import
 import Login from './views/Login.vue'
@@ -344,6 +345,9 @@ app.config.errorHandler = (err, instance, info) => {
 router.onError((err) => {
   console.error('[Router Error]', err)
 })
+
+// 배포한 새 버전을 열려 있는 화면이 따라가게 한다 — 옛 화면이 새로고침할 때까지 남던 문제(2026-12-28)
+installAppUpdate(router)
 
 app.use(router)
 app.mount('#app')

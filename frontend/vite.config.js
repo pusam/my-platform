@@ -43,6 +43,7 @@ export default defineConfig(({ mode }) => ({
         navigateFallbackDenylist: [/^\/api/],
         // 신규 배포 즉시 적용 — 사용자가 stale index.html + new bundle 미스매치로 깨지지 않게.
         // 기존 SW 가 controlling 상태로 클라이언트 점유하던 시간 제거.
+        // 넘겨받은 뒤 열려 있는 화면을 새로 읽는 일은 src/utils/appUpdate.js 가 한다(2026-12-28).
         skipWaiting: true,
         clientsClaim: true,
         // 배포 후 1주일 지난 캐시는 자동 정리 — 디스크 누적 방지
