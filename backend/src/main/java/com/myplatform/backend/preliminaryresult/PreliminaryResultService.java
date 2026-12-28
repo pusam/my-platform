@@ -41,6 +41,7 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * 정기보고서보다 먼저 나온 거래소 실적 공시에서 분기 실적을 읽어 둔다(V84, 2026-12-29) — <b>표시 전용</b>, §ia.9.
@@ -53,6 +54,8 @@ import java.util.stream.Collectors;
  *   <li>'매출액또는손익구조 30% 이상 변동' — 한 해 값이라 3분기 누적을 빼 4분기를 만든다({@link DartQuarterly#fourthQuarterOf}). 2월 중순에
  *       몰리고 작은 회사 대부분이 이것만 낸다(같은 석 달 약 2,190곳).</li>
  *   <li>'결산실적공시예고' — 숫자가 아니라 <b>언제 내겠다</b>는 날짜(V85). 한 분기에 약 170곳, 며칠~몇 주 앞서 낸다.</li>
+ *   <li>1년 전 같은 철의 위 두 공시 — <b>언제 나왔나</b>만 본다({@link PreliminaryResult#PAST}). 삼성전자·SK하이닉스·현대차처럼 예고를 내지 않는
+ *       회사의 다음 실적이 언제쯤인지 말하려는 것이다. 한 해 실적은 어느 해 것인지 접수일로 알아 원문을 받지 않는다.</li>
  *   <li>원문은 DART 공식 API({@code document.xml})로만 받는다 — 공시 뷰어 화면은 robots.txt 가 막는다.</li>
  *   <li>한 건을 한 번만 읽는다. 못 받은 것은 적지 않고 다음 회차가 다시 묻는다. 회차당 {@link #MAX_PER_RUN}건 — 밀린 것은 다음 회차가 잇는다.</li>
  *   <li>공시가 적은 지난 값(직전 분기·작년 같은 분기, 한 해 실적은 작년 매출)이 <b>우리가 가진 보고서 값과 맞을 때만</b> 쓴다({@link #agrees}) — 단위·연결 여부·칸을
@@ -67,6 +70,8 @@ public class PreliminaryResultService {
     private static final String DOCUMENT_URL = "https://opendart.fss.or.kr/api/document.xml";
     /** 한 분기치 — 처음 도는 날 지난 분기 공시까지 읽어 보고서 값과 견줄 수 있다. */
     static final int LOOKBACK_DAYS = 100;
+    /** 1년 전 공시는 이만큼 앞서부터 본다 — 올해는 며칠 이르거나 늦게 낼 수 있다. 뒤로는 {@link #LOOKBACK_DAYS}(한 분기치). */
+    static final int YEAR_AGO_LEAD_DAYS = 14;
     static final int MAX_PER_RUN = 400;
     /** 갓 접수된 공시는 원본 파일이 늦게 올라올 수 있다 — 이만큼 지난 뒤의 '파일 없음'만 믿는다. */
     static final int NO_FILE_GRACE_DAYS = 3;
@@ -74,6 +79,8 @@ public class PreliminaryResultService {
     static final int FAILURE_TRIP = 10;
     /** 읽지 못한 서식을 회차당 몇 건까지 로그로 남기나 — 원문을 보고 고치기 위한 것(공개된 공시다). */
     private static final int UNREADABLE_SAMPLES = 3;
+    /** 이익이 알려진 공시 — '언제'만 볼 땐 우리가 그 숫자를 쓸 수 있었는지 따지지 않는다. */
+    private static final Set<String> RESULT_DAY = Set.of(PreliminaryResult.PAST, PreliminaryResult.OK, PreliminaryResult.MISMATCH, PreliminaryResult.OTHER_BASIS);
     private static final Pattern STATUS = Pattern.compile("<status>\\s*(\\d{3})\\s*</status>");
 
     private final PreliminaryResultRepository repository;
@@ -94,16 +101,22 @@ public class PreliminaryResultService {
     public void readNew() {
         if (dartApiKey == null || dartApiKey.isBlank()) return;   // 목록 수집이 이미 '키가 없다'고 알린다
         LocalDate since = LocalDate.now(clock).minusDays(LOOKBACK_DAYS);
-        Set<String> done = repository.findRceptNosSince(since);
-        List<EarningsDisclosure> pending = disclosures.findPreliminaryResultsSince(since.format(DateTimeFormatter.BASIC_ISO_DATE))
-                .stream().filter(d -> !done.contains(d.getRceptNo())).toList();
+        LocalDate yearAgo = LocalDate.now(clock).minusYears(1);
+        LocalDate yearAgoFrom = yearAgo.minusDays(YEAR_AGO_LEAD_DAYS);
+        Set<String> done = repository.findRceptNosSince(yearAgoFrom);
+        // 새 공시가 먼저다 — 1년 전 것은 남는 몫으로
+        List<EarningsDisclosure> pending = Stream.concat(
+                        disclosures.findPreliminaryResultsSince(since.format(DateTimeFormatter.BASIC_ISO_DATE)).stream(),
+                        disclosures.findFirstResultsBetween(yearAgoFrom.format(DateTimeFormatter.BASIC_ISO_DATE),
+                                yearAgo.plusDays(LOOKBACK_DAYS).format(DateTimeFormatter.BASIC_ISO_DATE)).stream())
+                .filter(d -> !done.contains(d.getRceptNo())).toList();
         if (pending.isEmpty()) return;
 
         List<DartCompany> known = companies.findAll();
         Map<String, String> stockByCorp = known.stream().collect(Collectors.toMap(DartCompany::getCorpCode, DartCompany::getStockCode, (a, b) -> a));
         Map<String, DartCompany> byStock = known.stream().collect(Collectors.toMap(DartCompany::getStockCode, c -> c, (a, b) -> a));
         Map<String, Integer> tally = new TreeMap<>();
-        int asked = 0, unknownStock = 0, notYet = 0, failed = 0, failedInARow = 0;
+        int asked = 0, unknownStock = 0, notYet = 0, failed = 0, failedInARow = 0, dated = 0;
         String stopped = null;
         for (EarningsDisclosure d : pending) {
             String code = d.getStockCode() != null && !d.getStockCode().isBlank() ? d.getStockCode() : stockByCorp.get(d.getCorpCode());
@@ -111,7 +124,12 @@ public class PreliminaryResultService {
                 unknownStock++;
                 continue;
             }
-            if (asked >= MAX_PER_RUN) break;
+            if (isPast(d) && isAnnual(d)) {
+                savePastAnnual(d, code, byStock.get(code));
+                dated++;
+                continue;
+            }
+            if (asked >= MAX_PER_RUN) continue;   // 원문이 필요 없는 1년 전 한 해 실적은 뒤에 더 있을 수 있다
             asked++;
             try {
                 Fetched f = fetch(d.getRceptNo());
@@ -134,8 +152,10 @@ public class PreliminaryResultService {
                 break;
             }
         }
-        log.info("[잠정실적] 새 공시 {}건 가운데 {}건을 읽었다 — {} · 못 받음 {} · 파일이 아직 없음 {}(둘 다 다음 회차에 다시) · 종목을 모름 {}{}", pending.size(),
-                asked, tally, failed, notYet, unknownStock, pending.size() - unknownStock > asked ? " · 남은 " + (pending.size() - unknownStock - asked) + "건은 다음 회차" : "");
+        int left = pending.size() - unknownStock - dated - asked;
+        log.info("[잠정실적] 새 공시 {}건 가운데 {}건을 읽었다 — {} · 못 받음 {} · 파일이 아직 없음 {}(둘 다 다음 회차에 다시) · 종목을 모름 {}{}{}", pending.size(),
+                asked, tally, failed, notYet, unknownStock, dated > 0 ? " · 1년 전 한 해 실적은 나온 날만 " + dated : "",
+                left > 0 ? " · 남은 " + left + "건은 다음 회차" : "");
         if (stopped != null) {
             log.warn("[잠정실적] 원문 받기를 그만뒀다 — {}. 읽지 못한 공시는 다음 회차가 다시 묻는다", stopped);
             ScheduledJobRun.markFailed("잠정실적 원문 — " + stopped);
@@ -160,6 +180,7 @@ public class PreliminaryResultService {
 
     private PreliminaryResult save(String html, EarningsDisclosure d, String code, DartCompany company) {
         PreliminaryResult row = html == null ? row(d, code, PreliminaryResult.NO_FILE).build()
+                : isPast(d) ? readPast(d, code, html)
                 : isNotice(d) ? readNotice(d, code, html)
                 : isAnnual(d) ? readAnnual(d, code, company, html) : read(d, code, html);
         repository.save(row);
@@ -207,7 +228,9 @@ public class PreliminaryResultService {
         FourthQuarter q = a.consolidated() == null ? null : DartQuarterly.fourthQuarterOf(filed, fiscalMonth, receivedOn(d),
                 new AnnualResult(a.consolidated() ? "CFS" : "OFS", a.revenue().current(), a.operatingProfit().current(), a.netIncome().current(),
                         a.revenue().yearAgo(), a.operatingProfit().yearAgo(), a.netIncome().yearAgo()));
-        if (q == null || (q.operatingProfit() == null && q.netIncome() == null)) return row.status(PreliminaryResult.MISMATCH).build();
+        if (q == null || (q.operatingProfit() == null && q.netIncome() == null)) {
+            return row.status(PreliminaryResult.MISMATCH).periodEnd(DartQuarterly.fiscalYearEndBefore(receivedOn(d), fiscalMonth)).build();
+        }
         return row.status(PreliminaryResult.OK).periodEnd(q.periodEnd()).revenue(q.revenue())
                 .operatingProfit(q.operatingProfit()).operatingProfitYearAgo(q.yearAgo() == null ? null : q.yearAgo().operatingProfit())
                 .netIncome(q.netIncome()).netIncomeYearAgo(q.yearAgo() == null ? null : q.yearAgo().netIncome()).build();
@@ -244,6 +267,25 @@ public class PreliminaryResultService {
             return row(d, code, PreliminaryResult.UNREADABLE).build();
         }
         return row(d, code, PreliminaryResult.NOTICE).periodEnd(n.periodEnd()).expectedOn(n.expectedOn()).build();
+    }
+
+    /** 1년 전 분기 잠정실적 — 어느 분기 것인지만(달마다 매출을 내는 회사의 공시를 가려낸다). */
+    private PreliminaryResult readPast(EarningsDisclosure d, String code, String html) {
+        Parsed p = PreliminaryResultDocument.parse(html);
+        if (p == null) return row(d, code, PreliminaryResult.UNREADABLE).build();
+        return row(d, code, !p.isQuarter() ? PreliminaryResult.NOT_QUARTER : p.hasProfit() ? PreliminaryResult.PAST : PreliminaryResult.NO_PROFIT)
+                .periodEnd(p.periodEnd()).build();
+    }
+
+    /** 1년 전 한 해 실적 — 접수일 바로 앞에 끝난 회계연도의 것이다. 결산월을 모르면 어느 분기인지 모른다. */
+    private void savePastAnnual(EarningsDisclosure d, String code, DartCompany company) {
+        Integer fiscalMonth = company == null || company.getFiscalMonth() == null ? null : Integer.valueOf(company.getFiscalMonth());
+        repository.save(row(d, code, fiscalMonth == null ? PreliminaryResult.NOT_QUARTER : PreliminaryResult.PAST)
+                .periodEnd(fiscalMonth == null ? null : DartQuarterly.fiscalYearEndBefore(receivedOn(d), fiscalMonth)).build());
+    }
+
+    private boolean isPast(EarningsDisclosure d) {
+        return receivedOn(d).isBefore(LocalDate.now(clock).minusDays(LOOKBACK_DAYS));
     }
 
     private static boolean isAnnual(EarningsDisclosure d) {
@@ -306,6 +348,16 @@ public class PreliminaryResultService {
             out.merge(p.getStockCode(), p, (a, b) -> a.getRceptNo().compareTo(b.getRceptNo()) >= 0 ? a : b);
         }
         out.values().removeIf(p -> p.getExpectedOn().isBefore(today));
+        return out;
+    }
+
+    /** 종목별로 {@code from}~{@code to} 에 끝난 각 분기의 실적이 처음 나온 날 — 다음 실적이 언제쯤인지 1년 전으로 말할 때 쓴다. */
+    public Map<String, Map<YearMonth, LocalDate>> firstAnnouncedOf(Collection<String> codes, LocalDate from, LocalDate to) {
+        Map<String, Map<YearMonth, LocalDate>> out = new HashMap<>();
+        for (PreliminaryResult p : repository.findByStockCodeInAndStatusInAndPeriodEndBetween(codes, RESULT_DAY, from, to)) {
+            out.computeIfAbsent(p.getStockCode(), c -> new HashMap<>())
+                    .merge(YearMonth.from(p.getPeriodEnd()), p.getAnnouncedOn(), (a, b) -> a.isBefore(b) ? a : b);
+        }
         return out;
     }
 

@@ -344,9 +344,7 @@ public final class DartQuarterly {
      * 적은 회사다. 뒤의 경우 우리가 가진 3분기 누적에는 떼어 낸 사업이 들어 있어 빼면 틀린 4분기가 나온다. 3분기 보고서가 없거나 연결/별도가 달라도 null.
      */
     public static FourthQuarter fourthQuarterOf(Collection<DartControllingFinancial> filed, int fiscalMonth, LocalDate announcedOn, AnnualResult a) {
-        YearMonth end = YearMonth.of(announcedOn.getYear(), fiscalMonth);
-        if (!end.atEndOfMonth().isBefore(announcedOn)) end = end.minusYears(1);
-        ReportKey year = new ReportKey(end.getYear(), ReportCode.FY, fiscalMonth);
+        ReportKey year = new ReportKey(fiscalYearEndBefore(announcedOn, fiscalMonth).getYear(), ReportCode.FY, fiscalMonth);
         Map<ReportKey, Statement> byKey = new HashMap<>();
         for (DartControllingFinancial r : filed) byKey.put(r.key(fiscalMonth), r.toStatement(r.key(fiscalMonth)));
         Statement lastYear = byKey.get(year.priorYear());
@@ -361,6 +359,12 @@ public final class DartQuarterly {
         YearAgo yearAgo = yearAgoQuarters(pair).get(fiscalPeriod(year));
         return latestBasisQuarters(pair).stream().filter(q -> q.periodEnd().equals(periodEnd(year))).findFirst()
                 .map(q -> new FourthQuarter(q.periodEnd(), q.revenue(), q.operatingProfit(), q.netIncome(), yearAgo)).orElse(null);
+    }
+
+    /** {@code day} 바로 앞에 끝난 회계연도의 마지막 날 — 한 해 실적 공시가 어느 해 것인지. */
+    public static LocalDate fiscalYearEndBefore(LocalDate day, int fiscalMonth) {
+        YearMonth end = YearMonth.of(day.getYear(), fiscalMonth);
+        return (end.atEndOfMonth().isBefore(day) ? end : end.minusYears(1)).atEndOfMonth();
     }
 
     private static BigDecimal nonZero(BigDecimal v) {

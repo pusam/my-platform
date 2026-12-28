@@ -30,6 +30,8 @@ public class PreliminaryResult {
     public static final String OK = "OK";
     /** 실적이 아니라 '언제 내겠다'는 예고('결산실적공시예고') — {@link #expectedOn} 만 있고 금액은 없다. */
     public static final String NOTICE = "NOTICE";
+    /** 1년 전 공시 — 그 분기({@link #periodEnd})의 실적이 <b>언제</b> 나왔는지만 적는다. 금액은 읽지 않는다. */
+    public static final String PAST = "PAST";
     /** 석 달짜리 분기가 아니다(월별 매출 등) — 한 해 실적은 그 회사의 회계연도를 모를 때. */
     public static final String NOT_QUARTER = "NOT_QUARTER";
     /** 이익 칸이 없다(매출만 낸 공시). */

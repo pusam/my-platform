@@ -36,6 +36,12 @@ public interface EarningsDisclosureRepository extends JpaRepository<EarningsDisc
             + "AND e.reportNm NOT LIKE '%자회사%' ORDER BY e.rceptNo DESC")
     List<EarningsDisclosure> findPreliminaryResultsSince(@Param("startDate") String startDate);
 
+    /** 그 사이에 처음 낸 실적 공시(예고·정정·자회사 것은 뺀다) — 1년 전 같은 철을 읽을 때 쓴다. 오래된 것부터 = 곧 다가올 날짜부터. */
+    @Query("SELECT e FROM EarningsDisclosure e WHERE e.rceptDt BETWEEN :startDate AND :endDate "
+            + "AND (e.reportNm LIKE '%영업(잠정)실적%' OR e.reportNm LIKE '%손익구조%') "
+            + "AND e.reportNm NOT LIKE '%자회사%' AND e.reportNm NOT LIKE '%정정%' ORDER BY e.rceptNo ASC")
+    List<EarningsDisclosure> findFirstResultsBetween(@Param("startDate") String startDate, @Param("endDate") String endDate);
+
     @Query("SELECT DISTINCT e.corpName FROM EarningsDisclosure e WHERE e.rceptDt >= :startDate ORDER BY e.corpName")
     List<String> findDistinctCorpNamesSince(@Param("startDate") String startDate);
 }

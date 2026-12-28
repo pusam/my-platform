@@ -17,4 +17,7 @@ public interface PreliminaryResultRepository extends JpaRepository<PreliminaryRe
     List<PreliminaryResult> findByStockCodeInAndStatusAndPeriodEndGreaterThanEqual(Collection<String> stockCodes, String status, LocalDate since);
 
     List<PreliminaryResult> findByStockCodeInAndStatusAndAnnouncedOnGreaterThanEqual(Collection<String> stockCodes, String status, LocalDate since);
+
+    List<PreliminaryResult> findByStockCodeInAndStatusInAndPeriodEndBetween(Collection<String> stockCodes, Collection<String> statuses,
+                                                                            LocalDate from, LocalDate to);
 }

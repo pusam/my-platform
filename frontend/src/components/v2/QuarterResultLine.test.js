@@ -74,6 +74,16 @@ describe('QuarterResultLine — 최근 분기 이익을 1년 전 같은 분기�
     expect(quarterResultNote(noticed(5))).toBe('분기 이익은 최근 분기를 1년 전 같은 분기와 견준 값(공시) · 발표 예정일은 회사가 예고한 날짜라 바뀔 수 있습니다')
   })
 
+  it('예고를 내지 않는 회사는 1년 전 같은 분기가 나온 날로 어림하고 근거를 적는다 — 회사가 날짜를 말했으면 그 날짜만', () => {
+    const quarters = q(200, 100, 5, 5)
+    quarters.byCode.A.nextResultYearAgoOn = '2026-01-29'
+    expect(line(quarters).text()).toBe('7~9월 영업이익 1년 전보다 +100% · 다음\u00a0실적\u00a01/29쯤 (1년\u00a0전\u00a0발표일)')
+    expect(quarterResultNote(quarters)).toBe("분기 이익은 최근 분기를 1년 전 같은 분기와 견준 값(공시) · '쯤'은 1년 전 같은 분기 실적이 나온 날로 어림한 것입니다")
+
+    quarters.byCode.A.nextResultOn = '2027-01-28'
+    expect(line(quarters).text().replace(/\s+/g, ' ')).toBe('7~9월 영업이익 1년 전보다 +100% · 다음 실적 1/28 발표 예정')
+  })
+
   it('모르는 종목·조회 실패·옛 응답은 줄을 만들지 않는다', () => {
     for (const quarters of [q(1, 1, 1, 1), { available: false, byCode: {} }, null, undefined, {}]) {
       expect(line(quarters, 'B').find('.quarter-result').exists()).toBe(false)

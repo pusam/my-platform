@@ -305,11 +305,14 @@ export function quarterResultParts(stockCode, quarters) {
   }
   // '결산실적공시예고'를 낸 회사만(2026-12-29) — 폰에서 줄이 바뀌어도 날짜와 말이 갈라지지 않게 붙여 쓴다
   if (q.nextResultOn) say(` · ${`다음 실적 ${shortDay(q.nextResultOn)} 발표 예정`.replaceAll(' ', '\u00a0')}`)
+  // 예고를 내지 않는 회사(삼성전자·SK하이닉스·현대차 …)는 1년 전 같은 분기가 나온 날로 어림한다 — 근거를 같이 적는다
+  else if (q.nextResultYearAgoOn) say(` · 다음\u00a0실적\u00a0${shortDay(q.nextResultYearAgoOn)}쯤 (1년\u00a0전\u00a0발표일)`)
   return parts
 }
 
 const PRELIMINARY_NOTE = '잠정은 그 날짜에 회사가 보고서보다 먼저 발표한 값이라 바뀔 수 있습니다'
 const NEXT_RESULT_NOTE = '발표 예정일은 회사가 예고한 날짜라 바뀔 수 있습니다'
+const YEAR_AGO_RESULT_NOTE = "'쯤'은 1년 전 같은 분기 실적이 나온 날로 어림한 것입니다"
 
 /**
  * 목록 아래 한 줄 — 분기 이익을 무엇과 견준 값인지. 못 읽었으면 그렇게 말하고, 보이는 값이 없으면 빈 문자열.
@@ -323,6 +326,7 @@ export function quarterResultNote(quarters) {
   return '분기 이익은 최근 분기를 1년 전 같은 분기와 견준 값(공시)'
     + (shown.some((q) => q?.preliminaryOn) ? ` · ${PRELIMINARY_NOTE}` : '')
     + (shown.some((q) => q?.nextResultOn) ? ` · ${NEXT_RESULT_NOTE}` : '')
+    + (shown.some((q) => q?.nextResultYearAgoOn) ? ` · ${YEAR_AGO_RESULT_NOTE}` : '')
 }
 
 /** 표 안의 억 원 숫자 — 단위를 섞지 않는다(위아래로 견주는 표). 10 미만은 소수로, 모르면 '-'. */
@@ -360,6 +364,7 @@ export function quarterHistoryNote(history) {
     rows.length === 5 && '맨 위와 맨 아래가 같은 석 달(1년 차이)',
     rows.some((r) => r.early) && PRELIMINARY_NOTE,
     history.latest?.nextResultOn && NEXT_RESULT_NOTE,
+    history.latest?.nextResultYearAgoOn && YEAR_AGO_RESULT_NOTE,
     rows.some((r) => r.cells.some((c) => c.text === '-')) && "'-'는 모르는 값"].filter(Boolean).join(' · ')
 }
 

@@ -22,6 +22,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
@@ -268,6 +269,8 @@ class PreliminaryResultServiceTest {
 
         assertThat(saved).extracting(PreliminaryResult::getStatus).containsOnly(PreliminaryResult.MISMATCH);
         assertThat(saved).extracting(PreliminaryResult::getOperatingProfit).containsOnlyNulls();
+        assertThat(saved).extracting(PreliminaryResult::getPeriodEnd).as("언제 냈는지는 안다 — 내년에 '1년 전 발표일'로 쓴다")
+                .containsOnly(LocalDate.of(2026, 12, 31));
     }
 
     @Test
@@ -282,7 +285,7 @@ class PreliminaryResultServiceTest {
     @Test
     @DisplayName("이미 읽은 것은 다시 묻지 않는다 · 못 받은 것과 갓 접수된 공시의 '파일 없음'은 적지 않고 다음 회차에 다시 묻는다")
     void retriesWhatWasNotReceived() {
-        when(repository.findRceptNosSince(LocalDate.of(2026, 9, 30))).thenReturn(Set.of("20270108800009"));
+        when(repository.findRceptNosSince(LocalDate.of(2025, 12, 25))).thenReturn(Set.of("20270108800009"));   // 1년 전 것까지
         listed(filing("20270108800009", CONSOLIDATED), filing("20270108800003", CONSOLIDATED), filing("20270108800002", CONSOLIDATED),
                 filing("20261102800001", CONSOLIDATED));
         when(restTemplate.getForObject(argThat((URI u) -> u != null && u.getQuery().endsWith("800003")), eq(byte[].class)))
@@ -368,6 +371,70 @@ class PreliminaryResultServiceTest {
         ReflectionTestUtils.setField(noKey, "restTemplate", untouched);
         noKey.readNew();
         verifyNoInteractions(untouched);
+    }
+
+    private void listedYearAgo(EarningsDisclosure... rows) {
+        when(disclosures.findFirstResultsBetween("20251225", "20260418")).thenReturn(List.of(rows));
+    }
+
+    @Test
+    @DisplayName("1년 전 같은 철의 공시는 '언제 나왔나'만 남긴다 — 달마다 내는 매출은 가려내고, 한 해 실적은 원문 없이 접수일로 어느 해인지 안다")
+    void yearAgoFilingsOnlySayWhen() {
+        EarningsDisclosure annual = filing("20260210800001", "매출액또는손익구조30%(대규모법인은15%)이상변동              ");
+        EarningsDisclosure unknownYear = filing("20260211800001", "매출액또는손익구조30%(대규모법인은15%)이상변경              ");
+        unknownYear.setStockCode("000001");
+        listedYearAgo(filing("20260105800001", CONSOLIDATED), filing("20260108800001", CONSOLIDATED), annual, unknownYear);
+        when(companies.findAll()).thenReturn(List.of(DartCompany.builder().stockCode("005930").corpCode("00126380").fiscalMonth("12").build()));
+        answers("20260105800001", zip(period("2025-12-01", "2025-12-31") + results("억원", row("매출액", "당해실적", "400", "390", "3", "-", "380", "5", "-"))));
+        answers("20260108800001", zip(period("2025-10-01", "2025-12-31") + results("억원",
+                row("영업이익", "당해실적", "200", "120", "66", "-", "65", "208", "-"))));
+
+        service().readNew();
+
+        assertThat(saved).extracting(PreliminaryResult::getRceptNo).containsExactly("20260105800001", "20260108800001", "20260210800001", "20260211800001");
+        assertThat(saved).extracting(PreliminaryResult::getStatus).containsExactly(PreliminaryResult.NOT_QUARTER, PreliminaryResult.PAST,
+                PreliminaryResult.PAST, PreliminaryResult.NOT_QUARTER);
+        LocalDate dec = LocalDate.of(2025, 12, 31);
+        assertThat(saved.get(1).getPeriodEnd()).isEqualTo(dec);
+        assertThat(saved.get(1).getOperatingProfit()).as("금액은 남기지 않는다").isNull();
+        assertThat(saved.get(2).getPeriodEnd()).isEqualTo(dec);
+        verify(restTemplate, times(2)).getForObject(any(URI.class), eq(byte[].class));
+    }
+
+    @Test
+    @DisplayName("새 공시가 먼저다 — 회차당 상한을 새 공시가 다 쓰면 1년 전 원문은 다음 회차, 원문이 필요 없는 것은 그대로 적는다")
+    void newFilingsComeFirst() {
+        listed(IntStream.range(0, PreliminaryResultService.MAX_PER_RUN).mapToObj(i -> filing(String.format("202701088%05d", i), CONSOLIDATED))
+                .toArray(EarningsDisclosure[]::new));
+        listedYearAgo(filing("20260108800001", CONSOLIDATED), filing("20260210800001", "매출액또는손익구조30%(대규모법인은15%)이상변동"));
+        when(companies.findAll()).thenReturn(List.of(DartCompany.builder().stockCode("005930").corpCode("00126380").fiscalMonth("12").build()));
+        when(restTemplate.getForObject(any(URI.class), eq(byte[].class))).thenReturn(zip(form("억원", "200", "1,200", "1,000")));
+
+        service().readNew();
+
+        assertThat(saved).hasSize(PreliminaryResultService.MAX_PER_RUN + 1);
+        assertThat(saved.get(saved.size() - 1).getRceptNo()).isEqualTo("20260210800001");
+    }
+
+    @Test
+    @DisplayName("그 분기 실적이 처음 나온 날 — 같은 분기를 두 번 냈으면(잠정 → 확정) 이른 날이다")
+    void firstDayOfEachQuarter() {
+        LocalDate from = LocalDate.of(2025, 8, 1);
+        LocalDate to = LocalDate.of(2026, 5, 1);
+        when(repository.findByStockCodeInAndStatusInAndPeriodEndBetween(eq(List.of("A", "B")),
+                argThat(s -> s.contains(PreliminaryResult.PAST) && s.contains(PreliminaryResult.OK) && !s.contains(PreliminaryResult.NOTICE)
+                        && !s.contains(PreliminaryResult.NOT_QUARTER)), eq(from), eq(to))).thenReturn(List.of(
+                past("A", "2026-01-29", "2025-12-31"), past("A", "2026-01-08", "2025-12-31"), past("A", "2026-04-07", "2026-03-31"),
+                past("B", "2026-02-10", "2025-12-31")));
+
+        assertThat(service().firstAnnouncedOf(List.of("A", "B"), from, to)).isEqualTo(Map.of(
+                "A", Map.of(YearMonth.of(2025, 12), LocalDate.of(2026, 1, 8), YearMonth.of(2026, 3), LocalDate.of(2026, 4, 7)),
+                "B", Map.of(YearMonth.of(2025, 12), LocalDate.of(2026, 2, 10))));
+    }
+
+    private static PreliminaryResult past(String code, String announcedOn, String periodEnd) {
+        return PreliminaryResult.builder().rceptNo(announcedOn).stockCode(code).status(PreliminaryResult.PAST)
+                .announcedOn(LocalDate.parse(announcedOn)).periodEnd(LocalDate.parse(periodEnd)).build();
     }
 
     private static final String NOTICE_TITLE = "결산실적공시예고(안내공시)              ";

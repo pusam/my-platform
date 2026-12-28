@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +23,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -240,6 +242,42 @@ class RecentQuarterResultServiceTest {
         RecentQuarterResultService.Quarter own = service(day).of(List.of("005930")).byCode().get("005930");
         assertThat(own.preliminaryOn()).isEqualTo(LocalDate.of(2027, 1, 8));
         assertThat(own.nextResultOn()).as("예고한 그 분기를 앞당겨 냈다").isNull();
+    }
+
+    @Test
+    @DisplayName("재현: 삼성전자·SK하이닉스·현대차는 예고 공시를 내지 않아 다음 실적이 언제인지 화면이 말하지 못했다 — 1년 전 같은 분기가 나온 날을 같이 준다")
+    void saysWhenTheSameQuarterCameOutAYearAgo() {
+        stored(row("005930", LocalDate.of(2025, 9, 30), "90", "80"), row("005930", SEP, "130", "100"));
+        LocalDate samsung = LocalDate.of(2026, 1, 8);
+        when(preliminary.firstAnnouncedOf(anyCollection(), any(), any())).thenReturn(Map.of("005930",
+                Map.of(YearMonth.of(2025, 12), samsung, YearMonth.of(2026, 3), LocalDate.of(2026, 4, 7))));
+
+        RecentQuarterResultService.Quarter own = service().of(List.of("005930")).byCode().get("005930");
+        assertThat(own.nextResultYearAgoOn()).isEqualTo(samsung);
+        assertThat(own.nextResultOn()).as("회사가 말한 날짜가 아니다").isNull();
+        assertThat(service().historyOf("005930").latest().nextResultYearAgoOn()).isEqualTo(samsung);
+        verify(preliminary, times(2)).firstAnnouncedOf(List.of("005930"), LocalDate.of(2025, 7, 28), LocalDate.of(2026, 4, 28));
+
+        assertThat(service(LocalDate.of(2027, 1, 8)).of(List.of("005930")).byCode().get("005930").nextResultYearAgoOn()).isEqualTo(samsung);
+        assertThat(service(LocalDate.of(2027, 1, 9)).of(List.of("005930")).byCode().get("005930").nextResultYearAgoOn())
+                .as("올해의 그 날짜가 지났다 — '1/8쯤'이라 할 수 없다").isNull();
+
+        // 그 분기를 냈으면 그다음 분기의 1년 전을 말한다
+        announced(LocalDate.of(2026, 12, 31), "200", "100");
+        assertThat(service(LocalDate.of(2027, 1, 11)).of(List.of("005930")).byCode().get("005930").nextResultYearAgoOn()).isEqualTo(LocalDate.of(2026, 4, 7));
+    }
+
+    @Test
+    @DisplayName("회사가 날짜를 예고했으면 1년 전 날짜는 주지 않는다 — 어림보다 회사 말이 먼저다")
+    void theCompanysOwnDateWins() {
+        stored(row("005930", LocalDate.of(2025, 9, 30), "90", "80"), row("005930", SEP, "130", "100"));
+        when(preliminary.firstAnnouncedOf(anyCollection(), any(), any())).thenReturn(Map.of("005930", Map.of(YearMonth.of(2025, 12), LocalDate.of(2026, 1, 29))));
+        when(preliminary.upcomingOf(anyCollection())).thenReturn(Map.of("005930", PreliminaryResult.builder().stockCode("005930")
+                .status(PreliminaryResult.NOTICE).periodEnd(LocalDate.of(2026, 12, 31)).expectedOn(LocalDate.of(2027, 1, 22)).build()));
+
+        RecentQuarterResultService.Quarter own = service(LocalDate.of(2027, 1, 11)).of(List.of("005930")).byCode().get("005930");
+        assertThat(own.nextResultOn()).isEqualTo(LocalDate.of(2027, 1, 22));
+        assertThat(own.nextResultYearAgoOn()).isNull();
     }
 
     // ===== 종목 상세의 분기 실적 표(최근 다섯 분기) =====
