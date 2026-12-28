@@ -958,4 +958,78 @@ class DartControllingFinancialServiceTest {
         assertThat(h1.isQuarterParsed()).isTrue();
         assertThat(calls).hasSize(5);
     }
+
+    // ------------------------------------------------------------------ 작년 같은 3개월(V83, 2026-12-28)
+
+    /** 2026 반기보고서 — 당기 값은 {@link #nineReports} 와 같고, 비교 칸에 작년 2분기를 다시 적었다(영업이익 4,100 · 순이익 2,900). */
+    private void halfYearRestatesLastYear() {
+        String income = "{\"rcept_no\":\"20260814000001\",\"sj_div\":\"CIS\",\"account_id\":\"%s\",\"account_nm\":\"%s\",\"thstrm_amount\":\"%s\","
+                + "\"thstrm_add_amount\":\"%s\",\"frmtrm_q_amount\":\"%s\",\"frmtrm_add_amount\":\"%s\"}";
+        responses.put("00123456/2026/11012/OFS", "{\"status\":\"000\",\"message\":\"정상\",\"list\":["
+                + income.formatted("ifrs-full_Revenue", "매출액", eokToWon("12000"), eokToWon("22000"), eokToWon("11500"), eokToWon("21000")) + ","
+                + income.formatted("dart_OperatingIncomeLoss", "영업이익", eokToWon("4000"), eokToWon("7000"), eokToWon("4100"), eokToWon("6900")) + ","
+                + income.formatted("ifrs-full_ProfitLoss", "당기순이익", eokToWon("3000"), eokToWon("5000"), eokToWon("2900"), eokToWon("4800")) + ","
+                + "{\"rcept_no\":\"20260814000001\",\"sj_div\":\"BS\",\"account_id\":\"ifrs-full_Equity\",\"thstrm_amount\":\"5000000000000\"}]}");
+    }
+
+    /** 다 채운 종목을 V83 이전 상태로 되돌린다 — 비교 3개월 칸만 읽어 본 적이 없다. 분기 행은 8/15 에 들어온 것으로 둔다. */
+    private void filledBeforeV83() {
+        filledBeforeV77();
+        for (DartControllingFinancial row : saved) {
+            row.setQuarterParsed(true);
+            row.setOperatingProfitQPrev(null);
+            row.setTotalNetIncomeQPrev(null);
+            row.setQuarterPrevParsed(false);
+        }
+        for (StockQuarterlyFinancial q : quarters) q.setCollectedAt(LocalDate.of(2026, 8, 15).atTime(21, 30));
+    }
+
+    @Test
+    @DisplayName("V83 이전에 받은 종목은 최신 보고서 한 건만 다시 받아 작년 같은 분기를 채운다 — 분기 값도 '들어온 날'도 그대로")
+    void yearAgoQuarterFilledFromTheNewestReportOnce() {
+        filledBeforeV83();
+        halfYearRestatesLastYear();
+
+        service.collect();
+
+        assertThat(calls).as("보고서 9건 중 최신 한 건").containsExactly("00123456/2026/11012/OFS");
+        DartControllingFinancial h1 = savedRow(2026, "11012");
+        assertThat(h1.isQuarterPrevParsed()).isTrue();
+        assertThat(h1.getOperatingProfitQPrev()).isEqualByComparingTo("4100");
+        assertThat(h1.getRevenue()).as("누적은 건드리지 않는다").isEqualByComparingTo("22000");
+        StockQuarterlyFinancial latest = quarter("202606");
+        assertThat(latest.getYearAgoOperatingProfit()).isEqualByComparingTo("4100");
+        assertThat(latest.getYearAgoNetIncome()).isEqualByComparingTo("2900");
+        assertThat(latest.getOperatingProfit()).isEqualByComparingTo("4000");
+        assertThat(latest.getCollectedAt().toLocalDate()).as("비교 칸만 달라진 것은 새로 들어온 실적이 아니다 — 월요일 알림이 이 날짜로 새 실적을 고른다")
+                .isEqualTo(LocalDate.of(2026, 8, 15));
+        assertThat(quarter("202506").getOperatingProfit()).as("작년 분기 행은 그때 낸 값 그대로(6,000 − 2,500)").isEqualByComparingTo("3500");
+
+        calls.clear();
+        service.collect();
+        assertThat(calls).as("한 번 읽은 보고서는 다시 받지 않는다").isEmpty();
+        assertThat(service.collect().quarterRows()).as("같은 값이면 다시 쓰지 않는다").isZero();
+    }
+
+    @Test
+    @DisplayName("비교 칸을 다시 받다 실패하면 표시하지 않고 다음 회차에 — 새로 받는 보고서는 처음부터 같이 읽는다")
+    void yearAgoRefetchFailureIsRetried() {
+        filledBeforeV83();
+        responses.put("00123456/2026/11012/OFS", "THROW");
+        service.collect();
+        assertThat(savedRow(2026, "11012").isQuarterPrevParsed()).isFalse();
+        assertThat(quarter("202606").getYearAgoOperatingProfit()).isNull();
+
+        halfYearRestatesLastYear();
+        service.collect();
+        assertThat(quarter("202606").getYearAgoOperatingProfit()).isEqualByComparingTo("4100");
+
+        saved.clear();
+        quarters.clear();
+        calls.clear();
+        service.collect();
+        assertThat(calls.stream().filter(c -> c.endsWith("/OFS"))).as("처음 받는 종목은 보고서마다 한 번 — 비교 칸 때문에 두 번 부르지 않는다")
+                .hasSize(9).doesNotHaveDuplicates();
+        assertThat(quarter("202606").getYearAgoOperatingProfit()).isEqualByComparingTo("4100");
+    }
 }

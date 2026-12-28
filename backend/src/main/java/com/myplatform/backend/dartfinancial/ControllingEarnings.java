@@ -161,11 +161,12 @@ public final class ControllingEarnings {
 
     /**
      * 보고서 한 건의 매출·영업이익(누적, 억원)·자산·부채(시점, 억원)·전년 동기 누적(비교 칸, 억원)·그 보고서의 3개월 금액(억원, 반기·3분기
-     * 보고서만 — V77) — 계정이 없으면 null.
+     * 보고서만 — V77)·그 보고서가 적은 작년 같은 3개월(V83) — 계정이 없으면 null.
      */
     public record Statement(BigDecimal revenue, BigDecimal operatingProfit, BigDecimal totalAssets, BigDecimal totalLiabilities,
                             BigDecimal revenuePrev, BigDecimal operatingProfitPrev, BigDecimal netIncomePrev,
-                            BigDecimal revenueQuarter, BigDecimal operatingProfitQuarter, BigDecimal netIncomeQuarter) {}
+                            BigDecimal revenueQuarter, BigDecimal operatingProfitQuarter, BigDecimal netIncomeQuarter,
+                            BigDecimal operatingProfitQuarterPrev, BigDecimal netIncomeQuarterPrev) {}
 
     /** 보고서의 매출·영업이익·순이익(비지배 포함, 누적, 억원) — 두 보고서가 같은 회사 범위인지 견주는 값. 모르는 칸은 null. */
     public record Totals(BigDecimal revenue, BigDecimal operatingProfit, BigDecimal netIncome) {
@@ -210,19 +211,21 @@ public final class ControllingEarnings {
 
     // ==================== 파싱 ====================
 
-    /** 손익 한 줄의 금액(억원) — 당기 누적·전년 동기 누적·3개월. 모르는 칸은 null. */
-    private record Amounts(BigDecimal cumulative, BigDecimal previous, BigDecimal quarter) {
+    /** 손익 한 줄의 금액(억원) — 당기 누적·전년 동기 누적·3개월·전년 같은 3개월. 모르는 칸은 null. */
+    private record Amounts(BigDecimal cumulative, BigDecimal previous, BigDecimal quarter, BigDecimal quarterPrevious) {
 
-        static final Amounts UNKNOWN = new Amounts(null, null, null);
+        static final Amounts UNKNOWN = new Amounts(null, null, null, null);
 
         static Amounts of(JsonNode row, ReportCode code) {
             return row == null ? UNKNOWN
-                    : new Amounts(ControllingEarnings.cumulative(row, code), previousCumulative(row, code), threeMonth(row, code));
+                    : new Amounts(ControllingEarnings.cumulative(row, code), previousCumulative(row, code), threeMonth(row, code),
+                            previousThreeMonth(row, code));
         }
 
         /** 두 줄의 합 — 한쪽이라도 모르는 칸은 모른다. */
         Amounts plus(Amounts o) {
-            return new Amounts(sum(cumulative, o.cumulative), sum(previous, o.previous), sum(quarter, o.quarter));
+            return new Amounts(sum(cumulative, o.cumulative), sum(previous, o.previous), sum(quarter, o.quarter),
+                    sum(quarterPrevious, o.quarterPrevious));
         }
 
         private static BigDecimal sum(BigDecimal a, BigDecimal b) {
@@ -276,7 +279,7 @@ public final class ControllingEarnings {
      */
     public static Statement parseStatement(JsonNode list, ReportCode code) {
         if (list == null || !list.isArray() || list.isEmpty()) {
-            return new Statement(null, null, null, null, null, null, null, null, null, null);
+            return new Statement(null, null, null, null, null, null, null, null, null, null, null, null);
         }
         JsonNode revenue = incomeRow(list, ID_REVENUE);
         if (revenue == null) revenue = incomeRowByName(list, REVENUE_NAMES);
@@ -290,7 +293,8 @@ public final class ControllingEarnings {
                 liabilities == null ? null : eok(liabilities.path("thstrm_amount").asText(null)),
                 previousCumulative(revenue, code), previousCumulative(operating, code),
                 netIncome.previous(),
-                threeMonth(revenue, code), threeMonth(operating, code), netIncome.quarter());
+                threeMonth(revenue, code), threeMonth(operating, code), netIncome.quarter(),
+                previousThreeMonth(operating, code), netIncome.quarterPrevious());
     }
 
     /** 표준 계정 대신 이름으로 찾은 값이 있는 보고서인가 — 회차 요약의 '이름으로 찾음'. */
@@ -396,6 +400,16 @@ public final class ControllingEarnings {
         if (row == null || !DartQuarterly.hasThreeMonthColumn(code)) return null;
         if (eok(row.path("thstrm_add_amount").asText(null)) == null) return null;
         return eok(row.path("thstrm_amount").asText(null));
+    }
+
+    /**
+     * 그 보고서가 적은 작년 같은 3개월(2026-12-28, V83) — {@code frmtrm_q_amount}, 개발가이드의 설명은 {@link #threeMonth} 의 칸과 같다.
+     * 작년 누적 칸({@code frmtrm_add_amount})이 비어 있으면 3개월인지 누적인지 알 수 없어 쓰지 않는다.
+     */
+    static BigDecimal previousThreeMonth(JsonNode row, ReportCode code) {
+        if (row == null || !DartQuarterly.hasThreeMonthColumn(code)) return null;
+        if (eok(row.path("frmtrm_add_amount").asText(null)) == null) return null;
+        return eok(row.path("frmtrm_q_amount").asText(null));
     }
 
     /** 전년 동기 누적 — 사업보고서는 전년 연간(frmtrm_amount), 분·반기는 frmtrm_add_amount, 1분기는 frmtrm_q_amount 도 된다. */

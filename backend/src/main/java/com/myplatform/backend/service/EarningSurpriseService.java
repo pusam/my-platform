@@ -186,8 +186,10 @@ public class EarningSurpriseService {
                     toPeriod(code, name, market, pair[1]),
                     prev2Op, prev2Net);
             if (dto == null) continue;
+            // 작년 분기를 아는 종목만 견준다 — 비교 칸은 그 값을 바로잡는 데만 쓰고, 작년 분기 행이 없는 종목(상장 1년 미만)은 종전대로 판정하지 않는다
             QuarterlyFinancials.Figures yearAgo = QuarterlyFinancials.sameQuarterYearAgo(individuals, pair[0]);
             if (yearAgo != null) {
+                yearAgo = QuarterlyFinancials.comparableYearAgo(e.getValue(), individuals, pair[0]);
                 dto.setYearAgoOperatingProfit(yearAgo.operatingProfit());
                 dto.setYearAgoNetIncome(yearAgo.netIncome());
             }

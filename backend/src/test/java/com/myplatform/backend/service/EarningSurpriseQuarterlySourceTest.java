@@ -375,6 +375,41 @@ class EarningSurpriseQuarterlySourceTest {
     // ------------------------------------------------------------------ 전년 동기 모름 = 미채점 (2026-11-12)
     // 9/29 엔 '전년 동기 자료가 없으면 종전대로 통과'였다. 기술·수급 축은 모르면 미채점인데 실적만 모르는 채로 최고 20점을 줬다.
 
+    /** 운영 12/28 펄어비스(263750) 3분기 206.65억 — 작년에 낸 3분기는 106.19억, 올해 보고서의 비교 칸은 227.1억이다. */
+    @Test
+    @DisplayName("재현: 작년 분기를 다시 적은 회사는 그 값으로 전년 동기를 본다 — 207억은 작년 106억보다 는 것이 아니라 227억보다 준 것이다")
+    void restatedYearAgoQuarterDecides() {
+        StockQuarterlyFinancial latest = dart(0, "2000", "206.65", "150");
+        StockQuarterlyFinancial[] rows = {dart(4, "1800", "106.19", "90"), dart(3, "1700", "120", "95"), dart(2, "1750", "130", "99"),
+                dart(1, "1800", "140", "100"), latest};
+        assertThat(runWith(rows)).as("비교 칸을 모르면 종전대로 작년에 낸 값").hasSize(1);
+
+        latest.setYearAgoOperatingProfit(new BigDecimal("227.10"));
+
+        assertThat(runWith(rows)).as("전년 동기보다 줄었다 — 점수를 받는 판정이 아니다").isEmpty();
+    }
+
+    @Test
+    @DisplayName("재현: 다시 적은 작년 값으로는 늘었으면 판정이 생긴다 — 신원(017000) 46.24억은 작년 58.8억이 아니라 33.47억과 견준다")
+    void restatedYearAgoQuarterCanConfirmGrowth() {
+        StockQuarterlyFinancial latest = dart(0, "2000", "46.24", "40");
+        latest.setYearAgoOperatingProfit(new BigDecimal("33.47"));
+        List<EarningSurpriseDto> out = runWith(dart(4, "1800", "58.80", "61"), dart(3, "1700", "20", "15"), dart(2, "1750", "25", "20"),
+                dart(1, "1800", "30", "25"), latest);
+
+        assertThat(out).hasSize(1);
+        assertThat(out.get(0).getYearAgoOperatingProfit()).as("월요일 알림이 읽는 작년 값도 같다").isEqualByComparingTo("33.47");
+    }
+
+    @Test
+    @DisplayName("작년 분기 행이 없는 종목은 비교 칸을 알아도 판정을 만들지 않는다 — 추천 후보를 넓히는 일은 따로 정한다")
+    void comparativeColumnAloneDoesNotCreateAnAward() {
+        StockQuarterlyFinancial latest = dart(0, "12000", "150", "120");
+        latest.setYearAgoOperatingProfit(new BigDecimal("70"));
+
+        assertThat(runWith(dart(3, "10000", "80", "60"), dart(2, "10500", "90", "70"), dart(1, "11000", "100", "80"), latest)).isEmpty();
+    }
+
     @Test
     @DisplayName("전년 동기 자료가 없으면 점수를 주는 판정을 만들지 않는다 — 모르면 미채점(상장 1년 미만·분기 누락)")
     void missingYearAgoBaseMakesNoAward() {

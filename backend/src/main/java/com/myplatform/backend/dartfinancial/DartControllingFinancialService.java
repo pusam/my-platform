@@ -307,9 +307,12 @@ public class DartControllingFinancialService {
     private void fillQuarters(Run run, String code, String corpCode, Map<ReportKey, DartControllingFinancial> reports,
                               List<ReportKey> keys, List<StockQuarterlyFinancial> existing, Map<ReportKey, LocalDate> filed) {
         run.fillStocks++;
+        boolean newest = true;   // 아직 정상 보고서를 만나지 않았다 — 최신부터 도니 처음 만난 것이 그 종목의 최신 보고서다
         for (ReportKey key : keys) {
             DartControllingFinancial row = reports.get(key);
             boolean ok = row != null && DartControllingFinancial.STATUS_OK.equals(row.getStatus());
+            boolean latest = ok && newest;
+            if (ok) newest = false;
             // 기한 전에 접수된 보고서가 재무제표 API 에 아직 없는 것은 '그보다 옛 보고서도 없다'는 뜻이 아니다 — 멈추지 않는다
             boolean early = key.dueDate().isAfter(run.today);
             if (ok && row.isIncomeParsed()) {
@@ -319,8 +322,10 @@ public class DartControllingFinancialService {
                     if (reread == Outcome.ABORT || reread == Outcome.FAILED) break;
                     continue;
                 }
-                if (row.isQuarterParsed() || !DartQuarterly.hasThreeMonthColumn(key.code())) continue;
-                // V77 이전에 받은 반기·3분기 보고서 — 3개월 칸만 한 번 더 받는다. 못 받으면 이 종목은 다음 회차에(있던 금액은 그대로)
+                // V77 이전에 받은 반기·3분기 보고서 — 3개월 칸만 한 번 더 받는다. 작년 같은 3개월(V83)은 최신 보고서 것만 쓰니 그 한 건만.
+                // 못 받으면 이 종목은 다음 회차에(있던 금액은 그대로)
+                boolean read = row.isQuarterParsed() && (row.isQuarterPrevParsed() || !latest);
+                if (read || !DartQuarterly.hasThreeMonthColumn(key.code())) continue;
                 Outcome refetched = refetchThreeMonth(run, corpCode, key, row);
                 if (refetched == Outcome.ABORT || refetched == Outcome.FAILED) break;
                 continue;
@@ -332,6 +337,7 @@ public class DartControllingFinancialService {
             Outcome out = fetchAndStore(run, code, corpCode, key, preferredFsDiv(reports, key), row, reports);
             if (out == Outcome.UNUSABLE || (early && out == Outcome.NO_DATA)) continue;
             if (out != Outcome.OK) break;
+            newest = false;
         }
         saveQuarters(run, code, reports, existing);
     }
@@ -362,6 +368,8 @@ public class DartControllingFinancialService {
                 row.setRevenueQ(fresh.revenueQuarter());
                 row.setOperatingProfitQ(fresh.operatingProfitQuarter());
                 row.setTotalNetIncomeQ(fresh.netIncomeQuarter());
+                row.setOperatingProfitQPrev(fresh.operatingProfitQuarterPrev());
+                row.setTotalNetIncomeQPrev(fresh.netIncomeQuarterPrev());
                 if (fresh.revenueQuarter() != null || fresh.operatingProfitQuarter() != null || fresh.netIncomeQuarter() != null) {
                     run.threeMonthFilled++;
                 }
@@ -374,18 +382,22 @@ public class DartControllingFinancialService {
                 }
             }
             row.setQuarterParsed(true);
+            row.setQuarterPrevParsed(true);
             repository.save(row);
             return Outcome.OK;
         }
         if ("013".equals(status)) {
             run.threeMonthMissing++;
             row.setQuarterParsed(true);
+            row.setQuarterPrevParsed(true);
             repository.save(row);
             return Outcome.NO_DATA;
         }
         run.abortReason = "DART status " + status + " " + root.path("message").asText();
         return Outcome.ABORT;
     }
+
+    private static final DartQuarterly.YearAgo NO_YEAR_AGO = new DartQuarterly.YearAgo(null, null);
 
     /** 바뀐 분기만 쓴다 — 매일 같은 값을 다시 쓰면 수집 시각만 움직인다. KIS 빈 행은 같은 자리에서 DART 행이 된다. */
     private void saveQuarters(Run run, String code, Map<ReportKey, DartControllingFinancial> reports,
@@ -417,10 +429,14 @@ public class DartControllingFinancialService {
             }
         }
 
+        Map<String, DartQuarterly.YearAgo> yearAgo = DartQuarterly.yearAgoQuarters(statements);
         for (DartQuarterly.Quarter q : computed) {
             StockQuarterlyFinancial row = byPeriod.get(q.fiscalPeriod());
-            if (row != null && row.isDart() && same(row.getRevenue(), q.revenue())
-                    && same(row.getOperatingProfit(), q.operatingProfit()) && same(row.getNetIncome(), q.netIncome())) {
+            DartQuarterly.YearAgo prior = yearAgo.getOrDefault(q.fiscalPeriod(), NO_YEAR_AGO);
+            boolean sameFigures = row != null && row.isDart() && same(row.getRevenue(), q.revenue())
+                    && same(row.getOperatingProfit(), q.operatingProfit()) && same(row.getNetIncome(), q.netIncome());
+            if (sameFigures && same(row.getYearAgoOperatingProfit(), prior.operatingProfit())
+                    && same(row.getYearAgoNetIncome(), prior.netIncome())) {
                 continue;
             }
             if (row == null) {
@@ -431,8 +447,10 @@ public class DartControllingFinancialService {
             row.setRevenue(q.revenue());
             row.setOperatingProfit(q.operatingProfit());
             row.setNetIncome(q.netIncome());
+            row.setYearAgoOperatingProfit(prior.operatingProfit());
+            row.setYearAgoNetIncome(prior.netIncome());
             row.setSource(StockQuarterlyFinancial.SOURCE_DART);
-            row.setCollectedAt(LocalDateTime.now(clock));
+            if (!sameFigures) row.setCollectedAt(LocalDateTime.now(clock));   // 비교 칸만 달라진 것은 새로 들어온 실적이 아니다
             quarterlyRepository.save(row);
             run.quarterRows++;
         }
@@ -716,6 +734,9 @@ public class DartControllingFinancialService {
         row.setOperatingProfitQ(statement.operatingProfitQuarter());
         row.setTotalNetIncomeQ(statement.netIncomeQuarter());
         row.setQuarterParsed(true);
+        row.setOperatingProfitQPrev(statement.operatingProfitQuarterPrev());
+        row.setTotalNetIncomeQPrev(statement.netIncomeQuarterPrev());
+        row.setQuarterPrevParsed(true);
         row.setIncomeParsed(true);
     }
 
@@ -746,6 +767,9 @@ public class DartControllingFinancialService {
         row.setOperatingProfitQ(null);
         row.setTotalNetIncomeQ(null);
         row.setQuarterParsed(false);
+        row.setOperatingProfitQPrev(null);
+        row.setTotalNetIncomeQPrev(null);
+        row.setQuarterPrevParsed(false);
         row.setIncomeParsed(false);
         row.setCollectedAt(LocalDateTime.now(clock));
         stored.put(key, repository.save(row));

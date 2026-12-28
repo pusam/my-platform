@@ -98,7 +98,7 @@ class DartRecentFilingTest {
                 .status(DartControllingFinancial.STATUS_OK).filedOn(filedOn).collectedAt(collectedOn.atTime(21, 31))
                 .revenue(new BigDecimal("100")).operatingProfit(new BigDecimal("10")).totalNetIncome(new BigDecimal(net))
                 .ctrlNetIncome(new BigDecimal(net)).ctrlEquity(new BigDecimal("500")).totalEquity(new BigDecimal("500"))
-                .incomeParsed(true).quarterParsed(true).build());
+                .incomeParsed(true).quarterParsed(true).quarterPrevParsed(true).build());
     }
 
     /** 2026 3분기까지 다 받아 둔 회사 — 보고서 9건(2024 3분기 ~ 2026 3분기), 전부 기한 날 접수·수집. */

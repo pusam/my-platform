@@ -59,12 +59,26 @@ public final class DartQuarterly {
      * 보고서 한 건 — 누적(억원)과 그 보고서의 3개월 금액(억원, 반기·3분기 보고서만 — V77 이전에 받은 행·1분기·사업보고서는 null).
      */
     public record Statement(ReportKey key, String fsDiv, BigDecimal revenue, BigDecimal operatingProfit, BigDecimal netIncome,
-                            BigDecimal revenueQuarter, BigDecimal operatingProfitQuarter, BigDecimal netIncomeQuarter) {
+                            BigDecimal revenueQuarter, BigDecimal operatingProfitQuarter, BigDecimal netIncomeQuarter,
+                            Prior prior) {
+        /** 비교 칸을 모르는 보고서. */
+        public Statement(ReportKey key, String fsDiv, BigDecimal revenue, BigDecimal operatingProfit, BigDecimal netIncome,
+                         BigDecimal revenueQuarter, BigDecimal operatingProfitQuarter, BigDecimal netIncomeQuarter) {
+            this(key, fsDiv, revenue, operatingProfit, netIncome, revenueQuarter, operatingProfitQuarter, netIncomeQuarter, null);
+        }
+
         /** 3개월 금액을 모르는 보고서. */
         public Statement(ReportKey key, String fsDiv, BigDecimal revenue, BigDecimal operatingProfit, BigDecimal netIncome) {
             this(key, fsDiv, revenue, operatingProfit, netIncome, null, null, null);
         }
     }
+
+    /** 보고서가 비교 칸에 적은 작년 값(억원) — 작년 같은 때까지의 누적과 작년 같은 3개월(반기·3분기 보고서만). 모르는 칸은 null. */
+    public record Prior(BigDecimal revenue, BigDecimal operatingProfit, BigDecimal netIncome,
+                        BigDecimal operatingProfitQuarter, BigDecimal netIncomeQuarter) {}
+
+    /** 작년 같은 분기(억원) — 둘 중 모르는 것은 null. */
+    public record YearAgo(BigDecimal operatingProfit, BigDecimal netIncome) {}
 
     /** 개별 분기(억원). */
     public record Quarter(String fiscalPeriod, LocalDate periodEnd, BigDecimal revenue, BigDecimal operatingProfit,
@@ -263,6 +277,49 @@ public final class DartQuarterly {
             out.add(new Quarter(fiscalPeriod(key), periodEnd(key), revenue, operating, net));
         }
         return out;
+    }
+
+    /**
+     * 분기마다 <b>그 분기를 말한 보고서가 적은 작년 같은 분기</b>(2026-12-28, V83) — 분기 이름({@link #fiscalPeriod}) → 값, 둘 다 모르면 없다.
+     * 1분기는 비교 누적이 곧 3개월이고, 반기·3분기는 비교 3개월 칸이다. 사업보고서엔 3개월 칸이 없어 비교 연간 − 3분기보고서의 비교 누적
+     * (4분기를 만드는 식과 같다 — 연결/별도가 다르거나 매출이 음수가 되면 모른다). 0 은 빈칸으로 본다(적지 않은 칸을 0 으로 낸 보고서).
+     */
+    public static Map<String, YearAgo> yearAgoQuarters(Collection<Statement> statements) {
+        Map<String, YearAgo> out = new HashMap<>();
+        if (statements == null) return out;
+        Map<ReportKey, Statement> byKey = new HashMap<>();
+        for (Statement s : statements) byKey.put(s.key(), s);
+        for (Statement s : byKey.values()) {
+            Prior p = s.prior();
+            if (p == null) continue;
+            ReportCode previous = previousOf(s.key().code());
+            Statement earlier = previous == null ? null : byKey.get(s.key().with(previous));
+            Prior before = earlier == null || !Objects.equals(earlier.fsDiv(), s.fsDiv()) ? null : earlier.prior();
+            BigDecimal operating;
+            BigDecimal net;
+            if (previous == null) {
+                operating = p.operatingProfit();
+                net = p.netIncome();
+            } else if (hasThreeMonthColumn(s.key().code())) {
+                operating = looksCumulative(p.operatingProfit(), p.operatingProfitQuarter(), before == null ? null : before.operatingProfit())
+                        ? null : p.operatingProfitQuarter();
+                net = looksCumulative(p.netIncome(), p.netIncomeQuarter(), before == null ? null : before.netIncome())
+                        ? null : p.netIncomeQuarter();
+            } else {
+                BigDecimal revenue = before == null ? null : minus(p.revenue(), before.revenue());
+                boolean mixed = before == null || (revenue != null && revenue.signum() < 0);
+                operating = mixed ? null : minus(p.operatingProfit(), before.operatingProfit());
+                net = mixed ? null : minus(p.netIncome(), before.netIncome());
+            }
+            operating = nonZero(operating);
+            net = nonZero(net);
+            if (operating != null || net != null) out.put(fiscalPeriod(s.key()), new YearAgo(operating, net));
+        }
+        return out;
+    }
+
+    private static BigDecimal nonZero(BigDecimal v) {
+        return v == null || v.signum() == 0 ? null : v;
     }
 
     /** 두 기준의 차이(분기) — 값이 다른 분기·나중 보고서 기준에서만 생기는 분기·없어지는 분기. 측정과 로그용. */

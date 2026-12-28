@@ -89,6 +89,46 @@ class RecentQuarterResultServiceTest {
         assertThat(own.yearAgoNetIncomeEok()).isNull();
     }
 
+    /** 운영 12/28: 한화시스템 3분기 991.5억. 작년에 낸 3분기는 225.21억이지만 올해 보고서의 비교 칸은 1,175.2억이다(작년 숫자를 다시 적었다). */
+    @Test
+    @DisplayName("재현: 회사가 작년 분기를 다시 적어 냈으면 그 값과 견준다 — '4.4배 늘었다'가 아니라 줄었다. 비교 칸이 없는 항목은 작년에 낸 값")
+    void restatedYearAgoQuarterWins() {
+        StockQuarterlyFinancial latest = row("272210", SEP, "991.50", "700");
+        latest.setYearAgoOperatingProfit(new BigDecimal("1175.20"));
+        stored(row("272210", LocalDate.of(2025, 9, 30), "225.21", "300"), latest);
+
+        RecentQuarterResultService.Quarter own = service().of(List.of("272210")).byCode().get("272210");
+
+        assertThat(own.yearAgoOperatingProfitEok()).isEqualByComparingTo("1175.20");
+        assertThat(own.yearAgoNetIncomeEok()).isEqualByComparingTo("300");
+    }
+
+    /** 카프로(006380)는 작년 보고서에 영업손실 48.42억을 양수로 적었고, 올해 비교 칸은 −48.42억이다. 비교 칸이 거꾸로인 회사도 있다. */
+    @Test
+    @DisplayName("크기는 같고 부호만 반대면 어느 쪽이 맞는지 모른다 — 이익으로도 손실로도 말하지 않는다. 다른 항목은 그대로")
+    void flippedSignIsUnknown() {
+        StockQuarterlyFinancial latest = row("006380", SEP, "0.05", "1");
+        latest.setYearAgoOperatingProfit(new BigDecimal("-48.42"));
+        stored(row("006380", LocalDate.of(2025, 9, 30), "48.42", "2"), latest);
+
+        RecentQuarterResultService.Quarter own = service().of(List.of("006380")).byCode().get("006380");
+        assertThat(own.yearAgoOperatingProfitEok()).isNull();
+        assertThat(own.yearAgoNetIncomeEok()).isEqualByComparingTo("2");
+    }
+
+    @Test
+    @DisplayName("작년 분기 행이 없는 새 상장 종목도 비교 칸이 있으면 견준다")
+    void newlyListedStockUsesTheComparativeColumn() {
+        StockQuarterlyFinancial latest = row("0011A0", SEP, "12", "9");
+        latest.setYearAgoOperatingProfit(new BigDecimal("7"));
+        latest.setYearAgoNetIncome(new BigDecimal("5"));
+        stored(row("0011A0", LocalDate.of(2026, 6, 30), "10", "8"), latest);
+
+        RecentQuarterResultService.Quarter own = service().of(List.of("0011A0")).byCode().get("0011A0");
+        assertThat(own.yearAgoOperatingProfitEok()).isEqualByComparingTo("7");
+        assertThat(own.yearAgoNetIncomeEok()).isEqualByComparingTo("5");
+    }
+
     @Test
     @DisplayName("다음 분기 보고서 기한이 지났는데도 그대로인 분기는 '최근 실적'이라 하지 않는다 — 실적 판정과 같은 규칙")
     void outdatedQuarterIsNotSaid() {

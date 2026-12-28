@@ -80,6 +80,17 @@ public class StockQuarterlyFinancial {
     @Column(precision = 15, scale = 2)
     private BigDecimal netIncome;
 
+    /**
+     * 이 분기를 말한 보고서가 비교 칸에 적은 <b>작년 같은 분기</b>의 영업이익(억원, 2026-12-28, V83). 회사가 사업을 떼거나 회계를 바꾸면
+     * 작년 숫자를 다시 적어 낸다 — 작년 분기 행(그때 낸 값)과 다를 수 있다. null = 모름(그때 낸 값을 쓴다).
+     */
+    @Column(precision = 15, scale = 2)
+    private BigDecimal yearAgoOperatingProfit;
+
+    /** 같은 칸의 당기순이익(억원). */
+    @Column(precision = 15, scale = 2)
+    private BigDecimal yearAgoNetIncome;
+
     /** 수집 출처 — {@link #SOURCE_KIS} · {@link #SOURCE_DART}. */
     @Column(nullable = false, length = 20)
     private String source;

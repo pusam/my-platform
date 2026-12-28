@@ -61,7 +61,7 @@ public class RecentQuarterResultService {
             Map<String, Integer> fiscalMonths = fiscalMonths(codes);
             Map<String, Quarter> byCode = new HashMap<>();
             rows.forEach((code, own) -> {
-                Quarter q = latest(QuarterlyFinancials.usableFromStored(own), fiscalMonths.get(code), today);
+                Quarter q = latest(own, fiscalMonths.get(code), today);
                 if (q != null) byCode.put(code, q);
             });
             return new Quarters(true, byCode);
@@ -71,12 +71,13 @@ public class RecentQuarterResultService {
         }
     }
 
-    private static Quarter latest(List<Figures> individuals, Integer fiscalMonth, LocalDate today) {
+    private static Quarter latest(List<StockQuarterlyFinancial> own, Integer fiscalMonth, LocalDate today) {
+        List<Figures> individuals = QuarterlyFinancials.usableFromStored(own);
         Figures newest = individuals.stream().filter(f -> f.periodEnd() != null)
                 .max(Comparator.comparing(Figures::periodEnd)).orElse(null);
         if (newest == null || (newest.operatingProfit() == null && newest.netIncome() == null)) return null;
         if (EarningSurpriseService.outdated(newest.periodEnd(), fiscalMonth, today)) return null;
-        Figures yearAgo = QuarterlyFinancials.sameQuarterYearAgo(individuals, newest);
+        Figures yearAgo = QuarterlyFinancials.comparableYearAgo(own, individuals, newest);
         return new Quarter(newest.periodEnd(), newest.operatingProfit(), yearAgo == null ? null : yearAgo.operatingProfit(),
                 newest.netIncome(), yearAgo == null ? null : yearAgo.netIncome());
     }

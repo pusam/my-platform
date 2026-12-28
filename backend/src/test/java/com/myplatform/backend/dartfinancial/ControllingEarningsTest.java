@@ -467,6 +467,25 @@ class ControllingEarningsTest {
     }
 
     @Test
+    @DisplayName("작년 같은 3개월(frmtrm_q_amount, V83) — 반기·3분기 손익 행에서, 작년 누적 칸도 있을 때만. 실측 한화시스템 3분기 1,175.2억")
+    void previousThreeMonthAmount() throws Exception {
+        String income = "{\"sj_div\":\"IS\",\"account_id\":\"%s\",\"thstrm_amount\":\"99150000000\",\"thstrm_add_amount\":\"250000000000\","
+                + "\"frmtrm_q_amount\":\"%s\",\"frmtrm_add_amount\":\"%s\"}";
+        com.fasterxml.jackson.databind.JsonNode list = new com.fasterxml.jackson.databind.ObjectMapper().readTree("["
+                + income.formatted("dart_OperatingIncomeLoss", "117520000000", "210000000000") + ","
+                + income.formatted("ifrs-full_ProfitLoss", "80000000000", "") + "]");
+
+        ControllingEarnings.Statement s = ControllingEarnings.parseStatement(list, ReportCode.Q3);
+        assertThat(s.operatingProfitQuarterPrev()).isEqualByComparingTo("1175.20");
+        assertThat(s.operatingProfitQuarter()).isEqualByComparingTo("991.50");
+        assertThat(s.netIncomeQuarterPrev()).as("작년 누적 칸이 비면 3개월인지 누적인지 모른다").isNull();
+        assertThat(ControllingEarnings.previousThreeMonth(list.get(0), ReportCode.H1)).isEqualByComparingTo("1175.20");
+        assertThat(ControllingEarnings.previousThreeMonth(list.get(0), ReportCode.Q1)).as("1분기는 작년 누적이 곧 3개월").isNull();
+        assertThat(ControllingEarnings.previousThreeMonth(list.get(0), ReportCode.FY)).isNull();
+        assertThat(ControllingEarnings.previousThreeMonth(null, ReportCode.H1)).isNull();
+    }
+
+    @Test
     @DisplayName("3개월 금액(V77) — 반기·3분기 보고서의 thstrm_amount, 누적 칸이 있을 때만. 1분기·사업보고서는 두지 않는다")
     void threeMonthAmount() throws Exception {
         // 다우기술 2026 반기 실제 값: 3개월 6,782억 · 누적 1조 1,653억

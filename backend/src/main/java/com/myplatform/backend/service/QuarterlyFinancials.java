@@ -494,6 +494,34 @@ public final class QuarterlyFinancials {
     }
 
     /**
+     * {@code latest} 와 견줄 작년 같은 분기 — <b>그 분기를 말한 보고서가 비교 칸에 다시 적은 값이 먼저</b>고, 없으면 작년에 낸 값이다
+     * (2026-12-28, §4c.63). 회사가 사업을 떼거나 회계를 바꾸면 작년 숫자를 다시 적어 낸다: 한화시스템 3분기 992억은 작년에 낸 225억의
+     * 4.4배로 보였지만 같은 기준의 작년은 1,175억(감소)이다. 크기는 같고 부호만 반대면 모른다 — 둘 중 하나는 손실을 양수로 적은 것인데
+     * 어느 쪽인지 정할 수 없다(12/28 운영 6쌍: 작년 보고서가 틀린 것 4 · 비교 칸이 틀린 것 2 — 카프로·아이톡시).
+     *
+     * @param rows {@code latest} 를 만든 저장 행들 — 비교 칸은 그 분기의 행에 있다
+     * @return 둘 다 모르면 null
+     */
+    public static Figures comparableYearAgo(List<StockQuarterlyFinancial> rows, List<Figures> individuals, Figures latest) {
+        Figures own = sameQuarterYearAgo(individuals, latest);
+        if (rows == null || latest == null || latest.periodEnd() == null) return own;
+        StockQuarterlyFinancial row = rows.stream().filter(r -> latest.periodEnd().equals(r.getPeriodEnd())).findFirst().orElse(null);
+        if (row == null || (row.getYearAgoOperatingProfit() == null && row.getYearAgoNetIncome() == null)) return own;
+        YearMonth period = YearMonth.from(latest.periodEnd()).minusYears(1);
+        return new Figures(String.format("%04d%02d", period.getYear(), period.getMonthValue()), period.atEndOfMonth(),
+                own == null ? null : own.revenue(),
+                restatedOr(row.getYearAgoOperatingProfit(), own == null ? null : own.operatingProfit()),
+                restatedOr(row.getYearAgoNetIncome(), own == null ? null : own.netIncome()), false);
+    }
+
+    private static BigDecimal restatedOr(BigDecimal restated, BigDecimal own) {
+        if (restated == null) return own;
+        boolean flipped = own != null && own.signum() * restated.signum() < 0
+                && own.add(restated).abs().compareTo(new BigDecimal("0.02")) <= 0;   // 억원 소수 둘째 자리 반올림 차
+        return flipped ? null : restated;
+    }
+
+    /**
      * 개별 분기 목록에서 <b>비교 가능한 최신 인접 2분기</b>를 고른다.
      *
      * <p>가장 최근 것과 그 3개월 전 것이 모두 있어야 한다. 중간 분기가 결측이면

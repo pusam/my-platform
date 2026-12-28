@@ -2,8 +2,10 @@ package com.myplatform.backend.dartfinancial;
 
 import com.myplatform.backend.dartfinancial.ControllingEarnings.ReportCode;
 import com.myplatform.backend.dartfinancial.ControllingEarnings.ReportKey;
+import com.myplatform.backend.dartfinancial.DartQuarterly.Prior;
 import com.myplatform.backend.dartfinancial.DartQuarterly.Quarter;
 import com.myplatform.backend.dartfinancial.DartQuarterly.Statement;
+import com.myplatform.backend.dartfinancial.DartQuarterly.YearAgo;
 import com.myplatform.backend.entity.StockQuarterlyFinancial;
 import com.myplatform.backend.service.QuarterlyFinancials;
 import org.junit.jupiter.api.DisplayName;
@@ -13,6 +15,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -412,5 +415,46 @@ class DartQuarterlyTest {
         assertThat(q(latest, "202603").revenue()).isEqualByComparingTo("100");
         assertThat(q(latest, "202606")).isNull();
         assertThat(q(latest, "202609").revenue()).isEqualByComparingTo("130");
+    }
+
+    // ------------------------------------------------------------------ 그 보고서가 적은 작년 같은 분기 (2026-12-28, V83)
+
+    /** 비교 칸까지 아는 보고서 — 당기 값은 이 계산에 쓰이지 않는다. */
+    private static Statement prior(int year, ReportCode code, String fs, String revenue, String operating, String net,
+                                   String operatingQ, String netQ) {
+        return new Statement(new ReportKey(year, code), fs, null, null, null, null, null, null,
+                new Prior(d(revenue), d(operating), d(net), d(operatingQ), d(netQ)));
+    }
+
+    @Test
+    @DisplayName("작년 같은 분기 — 1분기는 비교 누적, 반기·3분기는 비교 3개월 칸, 4분기는 비교 연간 − 3분기보고서의 비교 누적")
+    void yearAgoComesFromTheReportOfThatQuarter() {
+        Map<String, YearAgo> out = DartQuarterly.yearAgoQuarters(List.of(
+                prior(2026, ReportCode.Q1, "CFS", "100", "30", "20", null, null),
+                prior(2026, ReportCode.H1, "CFS", "220", "70", "50", "41", "29"),
+                prior(2026, ReportCode.Q3, "CFS", "360", "120", "90", "1175.20", "44"),
+                prior(2026, ReportCode.FY, "CFS", "500", "150", "100", null, null)));
+
+        assertThat(out).containsOnlyKeys("202603", "202606", "202609", "202612");
+        assertThat(out.get("202603").operatingProfit()).isEqualByComparingTo("30");
+        assertThat(out.get("202606").operatingProfit()).as("70 − 30 = 40 이 아니라 그 보고서가 적은 3개월").isEqualByComparingTo("41");
+        assertThat(out.get("202609").operatingProfit()).isEqualByComparingTo("1175.20");
+        assertThat(out.get("202609").netIncome()).isEqualByComparingTo("44");
+        assertThat(out.get("202612").operatingProfit()).isEqualByComparingTo("30");
+        assertThat(out.get("202612").netIncome()).isEqualByComparingTo("10");
+    }
+
+    @Test
+    @DisplayName("모르면 없다 — 3개월 칸을 안 읽은 반기·3분기, 0 으로 낸 빈칸, 누적을 3개월 칸에 적은 보고서, 앞 보고서와 구분이 다른 4분기")
+    void unknownYearAgoIsAbsent() {
+        assertThat(DartQuarterly.yearAgoQuarters(null)).isEmpty();
+        assertThat(DartQuarterly.yearAgoQuarters(List.of(st(2026, ReportCode.Q3, "CFS", "360", "120", "90")))).isEmpty();
+        assertThat(DartQuarterly.yearAgoQuarters(List.of(prior(2026, ReportCode.Q3, "CFS", "360", "120", "90", null, null)))).isEmpty();
+        assertThat(DartQuarterly.yearAgoQuarters(List.of(prior(2026, ReportCode.H1, "CFS", "220", "70", "50", "0", "0")))).isEmpty();
+        assertThat(DartQuarterly.yearAgoQuarters(List.of(prior(2026, ReportCode.Q3, "CFS", "360", "120", "90", "120", "44")))
+                .get("202609")).as("영업이익만 누적이 적혔다").isEqualTo(new YearAgo(null, d("44")));
+        assertThat(DartQuarterly.yearAgoQuarters(List.of(
+                prior(2026, ReportCode.Q3, "OFS", "360", "120", "90", "40", "30"),
+                prior(2026, ReportCode.FY, "CFS", "500", "150", "100", null, null)))).containsOnlyKeys("202609");
     }
 }

@@ -133,6 +133,18 @@ public class DartControllingFinancial {
     @Column(name = "total_net_income_q", precision = 15, scale = 2)
     private BigDecimal totalNetIncomeQ;
 
+    /** 이 보고서가 비교 칸에 적은 작년 같은 3개월의 영업이익(억원) — 반기·3분기 보고서만(V83, 2026-12-28). */
+    @Column(name = "operating_profit_q_prev", precision = 15, scale = 2)
+    private BigDecimal operatingProfitQPrev;
+
+    /** 같은 칸의 당기순이익(억원, 비지배 포함). */
+    @Column(name = "total_net_income_q_prev", precision = 15, scale = 2)
+    private BigDecimal totalNetIncomeQPrev;
+
+    /** 비교 3개월 칸을 읽으려 해 본 행인가 — V83 이전에 받은 행은 그 종목의 최신 보고서만 한 번 다시 받는다. */
+    @Column(nullable = false)
+    private boolean quarterPrevParsed;
+
     /** 3개월 칸을 읽으려 해 본 행인가 — V77 이전에 받은 반기·3분기 보고서만 한 번 다시 받는다(없어서 못 읽은 행도 true). */
     @Column(nullable = false)
     private boolean quarterParsed;
@@ -162,6 +174,7 @@ public class DartControllingFinancial {
     /** 개별 분기 환산 입력으로 — 순이익은 비지배 포함(KIS 분기 원본의 thtr_ntin 과 같은 정의). */
     DartQuarterly.Statement toStatement(ControllingEarnings.ReportKey key) {
         return new DartQuarterly.Statement(key, fsDiv, revenue, operatingProfit, totalNetIncome,
-                revenueQ, operatingProfitQ, totalNetIncomeQ);
+                revenueQ, operatingProfitQ, totalNetIncomeQ,
+                new DartQuarterly.Prior(revenuePrev, operatingProfitPrev, totalNetIncomePrev, operatingProfitQPrev, totalNetIncomeQPrev));
     }
 }
