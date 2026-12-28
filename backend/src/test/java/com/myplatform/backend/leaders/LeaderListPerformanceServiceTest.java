@@ -111,18 +111,25 @@ class LeaderListPerformanceServiceTest {
     void responseCarriesPerformance() {
         LeaderStockService leaders = mock(LeaderStockService.class);
         LeaderStockService.LeaderList list = mock(LeaderStockService.LeaderList.class);
+        when(list.items()).thenReturn(List.of(new LeaderStockService.LeaderItem(1, "000660", "SK하이닉스", "KOSPI", null, null, null, null, null,
+                null, null, null, null)));
         when(leaders.getLeaders(anyInt())).thenReturn(list);
+        // 카드의 최근 분기 이익(2026-12-28) — 목록에 든 종목만 묻는다
+        var quarters = mock(com.myplatform.backend.service.RecentQuarterResultService.class);
+        var quarter = new com.myplatform.backend.service.RecentQuarterResultService.Quarters(true, Map.of());
+        when(quarters.of(List.of("000660"))).thenReturn(quarter);
         data();
         LeaderListPerformanceService s = service(day(22).atTime(16, 37, 50));
         s.measureLeaderListPerformance();
 
-        Map<?, ?> body = (Map<?, ?>) new LeaderStockController(leaders, s).list(20).getBody();
+        Map<?, ?> body = (Map<?, ?>) new LeaderStockController(leaders, s, quarters).list(20).getBody();
         assertThat(body.get("data")).isSameAs(list);
         assertThat(body.get("performance")).isSameAs(s.latest());
+        assertThat(body.get("quarter")).isSameAs(quarter);
 
         LeaderListPerformanceService broken = mock(LeaderListPerformanceService.class);
         when(broken.latest()).thenThrow(new IllegalStateException("redis"));
-        Map<?, ?> kept = (Map<?, ?>) new LeaderStockController(leaders, broken).list(20).getBody();
+        Map<?, ?> kept = (Map<?, ?>) new LeaderStockController(leaders, broken, quarters).list(20).getBody();
         assertThat(kept.get("dataAvailable")).isEqualTo(true);
         assertThat(kept.get("data")).isSameAs(list);
         assertThat(kept.get("performance")).isNull();

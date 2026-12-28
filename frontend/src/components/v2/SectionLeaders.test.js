@@ -174,4 +174,17 @@ describe('SectionLeaders', () => {
     expect(w.findAll('.leaders-item')).toHaveLength(3)
     expect(w.text()).not.toContain('불러오지 못했습니다')
   })
+
+  it('종목마다 최근 분기 이익을 보이고 아래에 무엇과 견준 값인지 적는다(2026-12-28) — 서버가 주지 않으면 줄이 없다', async () => {
+    const quarter = { available: true, byCode: { '000660': { periodEnd: '2026-09-30', operatingProfitEok: 200, yearAgoOperatingProfitEok: 100 } } }
+    const w = await mountWith({ data: { success: true, dataAvailable: true, data: LIST, quarter } })
+    const rows = w.findAll('.leaders-item')
+    expect(rows[0].text().replace(/\s+/g, ' ')).toContain('7~9월 영업이익 1년 전보다 +100%')
+    expect(rows[1].find('.quarter-result').exists()).toBe(false)
+    expect(w.find('.leaders-foot').text()).toContain('분기 이익은 최근 분기를 1년 전 같은 분기와 견준 값(공시)')
+
+    const old = await mountWith(ok(LIST))
+    expect(old.find('.quarter-result').exists()).toBe(false)
+    expect(old.find('.leaders-foot').text()).not.toContain('분기 이익은')
+  })
 })

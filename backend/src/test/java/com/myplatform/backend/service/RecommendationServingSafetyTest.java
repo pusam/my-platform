@@ -72,7 +72,7 @@ class RecommendationServingSafetyTest {
     @Test
     void unavailableInputsMustNotBecomeSuccessfulStandAsideAdvice() {
         when(snapshots.findLatestSnapshot()).thenThrow(new IllegalStateException("database unavailable"));
-        var controller = new RecommendationController(service, mock(JudgmentBoardService.class), mock(ValueListPerformanceService.class), mock(com.myplatform.backend.service.RecentNetBuyService.class), mock(ValueDividendService.class));
+        var controller = new RecommendationController(service, mock(JudgmentBoardService.class), mock(ValueListPerformanceService.class), mock(com.myplatform.backend.service.RecentNetBuyService.class), mock(ValueDividendService.class), mock(com.myplatform.backend.service.RecentQuarterResultService.class));
         Map<?, ?> body = (Map<?, ?>) controller.getTop5().getBody();
         assertThat(body.get("success")).isEqualTo(false);
     }

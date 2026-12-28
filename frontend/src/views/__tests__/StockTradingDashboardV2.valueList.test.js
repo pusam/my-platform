@@ -359,6 +359,30 @@ describe('💎저평가 카드의 배당수익률(2026-12-28)', () => {
   })
 })
 
+describe('💎저평가 카드의 최근 분기 이익', () => {
+  const QUARTER = { available: true, byCode: { '011780': { periodEnd: '2026-09-30', operatingProfitEok: -208.28, yearAgoOperatingProfitEok: 844.34 } } }
+
+  it('카드에 그 줄이 있고, 목록 아래에 무엇과 견준 값인지 적는다', () => {
+    const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8')
+    expect(src).toContain('<QuarterResultLine class="rec-multiples" :stock-code="rec.stockCode" :quarters="valueQuarter" />')
+    const foot = (valueQuarter) => Comp.computed.valueListFoot.call(
+      { valueTraded: { floor: 5, basisDate: '2026-12-24', depth: null }, valueTradableOnly: false, valueNetBuy: null, valueDividend: null, valueQuarter })
+    expect(foot(QUARTER)).toContain('분기 이익은 최근 분기를 1년 전 같은 분기와 견준 값(공시)')
+    expect(foot(null)).not.toContain('분기 이익은')
+  })
+
+  it('응답의 분기 이익을 담고, 보기를 바꾸면 새 응답이 올 때까지 비운다', async () => {
+    recommendationAPI.getValueTop10.mockResolvedValueOnce({ data: { dataAvailable: true, data: [{ stockCode: '011780' }], quarter: QUARTER } })
+    const ctx = { valueTopLoading: false, valueTop10: [], valueQuarter: null }
+    await Comp.methods.refreshValueTop10.call(ctx)
+    expect(ctx.valueQuarter).toEqual(QUARTER)
+
+    ctx.refreshValueTop10 = vi.fn()
+    Comp.methods.reloadValueList.call(ctx)
+    expect(ctx.valueQuarter).toBeNull()
+  })
+})
+
 describe('💎저평가 카드의 외국인+기관 순매수', () => {
   const NET = { available: true, windowDays: 20, from: '2026-11-27', through: '2026-12-24',
     byCode: { 105630: { sumEok: 0.33, days: 20 }, 225590: { sumEok: -12.4, days: 11 }, '000660': { sumEok: 0, days: 20 } } }

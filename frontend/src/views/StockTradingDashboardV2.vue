@@ -217,6 +217,8 @@
                 <span class="rec-name">{{ rec.stockName }}</span>
                 <!-- 순서를 정한 PER·PBR(2026-11-10) — 상위가 전부 만점이라 순서는 이 값으로 정해진다 -->
                 <span v-if="valueMultiplesLine(rec, valueDividend)" class="rec-multiples">{{ valueMultiplesLine(rec, valueDividend) }}</span>
+                <!-- 최근 분기 이익(2026-12-28) — PER 은 지난 네 분기 이익이라 방금 적자로 돌아선 회사도 싸 보인다 -->
+                <QuarterResultLine class="rec-multiples" :stock-code="rec.stockCode" :quarters="valueQuarter" />
                 <!-- 하루 평균 거래대금(2026-12-28) — 하한(5억)이 안 되면 경고색. 폰에서도 보인다 -->
                 <span v-if="valueTradedLine(rec, valueTraded)" class="rec-multiples"
                       :class="{ 'rec-traded-thin': valueTradedLine(rec, valueTraded).thin }">{{ valueTradedLine(rec, valueTraded).text }}</span>
@@ -657,6 +659,7 @@ import SectionBacktest from '../components/v2/SectionBacktest.vue'
 import SectionJudgmentBoard from '../components/v2/SectionJudgmentBoard.vue'
 import SectionLeaders from '../components/v2/SectionLeaders.vue'
 import ListPerformanceLine from '../components/v2/ListPerformanceLine.vue'
+import QuarterResultLine from '../components/v2/QuarterResultLine.vue'
 import StockSearchModal from '../components/v2/StockSearchModal.vue'
 import SectionTotalRecommendation from '../components/v2/SectionTotalRecommendation.vue'
 import TodayBriefingTab from '../components/v2/TodayBriefingTab.vue'
@@ -683,7 +686,7 @@ import {
 import { botSummarySignal, investorReason, withUnifiedChange, signalCodes } from '../utils/phaseSignals'
 import {
   topNetSum, supplyBasisLabel, supplyTotalNote, consecutiveThroughLabel, VALUE_LIST_BASIS, VALUE_LIST_RULES, valueMultiplesLine,
-  VALUE_SIZE_CHOICES, normalizeValueSize, valueTradedLine, valueNetLine, valueNetNote, valueDividendNote,
+  VALUE_SIZE_CHOICES, normalizeValueSize, valueTradedLine, valueNetLine, valueNetNote, valueDividendNote, quarterResultNote,
   isThinTraded, signClass, signedPercentOrDash
 } from '../utils/marketDataLabels'
 
@@ -754,6 +757,7 @@ export default {
     SectionJudgmentBoard,
     SectionLeaders,
     ListPerformanceLine,
+    QuarterResultLine,
     StockSearchModal,
     SectionTotalRecommendation,
     TodayBriefingTab,
@@ -804,6 +808,8 @@ export default {
       valueNetBuy: null,
       // 배당수익률(2026-12-28, 표시 전용) — { basisDate, yieldPct: { 종목코드: % } }. 서버가 아직 받지 못했으면 null
       valueDividend: null,
+      // 최근 분기 이익과 1년 전 같은 분기(2026-12-28) — 서버 응답의 quarter
+      valueQuarter: null,
       // 고른 보기의 지난 성적 — '이 목록대로 샀다면'(2026-12-28). 아직 재지 않았으면 null
       valuePerformance: null,
       valueTradablePerformance: null,
@@ -1048,7 +1054,7 @@ export default {
     // 목록 아래 한 문단 — 순서 규칙과 '하루 거래'의 정의, 거래되는 종목만 볼 때는 어디까지 확인했는지.
     valueListFoot() {
       const { floor, basisDate, depth } = this.valueTraded
-      const extra = [valueNetNote(this.valueNetBuy), valueDividendNote(this.valueDividend)].filter(Boolean).map(t => ` · ${t}`).join('')
+      const extra = [quarterResultNote(this.valueQuarter), valueNetNote(this.valueNetBuy), valueDividendNote(this.valueDividend)].filter(Boolean).map(t => ` · ${t}`).join('')
       if (!basisDate) return VALUE_LIST_RULES + extra
       const day = `${Number(String(basisDate).slice(5, 7))}/${Number(String(basisDate).slice(8, 10))}`
       const only = this.valueTradableOnly && floor != null
@@ -1456,6 +1462,7 @@ export default {
         this.valueTradablePerformance = body?.tradablePerformance ?? null
         this.valueNetBuy = body?.netBuy ?? null
         this.valueDividend = body?.dividend ?? null
+        this.valueQuarter = body?.quarter ?? null
       } catch {
         if (seq !== this._valueReqSeq) return
         // 갱신 실패 시 기존 값 유지 — 보여 줄 값이 없을 때만 '불러오지 못했습니다'
@@ -1486,6 +1493,7 @@ export default {
       this.valueTradablePerformance = null
       this.valueNetBuy = null
       this.valueDividend = null
+      this.valueQuarter = null
       this.refreshValueTop10()
     },
     // 성장주 TOP 10 — 저평가와 별도 트랙. 분기 데이터라 첫 진입 + 30분 캐시.

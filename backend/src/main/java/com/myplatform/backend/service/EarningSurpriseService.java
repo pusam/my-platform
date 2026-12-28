@@ -204,7 +204,7 @@ public class EarningSurpriseService {
     }
 
     /** 그 분기가 '최신 실적'이라 하기엔 묵었는가 — 200일이 넘었거나, 다음 분기 보고서 기한이 지났는데 그 분기를 모른다(§4c.69). */
-    private static boolean outdated(LocalDate periodEnd, Integer fiscalMonth, LocalDate today) {
+    static boolean outdated(LocalDate periodEnd, Integer fiscalMonth, LocalDate today) {
         return periodEnd.isBefore(today.minusDays(QUARTER_MAX_AGE_DAYS))
                 || QuarterlyFinancials.isSuperseded(periodEnd, fiscalMonth, today);
     }

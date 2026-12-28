@@ -2,6 +2,7 @@ package com.myplatform.backend.controller;
 
 import com.myplatform.backend.service.JudgmentBoardService;
 import com.myplatform.backend.service.RecentNetBuyService;
+import com.myplatform.backend.service.RecentQuarterResultService;
 import com.myplatform.backend.service.ValueDividendService;
 import com.myplatform.backend.service.RecommendationService;
 import com.myplatform.backend.service.ValueListPerformanceService;
@@ -21,6 +22,7 @@ public class RecommendationController {
     private final ValueListPerformanceService valueListPerformanceService;
     private final RecentNetBuyService recentNetBuyService;
     private final ValueDividendService valueDividendService;
+    private final RecentQuarterResultService recentQuarterResultService;
 
     @GetMapping("/top5")
     public ResponseEntity<?> getTop5() {
@@ -84,15 +86,19 @@ public class RecommendationController {
         body.put("tradablePerformance", tradable ? null : valueListPerformanceService.of(minCapEok, true));
         body.put("netBuy", netBuyOf(response));
         // 카드의 배당수익률(2026-12-28) — 표시 전용. 아침에 받아 둔 값만 읽는다(이 요청이 바깥 사이트를 기다리지 않는다). 아직 받지 못했으면 null
-        body.put("dividend", valueDividendService.of(response.getItems().stream()
-                .map(RecommendationService.RecommendationDto::getStockCode).toList()));
+        body.put("dividend", valueDividendService.of(codesOf(response)));
+        // 카드의 최근 분기 이익(2026-12-28) — 표시 전용. PER 은 지난 네 분기 이익으로 나눈 값이라 방금 적자로 돌아선 회사도 싸 보인다
+        body.put("quarter", recentQuarterResultService.of(codesOf(response)));
         return ResponseEntity.ok(body);
     }
 
     /** 카드의 외국인+기관 20거래일 순매수(2026-12-28) — 표시 전용(점수·순서와 무관). 👑주도주 목록의 순매수 칸과 같은 계산이다. */
     private RecentNetBuyService.Window netBuyOf(RecommendationService.Top5Response response) {
-        return recentNetBuyService.of(response.getItems().stream()
-                .map(RecommendationService.RecommendationDto::getStockCode).toList());
+        return recentNetBuyService.of(codesOf(response));
+    }
+
+    private static java.util.List<String> codesOf(RecommendationService.Top5Response response) {
+        return response.getItems().stream().map(RecommendationService.RecommendationDto::getStockCode).toList();
     }
 
     /**

@@ -26,7 +26,7 @@ class RecommendationTop5LiquidityKeysTest {
         r.applyLiquidity(5.0, null);   // DB 스냅샷 — 뺀 수·후보 수 모름
         when(service.getTop5()).thenReturn(r);
 
-        Map<String, Object> body = (Map<String, Object>) new RecommendationController(service, mock(JudgmentBoardService.class), mock(ValueListPerformanceService.class), mock(RecentNetBuyService.class), mock(com.myplatform.backend.service.ValueDividendService.class))
+        Map<String, Object> body = (Map<String, Object>) new RecommendationController(service, mock(JudgmentBoardService.class), mock(ValueListPerformanceService.class), mock(RecentNetBuyService.class), mock(com.myplatform.backend.service.ValueDividendService.class), mock(com.myplatform.backend.service.RecentQuarterResultService.class))
                 .getTop5().getBody();
 
         assertThat(body).containsEntry("minAvgTradedValueEok", 5.0)
@@ -49,7 +49,7 @@ class RecommendationTop5LiquidityKeysTest {
         RecentNetBuyService.Window window = new RecentNetBuyService.Window(true, 20, null, null, Map.of());
         when(netBuy.of(List.of("011200", "451760"))).thenReturn(window);
 
-        Map<String, Object> body = (Map<String, Object>) new RecommendationController(service, mock(JudgmentBoardService.class), mock(ValueListPerformanceService.class), netBuy, mock(com.myplatform.backend.service.ValueDividendService.class))
+        Map<String, Object> body = (Map<String, Object>) new RecommendationController(service, mock(JudgmentBoardService.class), mock(ValueListPerformanceService.class), netBuy, mock(com.myplatform.backend.service.ValueDividendService.class), mock(com.myplatform.backend.service.RecentQuarterResultService.class))
                 .getTop5().getBody();
 
         assertThat(body.get("netBuy")).isSameAs(window);

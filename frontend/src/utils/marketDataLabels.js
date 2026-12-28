@@ -236,6 +236,60 @@ export function valueDividendNote(dividend) {
   return `배당은 최근 1년 배당 ÷ ${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))} 종가(네이버 증권)`
 }
 
+/** 분기 말일 → 그 석 달 '7~9월' — 결산월이 회사마다 달라 '3분기'라 하지 않는다. 못 읽으면 null. */
+function quarterMonths(iso) {
+  const end = typeof iso === 'string' ? Number(iso.slice(5, 7)) : NaN
+  return end >= 1 && end <= 12 ? `${((end + 9) % 12) + 1}~${end}월` : null
+}
+
+/**
+ * 카드의 최근 분기 이익 — '7~9월 영업이익 1년 전보다 -51%'(2026-12-28). PER 은 지난 네 분기 이익으로 나눈 값이라 방금 적자로 돌아선
+ * 회사도 싸 보인다. 사실만 보인다(점수·순서와 무관). 1년 전이 손실이거나 모르면 % 를 만들지 않고 금액으로 말한다.
+ * @param quarters 서버 응답의 quarter { byCode } — 금액은 억 원
+ * @returns {{ text: string, sign: string }[] | null} 이어 붙일 조각들. 모르면 null(줄을 만들지 않는다)
+ */
+export function quarterResultParts(stockCode, quarters) {
+  const q = quarters?.byCode?.[stockCode]
+  const months = quarterMonths(q?.periodEnd)
+  if (!months) return null
+  const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
+  const operating = num(q.operatingProfitEok)
+  const net = num(q.netIncomeEok)
+  // 영업이익을 모르면 순이익으로
+  const [kind, now, ago] = operating != null
+    ? ['영업', operating, num(q.yearAgoOperatingProfitEok)]
+    : ['순', net, num(q.yearAgoNetIncomeEok)]
+  if (now == null) return null
+
+  const parts = []
+  const say = (text, sign = '') => parts.push({ text, sign })
+  if (now < 0) {
+    say(`${months} `)
+    say(`${kind}손실 ${tradedEokText(-now)}`, 'negative')
+    if (ago) say(ago > 0 ? ' · 1년 전엔 이익' : ' · 1년 전에도 손실')
+  } else if (ago > 0) {
+    const pct = Math.round((now / ago - 1) * 100)
+    say(`${months} ${kind}이익 1년 전보다 `)
+    say(`${pct > 0 ? '+' : ''}${pct.toLocaleString('ko-KR')}%`, signClass(pct))
+  } else {
+    say(`${months} ${kind}이익 ${now === 0 ? '0원' : tradedEokText(now)}`)
+    if (ago < 0) say(' · 1년 전엔 손실')
+  }
+  // PER 은 순이익으로 나눈 값이라, 영업이익이 나도 순손실이면 그 말이 있어야 한다
+  if (operating >= 0 && operating != null && net < 0) {
+    say(' · ')
+    say(`순손실 ${tradedEokText(-net)}`, 'negative')
+  }
+  return parts
+}
+
+/** 목록 아래 한 줄 — 분기 이익을 무엇과 견준 값인지. 못 읽었으면 그렇게 말하고, 보이는 값이 없으면 빈 문자열. */
+export function quarterResultNote(quarters) {
+  if (!quarters) return ''
+  if (quarters.available === false) return '분기 이익은 조회하지 못했습니다'
+  return Object.keys(quarters.byCode || {}).length ? '분기 이익은 최근 분기를 1년 전 같은 분기와 견준 값(공시)' : ''
+}
+
 /** 하루 평균 거래대금(억 원) → '3,300만원'·'4.96억'·'12.3억'·'909억'(2026-12-28). 작은 값이 '0억'으로 뭉개지지 않게 — 모르면 '-'. */
 export function tradedEokText(eok) {
   if (eok == null || eok === '') return '-'

@@ -33,6 +33,9 @@ public interface StockQuarterlyFinancialRepository extends JpaRepository<StockQu
             + "ORDER BY q.stockCode ASC, q.periodEnd ASC")
     List<StockQuarterlyFinancial> findAllSince(@Param("minPeriodEnd") LocalDate minPeriodEnd);
 
+    /** 목록에 든 종목들의 분기 행 — 카드의 최근 분기 이익용(2026-12-28). */
+    List<StockQuarterlyFinancial> findByStockCodeInAndPeriodEndGreaterThanEqual(java.util.Collection<String> stockCodes, LocalDate minPeriodEnd);
+
     /** 출처별 행 수 — DART 채우기 부팅 따라잡기 판단용. */
     long countBySource(String source);
 

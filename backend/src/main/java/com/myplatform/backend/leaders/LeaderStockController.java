@@ -1,6 +1,7 @@
 package com.myplatform.backend.leaders;
 
 import com.myplatform.backend.listperformance.ListPerformanceStore;
+import com.myplatform.backend.service.RecentQuarterResultService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -23,6 +24,7 @@ public class LeaderStockController {
 
     private final LeaderStockService leaderStockService;
     private final LeaderListPerformanceService performanceService;
+    private final RecentQuarterResultService quarterResultService;
 
     @GetMapping
     public ResponseEntity<?> list(@RequestParam(defaultValue = "20") int limit) {
@@ -34,6 +36,8 @@ public class LeaderStockController {
             body.put("dataAvailable", true);
             body.put("data", list);
             body.put("performance", performance());
+            // 최근 분기 이익(2026-12-28) — 표시 전용. 못 읽으면 available=false 이고 목록은 그대로 나간다
+            body.put("quarter", quarterResultService.of(list.items().stream().map(LeaderStockService.LeaderItem::stockCode).toList()));
         } catch (Exception e) {
             // 조회 실패를 빈 목록('아직 계산 전')으로 보이지 않는다(§4c)
             log.warn("[주도주] 목록 조회 실패: {}", e.getMessage());

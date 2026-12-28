@@ -145,6 +145,23 @@ class ValueDividendServiceTest {
     }
 
     @Test
+    @DisplayName("목록 응답이 그 종목들의 최근 분기 이익을 싣는다 — 크기를 고른 목록도 같다(2026-12-28)")
+    void listResponseCarriesTheLatestQuarters() {
+        RecommendationService recommendations = mock(RecommendationService.class);
+        when(recommendations.getValueTop10View(10_000, false)).thenReturn(new RecommendationService.Top5Response(
+                List.of(RecommendationService.RecommendationDto.builder().stockCode("011780").totalScore(100).build()),
+                "10:00 기준", true, Map.of()));
+        var quarters = mock(com.myplatform.backend.service.RecentQuarterResultService.class);
+        var known = new com.myplatform.backend.service.RecentQuarterResultService.Quarters(true, Map.of());
+        when(quarters.of(List.of("011780"))).thenReturn(known);
+
+        Map<?, ?> body = (Map<?, ?>) new RecommendationController(recommendations, mock(JudgmentBoardService.class),
+                mock(ValueListPerformanceService.class), mock(RecentNetBuyService.class), service(MORNING), quarters).getValueTop10(10_000, false).getBody();
+
+        assertThat(body.get("quarter")).isSameAs(known);
+    }
+
+    @Test
     @DisplayName("목록 응답이 그 종목들의 배당수익률을 싣는다 — 점수·순서는 그대로다")
     void listResponseCarriesTheYields() {
         stored(BASIS, Map.of("003800", new BigDecimal("7.33"), "000270", new BigDecimal("6.10")));
@@ -155,7 +172,7 @@ class ValueDividendServiceTest {
                 "10:00 기준", true, Map.of()));
 
         Map<?, ?> body = (Map<?, ?>) new RecommendationController(recommendations, mock(JudgmentBoardService.class),
-                mock(ValueListPerformanceService.class), mock(RecentNetBuyService.class), service(MORNING)).getValueTop10(0, false).getBody();
+                mock(ValueListPerformanceService.class), mock(RecentNetBuyService.class), service(MORNING), mock(com.myplatform.backend.service.RecentQuarterResultService.class)).getValueTop10(0, false).getBody();
 
         assertThat(((ValueDividendService.Snapshot) body.get("dividend")).yieldPct()).containsOnlyKeys("003800");
         assertThat(((List<?>) body.get("data"))).extracting("stockCode").containsExactly("225590", "003800");
