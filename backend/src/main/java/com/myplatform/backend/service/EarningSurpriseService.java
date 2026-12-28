@@ -64,6 +64,10 @@ public class EarningSurpriseService {
     @Autowired(required = false)
     private RiskManagementService riskManagementService;
 
+    /** 이름을 올린 종목의 '거래 적음' 한 줄(§4b.9, 2026-12-28) — 표시 전용. 없으면(단위 테스트) 붙이지 않는다. */
+    @Autowired(required = false)
+    private ValueTradedValueService tradedValueService;
+
     java.time.Clock clock = java.time.Clock.systemDefaultZone();
 
     /**
@@ -556,6 +560,9 @@ public class EarningSurpriseService {
             String typeEmoji = s.getSurpriseType() == SurpriseType.TURNAROUND ? "\uD83D\uDD04" : "\uD83D\uDCC8";
             sb.append(String.format("%s <b>%d. %s</b> (%s)\n",
                     typeEmoji, idx++, s.getStockName(), s.getStockCode()));
+            if (tradedValueService != null) {
+                sb.append(TelegramNotificationService.riskLine(tradedValueService.tradingNote(s.getStockCode())));
+            }
             if (riskManagementService != null) {
                 sb.append(TelegramNotificationService.riskLine(
                         riskManagementService.recentRiskNote(s.getStockCode(), s.getStockName())));

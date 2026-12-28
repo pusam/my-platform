@@ -44,6 +44,10 @@ public class QuantScreenerService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private RiskManagementService riskManagementService;
 
+    /** 아침 알림에 붙일 '거래 적음' 한 줄(2026-12-28, 표시 전용). 없으면(단위테스트) 붙이지 않는다. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ValueTradedValueService tradedValueService;
+
     private static final BigDecimal MAX_DEBT_RATIO = new BigDecimal("200"); // 부채비율 상한 200%
 
     /**
@@ -622,7 +626,7 @@ public class QuantScreenerService {
                 .map(s -> new TelegramNotificationService.StockLine(s.getStockName(), s.getStockCode(), s.getCurrentPrice(),
                         "PER " + oneDecimal(s.getPer(), "배") + " · ROE " + oneDecimal(s.getRoe(), "%")
                                 + " · 영업이익률 " + oneDecimal(s.getOperatingMargin(), "%"),
-                        riskNoteOf(s)))
+                        riskNoteOf(s), tradingNoteOf(s)))
                 .toList();
         return sendStockList("✨ 마법의 공식 상위", lines);
     }
@@ -636,7 +640,7 @@ public class QuantScreenerService {
     public int sendTurnaroundAlerts(Integer topN) {
         List<TelegramNotificationService.StockLine> lines = getTurnaroundStocks(topN == null ? 3 : topN).stream()
                 .map(s -> new TelegramNotificationService.StockLine(s.getStockName(), s.getStockCode(), s.getCurrentPrice(),
-                        turnaroundText(s), riskNoteOf(s)))
+                        turnaroundText(s), riskNoteOf(s), tradingNoteOf(s)))
                 .toList();
         return sendStockList("🔄 턴어라운드", lines);
     }
@@ -664,6 +668,11 @@ public class QuantScreenerService {
     private String riskNoteOf(ScreenerResultDto stock) {
         return riskManagementService == null ? null
                 : riskManagementService.recentRiskNote(stock.getStockCode(), stock.getStockName());
+    }
+
+    /** 하루 거래가 적으면 그 말 한 줄, 적지 않으면 null. */
+    private String tradingNoteOf(ScreenerResultDto stock) {
+        return tradedValueService == null ? null : tradedValueService.tradingNote(stock.getStockCode());
     }
 
     // ========== 데이터 품질 개선 메서드 ==========

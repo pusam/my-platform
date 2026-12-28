@@ -129,6 +129,51 @@ class ValueTradedValueServiceTest {
         assertThat(s.coverage(3000)).isEqualTo(new ValueTradedValueService.Coverage(BASIS, 3));
     }
 
+    /** 재현(12/28 08:30): 아침 알림의 일곱 종목 중 셋이 하루 5억 원도 거래되지 않는데 문구가 말하지 않았다(동방선기 2.0억). */
+    @Test
+    @DisplayName("재현: 텔레그램에 붙일 한 줄 — 거래가 적으면 금액, 적지 않으면 없음, 재지 못하면 확인하지 못했다고 말한다")
+    void tradingNoteForMessages() {
+        kisGives("099410", bars(2.03));
+        kisGives("383220", bars(48.5));
+        kisGives("123456", bars(0.33));
+        when(kis.getDailyOhlcvRange(eq("461300"), any(), any())).thenThrow(new RuntimeException("시간 초과"));
+        ValueTradedValueService s = service(LocalDateTime.of(2026, 12, 28, 8, 30, 0));
+
+        assertThat(s.tradingNote("099410")).isEqualTo("거래 적음 — 하루 평균 2.03억 원(최근 20거래일)");
+        assertThat(s.tradingNote("123456")).isEqualTo("거래 적음 — 하루 평균 3,300만 원(최근 20거래일)");
+        assertThat(s.tradingNote("383220")).isNull();
+        assertThat(s.tradingNote("461300")).isEqualTo("하루 거래대금을 확인하지 못했습니다");
+        assertThat(s.tradingNote("999999")).isEqualTo("하루 거래대금을 확인하지 못했습니다");   // 빈 응답
+        verify(kis, times(1)).getDailyOhlcvRange(eq("099410"), any(), eq(BASIS));
+        verifyNoInteractions(history);                                                     // 순위 밖 종목이 성적 표에 섞이지 않는다
+        verify(redis, never()).put(anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    @DisplayName("이미 잰 종목은 다시 부르지 않고, 하한이 꺼져 있으면 아무것도 묻지 않는다")
+    void tradingNoteReusesTheMeasuredValue() {
+        kisGives(code(1), bars(0.33));
+        rankings(List.of(code(1)), List.of(), List.of());
+        ValueTradedValueService s = service(NOW);
+        s.measureTradedValueDaily();
+
+        assertThat(s.tradingNote(code(1))).startsWith("거래 적음 — 하루 평균 3,300만 원");
+        verify(kis, times(1)).getDailyOhlcvRange(eq(code(1)), any(), any());
+
+        when(floor.floorOrNull()).thenReturn(null);
+        assertThat(s.tradingNote(code(77))).isNull();
+        verify(kis, never()).getDailyOhlcvRange(eq(code(77)), any(), any());
+    }
+
+    @Test
+    @DisplayName("금액 — 1억 미만은 만 원, 10억 미만은 소수 둘째 자리까지")
+    void amountText() {
+        assertThat(ValueTradedValueService.amountText(new BigDecimal("0.0789"))).isEqualTo("789만 원");
+        assertThat(ValueTradedValueService.amountText(new BigDecimal("2.0"))).isEqualTo("2억 원");
+        assertThat(ValueTradedValueService.amountText(new BigDecimal("4.964"))).isEqualTo("4.96억 원");
+        assertThat(ValueTradedValueService.amountText(new BigDecimal("12.34"))).isEqualTo("12.3억 원");
+    }
+
     @Test
     @DisplayName("저녁에 수급을 받을 종목 — 보기마다 위에서 20종목과 '거래되는 종목만' 골랐을 때의 위에서 20종목")
     void supplyDisplayCodesCoverBothLists() {

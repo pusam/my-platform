@@ -78,6 +78,9 @@ class MorningAlertRiskNoteTest {
         QuantScreenerService service = new QuantScreenerService(repo, telegram, mock(KoreaInvestmentService.class),
                 mock(StockPriceService.class), status, mock(EarningSurpriseService.class));
         ReflectionTestUtils.setField(service, "riskManagementService", risk);
+        ValueTradedValueService traded = mock(ValueTradedValueService.class);
+        when(traded.tradingNote("032580")).thenReturn("거래 적음 — 하루 평균 2.03억 원(최근 20거래일)");
+        ReflectionTestUtils.setField(service, "tradedValueService", traded);
 
         assertThat(service.sendMagicFormulaAlerts(5)).isEqualTo(1);
 
@@ -86,6 +89,7 @@ class MorningAlertRiskNoteTest {
         assertThat(lines.getValue()).singleElement().satisfies(l -> {
             assertThat(l.stockName()).isEqualTo("피델릭스");
             assertThat(l.riskNote()).isEqualTo("최근 3개월 위험 공시 3건 — 12/09 기타시장안내");
+            assertThat(l.tradingNote()).isEqualTo("거래 적음 — 하루 평균 2.03억 원(최근 20거래일)");
             assertThat(l.detail()).isEqualTo("PER 3.4배 · ROE 28.1% · 영업이익률 17.2%");
         });
     }
@@ -132,15 +136,16 @@ class MorningAlertRiskNoteTest {
 
         telegram.sendStockList("✨ 마법의 공식 상위 2종목", List.of(
                 new TelegramNotificationService.StockLine("피델릭스", "032580", new BigDecimal("1234"),
-                        "PER 3.4배 · ROE 28.1% · 영업이익률 17.2%", "최근 3개월 위험 공시 3건 — 12/09 기타시장안내"),
-                new TelegramNotificationService.StockLine("F&F", "383220", null, "적자 → 흑자 전환", null)));
+                        "PER 3.4배 · ROE 28.1% · 영업이익률 17.2%", "최근 3개월 위험 공시 3건 — 12/09 기타시장안내",
+                        "거래 적음 — 하루 평균 2.03억 원(최근 20거래일)"),
+                new TelegramNotificationService.StockLine("F&F", "383220", null, "적자 → 흑자 전환", null, null)));
 
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
         verify(telegram).sendSignal(sent.capture());
         assertThat(sent.getValue()).contains("직전 거래일 시세").doesNotContain("현재가");
         assertThat(sent.getValue()).contains("1. <b>피델릭스</b> (032580) 1,234원\n   PER 3.4배 · ROE 28.1% · 영업이익률 17.2%\n"
-                + "   ⚠️ 최근 3개월 위험 공시 3건 — 12/09 기타시장안내\n");
-        assertThat(sent.getValue()).as("모르는 가격은 '-', 위험 공시가 없으면 줄도 없다. 종목명의 & 는 막는다")
+                + "   ⚠️ 거래 적음 — 하루 평균 2.03억 원(최근 20거래일)\n   ⚠️ 최근 3개월 위험 공시 3건 — 12/09 기타시장안내\n");
+        assertThat(sent.getValue()).as("모르는 가격은 '-', 말할 것이 없으면 줄도 없다. 종목명의 & 는 막는다")
                 .contains("2. <b>F&amp;F</b> (383220) -\n   적자 → 흑자 전환\n\n");
     }
 

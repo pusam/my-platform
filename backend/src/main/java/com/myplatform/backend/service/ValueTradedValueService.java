@@ -9,6 +9,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -125,6 +126,50 @@ public class ValueTradedValueService implements SupplyDisplaySource {
     public Coverage coverage(int minCapEok) {
         Snapshot s = current();
         return s == null ? null : new Coverage(s.basisDate(), s.depthByMinCap().getOrDefault(minCapEok, 0));
+    }
+
+    /**
+     * 텔레그램이 소개하는 종목에 붙일 거래 한 줄(2026-12-28, §4b.9) — 하한보다 적게 거래되면 그 금액, 하한 이상이거나 하한이 꺼져 있으면 null.
+     *
+     * <p><b>왜</b>: 12/28 아침 알림의 일곱 종목 가운데 셋(아이스크림미디어 3.1억·동방선기 2.0억·큐브엔터 1.8억)이 하루 5억 원도 거래되지 않는데
+     * 문구는 그 말을 하지 않았다 — 저평가 카드와 '오늘' 탭 매수 후보엔 이미 있다. 잰 값이 있으면 그것을, 없으면 KIS 일봉을 한 번 받아
+     * 잰다(저장하지 않는다). 재지 못하면 '확인하지 못했습니다' — 말이 없으면 잘 거래되는 종목으로 읽힌다(§4c). 예외를 던지지 않는다.
+     */
+    public String tradingNote(String stockCode) {
+        Double floor = liquidityFloorService.floorOrNull();
+        if (floor == null) return null;
+        BigDecimal avg = avgEokNow(stockCode);
+        return switch (LiquidityFloor.judge(avg, floor)) {
+            case PASS -> null;
+            case BELOW -> "거래 적음 — 하루 평균 " + amountText(avg) + "(최근 20거래일)";
+            case UNKNOWN -> "하루 거래대금을 확인하지 못했습니다";
+        };
+    }
+
+    private BigDecimal avgEokNow(String stockCode) {
+        try {
+            Snapshot s = current();
+            BigDecimal known = s == null ? null : s.avgEok().get(stockCode);
+            if (known != null) return known;
+            LocalDate basis = SignalD3EvaluationService.lastDayAfterOvernight(LocalDateTime.now(clock), marketCalendar);
+            List<KoreaInvestmentService.OhlcvData> bars = fetchBars(stockCode, basis);
+            if (pauseMillis > 0) Thread.sleep(pauseMillis);   // 여러 종목을 잇달아 묻는다 — KIS 초당 건수
+            return bars.isEmpty() ? null : average(bars, basis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (Exception e) {
+            log.warn("[저평가 거래대금] {} 하루 거래대금을 확인하지 못했다: {}", stockCode, e.getMessage());
+            return null;
+        }
+    }
+
+    /** '3,300만 원'·'4.96억 원'·'12.3억 원' — 화면({@code marketDataLabels.tradedEokText})과 같은 자릿수. 순수(테스트 대상). */
+    static String amountText(BigDecimal eok) {
+        if (eok.compareTo(BigDecimal.ONE) < 0) {
+            return String.format("%,d만 원", eok.movePointRight(4).setScale(0, RoundingMode.HALF_UP).longValue());
+        }
+        return eok.setScale(eok.compareTo(BigDecimal.TEN) < 0 ? 2 : 1, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + "억 원";
     }
 
     @Override

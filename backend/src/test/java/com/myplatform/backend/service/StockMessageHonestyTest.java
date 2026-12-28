@@ -37,6 +37,9 @@ class StockMessageHonestyTest {
     private static final String NOTE = "최근 3개월 위험 공시 6건 — 12/09 기타시장안내";
     private final TelegramNotificationService telegram = mock(TelegramNotificationService.class);
     private final RiskManagementService risk = mock(RiskManagementService.class);
+    /** 하루 거래가 적은 종목이면 그 말도 한다(2026-12-28). */
+    private static final String THIN = "거래 적음 — 하루 평균 2.03억 원(최근 20거래일)";
+    private final ValueTradedValueService traded = mock(ValueTradedValueService.class);
 
     private String sentMessage() {
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
@@ -55,10 +58,13 @@ class StockMessageHonestyTest {
         MorningBriefingService service = new MorningBriefingService(mock(InvestorTradeService.class), mock(WatchlistService.class),
                 mock(MarketTimingService.class), screener, telegram, mock(RecommendationSnapshotRepository.class), mock(StockCatalystService.class));
         ReflectionTestUtils.setField(service, "riskManagementService", risk);
+        when(traded.tradingNote("032580")).thenReturn(THIN);
+        ReflectionTestUtils.setField(service, "tradedValueService", traded);
 
         service.sendMorningBriefing();
 
-        assertThat(sentMessage()).contains("1. 피델릭스 (032580) PER 3.4 ROE 28.1%\n⚠️ " + NOTE + "\n2. 예림당 (036000) PER 5.1 ROE 20.0%\n\n");
+        assertThat(sentMessage()).contains("1. 피델릭스 (032580) PER 3.4 ROE 28.1%\n⚠️ " + THIN + "\n⚠️ " + NOTE
+                + "\n2. 예림당 (036000) PER 5.1 ROE 20.0%\n\n");
     }
 
     @Test
@@ -82,6 +88,8 @@ class StockMessageHonestyTest {
         EarningSurpriseService service = mock(EarningSurpriseService.class, CALLS_REAL_METHODS);
         ReflectionTestUtils.setField(service, "telegramService", telegram);
         ReflectionTestUtils.setField(service, "riskManagementService", risk);
+        ReflectionTestUtils.setField(service, "tradedValueService", traded);
+        when(traded.tradingNote("032580")).thenReturn(THIN);
         when(risk.recentRiskNote(anyString(), anyString())).thenReturn(null);
         when(risk.recentRiskNote("032580", "피델릭스")).thenReturn(NOTE);
         doReturn(List.of(
@@ -95,7 +103,7 @@ class StockMessageHonestyTest {
         service.sendEarningSurpriseAlert();
 
         String m = sentMessage();
-        assertThat(m).contains("(032580)\n⚠️ " + NOTE + "\n   영업이익 45.0% 증가 (100억 → 145억)\n   2026.09 분기 · 직전 분기(2026.06) 대비\n   매출 변화: +12.0%");
+        assertThat(m).contains("(032580)\n⚠️ " + THIN + "\n⚠️ " + NOTE + "\n   영업이익 45.0% 증가 (100억 → 145억)\n   2026.09 분기 · 직전 분기(2026.06) 대비\n   매출 변화: +12.0%");
         assertThat(m).contains("(001720)\n   영업이익 적자→흑자 전환! (-3억 → 5억)\n\n");   // 분기를 모르면 적지 않는다
     }
 
