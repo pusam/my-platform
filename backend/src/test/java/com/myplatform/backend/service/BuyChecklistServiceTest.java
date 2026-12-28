@@ -337,4 +337,15 @@ class BuyChecklistServiceTest {
         assertThat(item.isPassed()).isFalse();
         assertThat(item.isDataMissing()).isTrue();
     }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "{0} → {1}")
+    @org.junit.jupiter.params.provider.CsvSource({"STRONG_BUY,강력 매수,true", "BUY,매수,true", "HOLD,보유 / 분할,false", "WAIT,관망,false"})
+    @DisplayName("종합 결론은 결론 카드와 같은 말로 적는다 — 'WAIT'·'BUY 이상' 같은 코드가 화면에 그대로 나왔다")
+    void conclusionIsWrittenInWords(StockConclusionDto.Level level, String words, boolean passed) {
+        when(stockConclusionService.getConclusion(anyString())).thenReturn(conclusion(level));
+        var item = service.evaluate("005930").getItems().stream().filter(i -> "conclusion".equals(i.getKey())).findFirst().orElseThrow();
+        assertThat(item.getValue()).isEqualTo(words);
+        assertThat(item.getThreshold()).isEqualTo("매수 이상");
+        assertThat(item.isPassed()).isEqualTo(passed);
+    }
 }

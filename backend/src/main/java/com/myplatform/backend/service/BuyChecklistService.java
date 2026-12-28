@@ -300,7 +300,7 @@ public class BuyChecklistService {
                     .passed(false)
                     .dataMissing(true)
                     .value("판정 없음")
-                    .threshold("BUY 이상")
+                    .threshold("매수 이상")
                     .note("최근 7일 동안 매수 후보에 든 적이 없는 종목 — 이 항목은 판정하지 않습니다.")
                     .dimension("MID")
                     .build();
@@ -314,7 +314,7 @@ public class BuyChecklistService {
                     .passed(false)
                     .dataMissing(true)
                     .value("판정 불가")
-                    .threshold("BUY 이상")
+                    .threshold("매수 이상")
                     .note(conclusion.getStaleReason() == null
                             ? "현재 판단에 쓸 수 있는 추천 스냅샷이 아님 — 판정에서 제외."
                             : conclusion.getStaleReason())
@@ -329,11 +329,22 @@ public class BuyChecklistService {
                 .key("conclusion")
                 .label("종합 결론")
                 .passed(passed)
-                .value(level == null ? "N/A" : level.name())
-                .threshold("BUY 이상")
+                .value(levelText(level))
+                .threshold("매수 이상")
                 .note(passed ? "" : "종합 결론이 매수 단계 미달 — 분할 매수 또는 관망 권장.")
                 .dimension("MID")
                 .build();
+    }
+
+    /** 결론 카드({@code StockConclusionCard.levelLabel})와 같은 말 — 코드 이름을 화면에 내지 않는다. */
+    private static String levelText(StockConclusionDto.Level level) {
+        if (level == null) return "판정 없음";
+        return switch (level) {
+            case STRONG_BUY -> "강력 매수";
+            case BUY -> "매수";
+            case HOLD -> "보유 / 분할";
+            case WAIT -> "관망";
+        };
     }
 
     /**
