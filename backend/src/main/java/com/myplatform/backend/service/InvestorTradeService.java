@@ -380,11 +380,15 @@ public class InvestorTradeService {
         }
     }
 
-    /** 여러 종목의 확정치 — 조회가 실패하면 순위 행만으로 센다. */
+    /**
+     * 여러 종목의 확정치 — 조회가 실패하면 순위 행만으로 센다. 화면용으로만 받은 행(V81)은 뺀다: 이 일수는 추천 수급 점수·봇이 읽는다.
+     * 그 종목이 순위에 들면 순위 회차(16:15·18:10)가 표시를 지우고, 그때부터 센다.
+     */
     private List<com.myplatform.backend.entity.InvestorStockDaily> confirmedRows(Collection<String> stockCodes, LocalDate from, LocalDate to) {
         if (investorStockDailyRepository == null || stockCodes.isEmpty()) return List.of();
         try {
-            return investorStockDailyRepository.findByStockCodeInAndTradeDateBetween(stockCodes, from, to);
+            return investorStockDailyRepository.findByStockCodeInAndTradeDateBetween(stockCodes, from, to).stream()
+                    .filter(row -> !row.isDisplayOnly()).toList();
         } catch (Exception e) {
             log.warn("[연속 순매수] 확정치 조회 실패 — 순위 행으로 센다: {}", e.getMessage());
             return List.of();

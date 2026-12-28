@@ -90,6 +90,24 @@ class InvestorConfirmedStreakTest {
         assertThat(list.get(0).getEndDate()).isEqualTo(LocalDate.parse("2026-11-05"));
     }
 
+    /** 이 일수는 추천 수급 점수·스윙 봇·체크리스트가 읽는다 — 화면용으로만 받은 행(V81)은 순위 회차가 표시를 지운 뒤부터 센다. */
+    @Test
+    @DisplayName("재현: 화면용으로만 받은 확정치는 세지 않는다 — 넣지도 빼지도 않는다")
+    void displayOnlyRowsDoNotCount() {
+        stubRank("FOREIGN", List.of(buy("2026-11-05", CODE, "FOREIGN", "30.00"), buy("2026-11-04", CODE, "FOREIGN", "20.00")));
+        InvestorStockDaily third = day("2026-11-03", CODE, "9.00", null);
+        third.setDisplayOnly(true);
+        InvestorStockDaily fourth = day("2026-11-04", CODE, "-9.00", null);
+        fourth.setDisplayOnly(true);
+        stubConfirmed(List.of(third, fourth));
+
+        List<ConsecutiveBuyDto> list = tradeService().getConsecutiveBuyStocks("FOREIGN", 2);
+
+        assertThat(list).hasSize(1);
+        assertThat(list.get(0).getConsecutiveDays()).isEqualTo(2);
+        assertThat(list.get(0).getTotalNetBuyAmount()).isEqualByComparingTo("50.00");
+    }
+
     @Test
     @DisplayName("순위 행이 있어도 확정치가 순매도면 끊는다 — 가집계 순위에 올랐던 날")
     void confirmedSellBreaks() {

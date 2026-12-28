@@ -54,6 +54,18 @@ class WatchlistForeignSelloffTest {
         assertThat(judge(row(PREV, "0.5"), row(TODAY, "-50"))).isNotNull();        // 경계 포함
     }
 
+    /** 관심종목의 확정치는 화면용(V81 display_only)으로만 받는 것이 많다 — 그 값으로도 알린다. 이 알림은 순위·추천이 아니라 관심종목을 보는 일이다. */
+    @Test
+    @DisplayName("화면용으로만 받은 관심종목의 확정치로도 알린다")
+    void displayOnlyRowsStillAlert() {
+        InvestorStockDaily previous = row(PREV, "120");
+        InvestorStockDaily today = row(TODAY, "-80");
+        previous.setDisplayOnly(true);
+        today.setDisplayOnly(true);
+
+        assertThat(judge(previous, today)).isNotNull();
+    }
+
     @Test
     @DisplayName("전환이 아니면 말하지 않는다 — 작은 순매도·이미 팔던 종목·모르는 값")
     void notAReversal() {
