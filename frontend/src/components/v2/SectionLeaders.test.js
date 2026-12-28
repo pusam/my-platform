@@ -55,6 +55,17 @@ describe('SectionLeaders', () => {
     expect(monday.text()).not.toContain('저녁 시세')
   })
 
+  it("목록 위에 '이 목록대로 샀다면'을 보인다 — 서버가 재지 않았으면 그 줄이 없다", async () => {
+    const performance = { through: '2026-12-24', horizons: [{
+      holdingDays: 20, startDays: 3, aheadDays: 0, separateTests: 1, listPct: 8.58, peerPct: 11.34, kospiPct: 9.44,
+      firstDay: '2026-11-18', lastDay: '2026-11-24', firstResultDay: '2026-12-17' }] }
+    const w = await mountWith({ data: { success: true, dataAvailable: true, data: LIST, performance } })
+    expect(w.text().replace(/\s+/g, ' ')).toContain('이 목록대로 샀다면 20거래일 뒤 평균 +8.6% · 1조 원 이상 전체 +11.3% · 코스피 +9.4%')
+    const without = await mountWith(ok(LIST))
+    expect(without.text()).not.toContain('이 목록대로')
+    expect(without.findAll('.leaders-item')).toHaveLength(3)
+  })
+
   it('순위·기준일·값을 보인다 — 금액은 조/억, 등락은 부호와 함께', async () => {
     const w = await mountWith(ok(LIST))
     const text = w.text()

@@ -306,6 +306,34 @@ describe('💎저평가 하루 거래대금 · 거래되는 종목만', () => {
 })
 
 /** 👑주도주 목록은 발굴 탭 목록 줄에서 연다(2026-11-19) — 스스로 읽는 컴포넌트라 허브가 따로 부르지 않는다. */
+/** 💎저평가 — '이 목록대로 샀다면'(2026-12-28). 보기(크기)마다 따로 잰 성적이라, 보기를 바꾸면 이전 보기의 성적부터 지운다. */
+describe('💎저평가 이 목록대로 샀다면', () => {
+  const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8')
+  const report = { through: '2026-12-24', horizons: [{ holdingDays: 20, startDays: 26, aheadDays: 15, separateTests: 2, listPct: 0.28, peerPct: -0.58,
+    kospiPct: -4.97, firstDay: '2026-10-13', lastDay: '2026-11-25', firstResultDay: '2026-11-11' }] }
+
+  it('응답의 성적을 담고, 보기를 바꾸면 새 응답이 올 때까지 비운다', async () => {
+    recommendationAPI.getValueTop10.mockReset()
+    recommendationAPI.getValueTop10.mockResolvedValue({ data: { dataAvailable: true, data: [], dataTime: '', performance: report } })
+    const ctx = { valueTopLoading: false, valueTop10: [], valueTopUnavailable: false, valueTopDataTime: '', valueMinCapEok: 3000, valueTradableOnly: false,
+      valueTraded: { floor: null, basisDate: null, depth: null }, valuePerformance: { through: '옛 보기' }, refreshValueTop10: Comp.methods.refreshValueTop10 }
+    Comp.methods.reloadValueList.call(ctx)
+    expect(ctx.valuePerformance).toBeNull()
+    for (let i = 0; i < 4; i++) await Promise.resolve()
+    expect(ctx.valuePerformance).toEqual(report)
+  })
+
+  it('견준 전체의 이름은 고른 크기를 따르고, 재지 않은 보기(거래되는 종목만)는 재지 않았다고 말한다', () => {
+    const peer = (valueMinCapEok) => Comp.computed.valuePeerLabel.call({ valueMinCapEok })
+    expect([peer(0), peer(3000), peer(10000)]).toEqual(['전 종목', '3천억 원 이상 전체', '1조 원 이상 전체'])
+    const unmeasured = (over) => Comp.computed.valuePerformanceUnmeasured.call({ valueTradableOnly: true, valueTop10: [{}], ...over })
+    expect(unmeasured()).toContain('아직 재지 못했습니다')
+    expect(unmeasured({ valueTradableOnly: false })).toBe('')
+    expect(unmeasured({ valueTop10: [] })).toBe('')              // 목록이 비었으면 성적 얘기도 하지 않는다
+    expect(src).toContain('<ListPerformanceLine :performance="valuePerformance"')
+  })
+})
+
 describe('발굴 탭 👑주도주 목록', () => {
   const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8')
 

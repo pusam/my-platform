@@ -2,6 +2,7 @@ package com.myplatform.backend.controller;
 
 import com.myplatform.backend.service.JudgmentBoardService;
 import com.myplatform.backend.service.RecommendationService;
+import com.myplatform.backend.service.ValueListPerformanceService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -24,7 +25,7 @@ class RecommendationTop5LiquidityKeysTest {
         r.applyLiquidity(5.0, null);   // DB 스냅샷 — 뺀 수·후보 수 모름
         when(service.getTop5()).thenReturn(r);
 
-        Map<String, Object> body = (Map<String, Object>) new RecommendationController(service, mock(JudgmentBoardService.class))
+        Map<String, Object> body = (Map<String, Object>) new RecommendationController(service, mock(JudgmentBoardService.class), mock(ValueListPerformanceService.class))
                 .getTop5().getBody();
 
         assertThat(body).containsEntry("minAvgTradedValueEok", 5.0)

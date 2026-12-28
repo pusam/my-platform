@@ -7,6 +7,7 @@
       <span v-if="basisLabel" class="leaders-basis-date" :class="{ stale: isStale }">{{ basisLabel }}</span>
     </div>
     <p class="leaders-basis">{{ LEADERS_LIST_BASIS }}</p>
+    <ListPerformanceLine v-if="items.length" :performance="performance" peer-label="1조 원 이상 전체" />
 
     <div v-if="loading && !items.length" class="leaders-state">불러오는 중…</div>
 
@@ -54,12 +55,14 @@
 
 <script>
 import { recommendationAPI } from '../../utils/api'
+import ListPerformanceLine from './ListPerformanceLine.vue'
 import {
   LEADERS_LIST_BASIS, leadersBasisLabel, leadersNetHeader, leadersNetCell, leadersMultiplesCell, eokLabel, signedPctLabel, signClass
 } from '../../utils/marketDataLabels'
 
 export default {
   name: 'SectionLeaders',
+  components: { ListPerformanceLine },
   emits: ['open-stock'],
   props: {
     limit: { type: Number, default: 20 }
@@ -67,6 +70,8 @@ export default {
   data() {
     return {
       list: null,
+      // 이 목록의 지난 성적(2026-12-28) — 아직 재지 않았으면 null
+      performance: null,
       loading: false,
       // 조회 실패 — 보여 줄 목록이 없을 때만 켠다(받아 둔 목록이 있으면 그대로 보인다)
       unavailable: false,
@@ -120,6 +125,7 @@ export default {
           return false
         }
         this.list = body.data || null
+        this.performance = body.performance || null
         this.unavailable = false
         return true
       } catch {

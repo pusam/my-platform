@@ -202,6 +202,9 @@
                     @click="toggleValueTradable">{{ valueTradableOnly ? '✓ ' : '' }}거래되는 종목만</button>
           </div>
           <p v-if="valueTradedNote" class="value-basis">{{ valueTradedNote }}</p>
+          <!-- 이 목록의 지난 성적(2026-12-28) — 사실만, 판정하지 않는다 -->
+          <ListPerformanceLine :performance="valuePerformance" :peer-label="valuePeerLabel" :unmeasured="valuePerformanceUnmeasured"
+                               note="지금의 순위 규칙을 그날 자료에 적용해 뽑았고, 위험 공시 감점은 넣지 못했습니다." />
           <div v-if="valueTopLoading" class="signal-skeleton">
             <div class="skel-row" v-for="i in 3" :key="'val-sk-'+i"><div class="skel-bar"></div></div>
           </div>
@@ -647,6 +650,7 @@ import SectionLiveSurge from '../components/v2/SectionLiveSurge.vue'
 import SectionBacktest from '../components/v2/SectionBacktest.vue'
 import SectionJudgmentBoard from '../components/v2/SectionJudgmentBoard.vue'
 import SectionLeaders from '../components/v2/SectionLeaders.vue'
+import ListPerformanceLine from '../components/v2/ListPerformanceLine.vue'
 import StockSearchModal from '../components/v2/StockSearchModal.vue'
 import SectionTotalRecommendation from '../components/v2/SectionTotalRecommendation.vue'
 import TodayBriefingTab from '../components/v2/TodayBriefingTab.vue'
@@ -741,6 +745,7 @@ export default {
     SectionBacktest,
     SectionJudgmentBoard,
     SectionLeaders,
+    ListPerformanceLine,
     StockSearchModal,
     SectionTotalRecommendation,
     TodayBriefingTab,
@@ -787,6 +792,8 @@ export default {
       // 거래되는 종목만(2026-12-28) — 기본 꺼짐. valueTraded = 서버가 말한 하한(억)·기준일·확인한 순위 깊이
       valueTradableOnly: this.resolveInitialValueTradable(),
       valueTraded: { floor: null, basisDate: null, depth: null },
+      // 고른 보기의 지난 성적 — '이 목록대로 샀다면'(2026-12-28). 아직 재지 않았으면 null
+      valuePerformance: null,
       // 발굴 리스트 서브탭 — 하나만 표시 (기본 저평가, ?sub=leaders 면 주도주)
       discoverListTab: this.resolveInitialDiscoverList(),
       discoverListTabs: [
@@ -1022,6 +1029,13 @@ export default {
       if (!this.valueTradableOnly) return null
       if (!this.valueTraded.basisDate) return '하루 거래대금을 아직 재지 못했습니다'
       return `하루 ${this.valueTraded.floor ?? 5}억 원 이상 거래되는 종목이 없습니다`
+    },
+    // 지난 성적과 견준 전체의 이름 — 고른 크기와 같은 크기의 종목 전체(서버 ValueListPerformanceService)
+    valuePeerLabel() {
+      return { 3000: '3천억 원 이상 전체', 10000: '1조 원 이상 전체' }[this.valueMinCapEok] || '전 종목'
+    },
+    valuePerformanceUnmeasured() {
+      return this.valueTradableOnly && this.valueTop10.length ? '거래되는 종목만 본 목록의 지난 성적은 아직 재지 못했습니다' : ''
     },
     shownDiscoverListTabs() {
       const keys = this.visibleDiscoverListKeys || []
@@ -1396,6 +1410,7 @@ export default {
         this.valueTraded = {
           floor: body?.minAvgTradedValueEok ?? null, basisDate: body?.tradedBasisDate ?? null, depth: body?.tradedDepth ?? null
         }
+        this.valuePerformance = body?.performance ?? null
       } catch {
         if (seq !== this._valueReqSeq) return
         // 갱신 실패 시 기존 값 유지 — 보여 줄 값이 없을 때만 '불러오지 못했습니다'
@@ -1422,6 +1437,7 @@ export default {
       this.valueTop10 = []
       this.valueTopDataTime = ''
       this.valueTopUnavailable = false
+      this.valuePerformance = null
       this.refreshValueTop10()
     },
     // 성장주 TOP 10 — 저평가와 별도 트랙. 분기 데이터라 첫 진입 + 30분 캐시.

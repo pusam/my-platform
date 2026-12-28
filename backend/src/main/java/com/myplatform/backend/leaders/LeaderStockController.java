@@ -1,5 +1,6 @@
 package com.myplatform.backend.leaders;
 
+import com.myplatform.backend.listperformance.ListPerformanceStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -21,6 +22,7 @@ import java.util.Map;
 public class LeaderStockController {
 
     private final LeaderStockService leaderStockService;
+    private final LeaderListPerformanceService performanceService;
 
     @GetMapping
     public ResponseEntity<?> list(@RequestParam(defaultValue = "20") int limit) {
@@ -31,6 +33,7 @@ public class LeaderStockController {
             body.put("success", true);
             body.put("dataAvailable", true);
             body.put("data", list);
+            body.put("performance", performance());
         } catch (Exception e) {
             // 조회 실패를 빈 목록('아직 계산 전')으로 보이지 않는다(§4c)
             log.warn("[주도주] 목록 조회 실패: {}", e.getMessage());
@@ -38,5 +41,15 @@ public class LeaderStockController {
             body.put("dataAvailable", false);
         }
         return ResponseEntity.ok(body);
+    }
+
+    /** 이 목록의 지난 성적 — 아직 없거나 못 읽으면 null(화면은 그 줄을 그리지 않는다). 목록은 그대로 나간다. */
+    private ListPerformanceStore.Report performance() {
+        try {
+            return performanceService.latest();
+        } catch (Exception e) {
+            log.warn("[주도주] 지난 성적 조회 실패: {}", e.getMessage());
+            return null;
+        }
     }
 }

@@ -1336,24 +1336,34 @@ public class RecommendationService {
         List<StockFinancialData> all = loadSynthesizedFinancials("저평가 순위");
         Map<Integer, List<String>> out = new java.util.LinkedHashMap<>();
         for (int minCap : VALUE_MIN_CAP_CHOICES_EOK) {
-            out.put(minCap, rankValueStocks(all, minCap <= 0 ? null : BigDecimal.valueOf(minCap), Map.of()).ranked().stream()
-                    .map(v -> v.stockCode).toList());
+            out.put(minCap, rankValueStocks(all, minCap <= 0 ? null : BigDecimal.valueOf(minCap), Map.of(), stockStatusService::isActive)
+                    .ranked().stream().map(v -> v.stockCode).toList());
         }
         return out;
+    }
+
+    /**
+     * 주어진 재무 행에 지금 규칙을 적용한 저평가 순위 — 종목코드(2026-12-28). 지난 목록의 성적을 잴 때만 쓴다({@link ValueListPerformanceService}).
+     *
+     * @param active 그날 거래된 종목인가 — 거래정지 게이트({@link StockStatusService#isActive})는 오늘 상태라 지난 날에는 쓰지 못한다
+     */
+    List<String> valueRankingOf(List<StockFinancialData> rows, BigDecimal minCapEok, java.util.function.Predicate<String> active) {
+        return rankValueStocks(rows, minCapEok, Map.of(), active).ranked().stream().map(v -> v.stockCode).toList();
     }
 
     /** 저평가 순위 — 점수·순서·필터를 적용한 전부(위험 공시 검사 전)와 이익의 질·이익 급증으로 뺀 수. */
     private record ValueRanking(List<ValueScoredStock> ranked, int distorted, int spiked) {}
 
     /** 저평가 점수·필터·순서의 단일 출처. @param minCapEok 시가총액 하한(억 원). null 이면 전체. 하한이 있으면 시가총액을 모르는 종목도 뺀다. */
-    private ValueRanking rankValueStocks(List<StockFinancialData> all, BigDecimal minCapEok, java.util.Map<String, String> masterNames) {
+    private ValueRanking rankValueStocks(List<StockFinancialData> all, BigDecimal minCapEok, java.util.Map<String, String> masterNames,
+                                         java.util.function.Predicate<String> active) {
         // 점수 산정 + 0점 초과만 필터
         List<ValueScoredStock> scored = new ArrayList<>();
         int distorted = 0;
         int spiked = 0;
         for (StockFinancialData fin : all) {
             if (fin.getStockCode() == null || fin.getStockName() == null) continue;
-            if (!stockStatusService.isActive(fin.getStockCode())) continue;  // 거래정지/상폐 제외
+            if (!active.test(fin.getStockCode())) continue;  // 거래정지/상폐 제외
             // 시가총액 하한(2026-11-19, 화면 보기 선택) — 점수·순서는 그대로 두고 대상만 줄인다. 시가총액을 모르면 넣지 않는다.
             if (minCapEok != null && (fin.getMarketCap() == null || fin.getMarketCap().compareTo(minCapEok) < 0)) continue;
             // 이익의 질(2026-10-07) — 마법의 공식·PEG 와 같은 규칙으로 순위를 매기기 전에 뺀다. 순이익이 본업으로 설명되지 않으면
@@ -1399,7 +1409,7 @@ public class RecommendationService {
     private List<RecommendationDto> calculateValueTop10For(BigDecimal minCapEok, boolean tradableOnly) {
         long t0 = System.currentTimeMillis();
         List<StockFinancialData> all = loadSynthesizedFinancials("저평가TOP10");
-        ValueRanking ranking = rankValueStocks(all, minCapEok, masterNameMap());
+        ValueRanking ranking = rankValueStocks(all, minCapEok, masterNameMap(), stockStatusService::isActive);
         List<ValueScoredStock> scored = ranking.ranked();
         if (tradableOnly && valueTradedValueService != null) {
             scored = scored.stream().filter(v -> valueTradedValueService.isTradable(v.stockCode)).toList();

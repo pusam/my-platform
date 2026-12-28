@@ -2,6 +2,7 @@ package com.myplatform.backend.controller;
 
 import com.myplatform.backend.service.JudgmentBoardService;
 import com.myplatform.backend.service.RecommendationService;
+import com.myplatform.backend.service.ValueListPerformanceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -15,6 +16,7 @@ public class RecommendationController {
 
     private final RecommendationService recommendationService;
     private final JudgmentBoardService judgmentBoardService;
+    private final ValueListPerformanceService valueListPerformanceService;
 
     @GetMapping("/top5")
     public ResponseEntity<?> getTop5() {
@@ -72,6 +74,8 @@ public class RecommendationController {
         body.put("minAvgTradedValueEok", response.getMinAvgTradedValueEok());
         body.put("tradedBasisDate", response.getTradedBasisDate());
         body.put("tradedDepth", response.getTradedDepth());
+        // 이 목록의 지난 성적(2026-12-28) — '거래되는 종목만' 보기는 지난 거래대금 기록이 없어 재지 못했다(다른 목록의 성적을 대신 주지 않는다)
+        body.put("performance", tradable ? null : valueListPerformanceService.of(minCapEok));
         return ResponseEntity.ok(body);
     }
 
