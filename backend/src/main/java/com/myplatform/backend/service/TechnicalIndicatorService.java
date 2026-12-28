@@ -5,6 +5,7 @@ import com.myplatform.backend.dto.TechnicalIndicatorsDto;
 import com.myplatform.backend.dto.TechnicalIndicatorsDto.MfiStatus;
 import com.myplatform.backend.dto.TechnicalIndicatorsDto.RsiStatus;
 import com.myplatform.backend.dto.TechnicalIndicatorsDto.TechnicalSignal;
+import com.myplatform.backend.util.DailyBarRules;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +15,8 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -41,6 +44,8 @@ public class TechnicalIndicatorService {
     private static final int MA_60 = 60;
     private static final int MA_120 = 120;
     private static final int RSI_PERIOD = 14;
+    /** 다이버전스용 일봉 조회 폭 — {@code getStockDailyChart} 가 달력으로 30일을 더해 약 100봉(호출당 상한)이 된다. */
+    private static final int DIVERGENCE_HISTORY_DAYS = 120;
 
     // ========== RSI 기준값 ==========
     private static final BigDecimal RSI_OVERBOUGHT = new BigDecimal("70");
@@ -262,6 +267,11 @@ public class TechnicalIndicatorService {
             avgLoss = avgLoss.multiply(periodMinus1).add(loss).divide(periodBd, SCALE, RoundingMode.HALF_UP);
         }
 
+        return rsiOf(avgGain, avgLoss);
+    }
+
+    /** 평균 상승폭·평균 하락폭 → RSI. {@link #calculateRSI} 와 {@link #rsiSeries} 가 같이 쓴다. */
+    private static BigDecimal rsiOf(BigDecimal avgGain, BigDecimal avgLoss) {
         // 하락이 전혀 없는 경우 RSI = 100
         if (avgLoss.compareTo(BigDecimal.ZERO) == 0) {
             return HUNDRED;
@@ -795,43 +805,29 @@ public class TechnicalIndicatorService {
     // ========== RSI 다이버전스 탐지 ==========
 
     /**
-     * RSI 다이버전스 탐지
+     * RSI 다이버전스 — 표시 전용(추천·봇·시그널에 쓰지 않는다).
      *
-     * 하락 다이버전스 (Bearish):
-     * - 주가는 전고점보다 높은데 (High > Prev_High)
-     * - RSI는 전고점보다 낮은 경우 (RSI < Prev_RSI)
-     * → 매도 신호 (상승 추세 약화)
+     * <p>하락: 주가는 앞 고점보다 높은데 RSI 는 그때보다 낮다. 상승: 주가는 앞 저점보다 낮은데 RSI 는 그때보다 높다.
+     * 움직이는 힘이 약해졌는지 보는 모양일 뿐, 방향을 맞힌다는 검증은 없다 — 문구도 사실까지만 말한다(2026-12-28).
      *
-     * 상승 다이버전스 (Bullish):
-     * - 주가는 전저점보다 낮은데 (Low < Prev_Low)
-     * - RSI는 전저점보다 높은 경우 (RSI > Prev_RSI)
-     * → 매수 신호 (하락 추세 약화)
+     * <p>날마다의 RSI 는 가진 종가 전부로 이어서 계산한다({@link #rsiSeries}). 예전엔 날마다 종가 19개로 잘라 계산해 같은 화면의 RSI 와
+     * 보통 3.8점, 최대 18.4점 달랐다(155종목).
      *
-     * @param prices 가격 리스트 (index 0이 최신, 최소 60개 권장)
-     * @param lookbackPeriod 비교할 기간 (20~60봉)
-     * @return 다이버전스 결과
+     * @param prices 종가(0 번이 최신)
+     * @param lookbackPeriod 비교할 기간(20~60거래일)
+     * @return 모르면 {@code type} 이 null — '없음'(NONE)과 다르다
      */
     public DivergenceResult detectRsiDivergence(List<BigDecimal> prices, int lookbackPeriod) {
         if (prices == null || prices.size() < lookbackPeriod + RSI_PERIOD) {
             log.debug("다이버전스 탐지 불가: 데이터 부족 (필요: {}, 보유: {})",
                     lookbackPeriod + RSI_PERIOD, prices != null ? prices.size() : 0);
-            return createNoDivergence("데이터 부족");
+            return unknownDivergence("종가가 모자라 비교하지 못합니다" + (prices != null ? "(" + prices.size() + "거래일)" : "") + ".");
         }
 
-        // 1. 전체 기간의 RSI 계산
-        List<BigDecimal> rsiValues = new ArrayList<>();
-        for (int i = 0; i <= lookbackPeriod; i++) {
-            List<BigDecimal> subPrices = prices.subList(i, Math.min(i + RSI_PERIOD + 5, prices.size()));
-            BigDecimal rsi = calculateRSI(subPrices, RSI_PERIOD);
-            rsiValues.add(rsi);
-        }
-
+        // 1. 날마다의 RSI
+        List<BigDecimal> rsiValues = rsiSeries(prices, RSI_PERIOD);
         BigDecimal currentPrice = prices.get(0);
         BigDecimal currentRsi = rsiValues.get(0);
-
-        if (currentRsi == null) {
-            return createNoDivergence("RSI 계산 불가");
-        }
 
         // 2. 고점/저점 찾기 (최소 5봉 이상 떨어진)
         int minDistance = 5;
@@ -853,71 +849,71 @@ public class TechnicalIndicatorService {
             return bullishResult;
         }
 
-        return createNoDivergence("다이버전스 미감지");
+        DivergenceResult none = createNoDivergence("최근 " + lookbackPeriod + "거래일 안에서는 다이버전스가 없습니다.");
+        none.setCurrentPrice(currentPrice);
+        none.setCurrentRsi(currentRsi);
+        return none;
     }
 
     /**
-     * 종목코드로 RSI 다이버전스 탐지
-     * 한투 API로 일봉 데이터를 조회하여 다이버전스 분석
+     * 날마다의 RSI(Wilder) — 가장 오래된 종가부터 이어서 한 번에 계산한다. 결과의 i 번째는 {@code calculateRSI(prices.subList(i, 끝))} 와
+     * 같고, 그 앞 종가가 {@code period} 개가 안 되는 날은 null 이다. 순수 함수.
      *
-     * @param stockCode 종목코드
-     * @param lookbackPeriod 분석 기간 (기본 40일)
-     * @return 다이버전스 결과
+     * @param prices 종가(0 번이 최신)
+     */
+    static List<BigDecimal> rsiSeries(List<BigDecimal> prices, int period) {
+        List<BigDecimal> out = new ArrayList<>(java.util.Collections.nCopies(prices.size(), (BigDecimal) null));
+        BigDecimal periodBd = BigDecimal.valueOf(period);
+        BigDecimal avgGain = BigDecimal.ZERO;
+        BigDecimal avgLoss = BigDecimal.ZERO;
+        int changes = 0;
+        for (int i = prices.size() - 2; i >= 0; i--) {   // 오래된 날부터 최신으로
+            BigDecimal change = prices.get(i).subtract(prices.get(i + 1));
+            BigDecimal gain = change.max(BigDecimal.ZERO);
+            BigDecimal loss = change.negate().max(BigDecimal.ZERO);
+            changes++;
+            if (changes <= period) {
+                avgGain = avgGain.add(gain);
+                avgLoss = avgLoss.add(loss);
+                if (changes < period) continue;
+                avgGain = avgGain.divide(periodBd, SCALE, RoundingMode.HALF_UP);
+                avgLoss = avgLoss.divide(periodBd, SCALE, RoundingMode.HALF_UP);
+            } else {
+                BigDecimal rest = BigDecimal.valueOf(period - 1L);
+                avgGain = avgGain.multiply(rest).add(gain).divide(periodBd, SCALE, RoundingMode.HALF_UP);
+                avgLoss = avgLoss.multiply(rest).add(loss).divide(periodBd, SCALE, RoundingMode.HALF_UP);
+            }
+            out.set(i, rsiOf(avgGain, avgLoss));
+        }
+        return out;
+    }
+
+    /**
+     * 종목코드로 RSI 다이버전스 — KIS 일봉 한 번(호출당 약 100봉)으로 본다.
+     *
+     * @param lookbackPeriod 비교할 기간(기본 40거래일)
      */
     public DivergenceResult detectRsiDivergenceByStockCode(String stockCode, int lookbackPeriod) {
-        log.info("종목별 RSI 다이버전스 탐지: {}, lookback={}", stockCode, lookbackPeriod);
-
-        if (!kisService.isConfigured()) {
-            log.warn("RSI 다이버전스 탐지 불가 - 한투 API 미설정");
-            return createNoDivergence("API 미설정");
-        }
-
+        if (!kisService.isConfigured()) return unknownDivergence("한투 API 가 설정되지 않아 일봉을 받지 못했습니다.");
         try {
-            // 일봉 데이터 조회 (lookback + RSI 기간 + 여유분)
-            int requiredDays = lookbackPeriod + RSI_PERIOD + 20;
-            JsonNode response = kisService.getStockDailyChart(stockCode, requiredDays);
-
-            if (response == null) {
-                return createNoDivergence("일봉 데이터 조회 실패");
+            JsonNode response = kisService.getStockDailyChart(stockCode, DIVERGENCE_HISTORY_DAYS);
+            if (response == null || !"0".equals(response.path("rt_cd").asText())) {
+                log.warn("[RSI 다이버전스] {} 일봉 조회 실패: {}", stockCode, response == null ? "응답 없음" : response.path("msg1").asText());
+                return unknownDivergence("일봉을 받지 못했습니다.");
             }
 
-            String rtCd = response.has("rt_cd") ? response.get("rt_cd").asText() : "";
-            if (!"0".equals(rtCd)) {
-                String msg = response.has("msg1") ? response.get("msg1").asText() : "Unknown error";
-                log.warn("RSI 다이버전스 일봉 API 에러 [{}]: {}", stockCode, msg);
-                return createNoDivergence(msg);
-            }
-
-            JsonNode output2 = response.get("output2");
-            if (output2 == null || !output2.isArray() || output2.isEmpty()) {
-                return createNoDivergence("일봉 데이터 없음");
-            }
-
-            // 가격 데이터 추출 (종가 기준)
+            LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
             List<BigDecimal> prices = new ArrayList<>();
-            for (JsonNode candle : output2) {
-                String closeStr = candle.has("stck_clpr") ? candle.get("stck_clpr").asText() : null;
-                if (closeStr != null && !closeStr.isEmpty()) {
-                    try {
-                        prices.add(new BigDecimal(closeStr.replace(",", "")));
-                    } catch (NumberFormatException e) {
-                        // 무시
-                    }
-                }
+            for (JsonNode bar : response.path("output2")) {
+                // 장이 열리기 전의 오늘 자리 봉(거래량 0)은 없는 봉이다(§4c.57 ②)
+                if (DailyBarRules.isUntradedToday(bar.path("stck_bsop_date").asText(), bar.path("acml_vol").asLong(-1), today)) continue;
+                String close = bar.path("stck_clpr").asText("").replace(",", "");
+                if (!close.isEmpty()) prices.add(new BigDecimal(close));
             }
-
-            if (prices.size() < lookbackPeriod + RSI_PERIOD) {
-                return createNoDivergence("데이터 부족 (" + prices.size() + "일)");
-            }
-
-            log.info("종목 {} 일봉 {}개 조회 완료, 다이버전스 분석 시작", stockCode, prices.size());
-
-            // 기존 다이버전스 탐지 로직 호출
             return detectRsiDivergence(prices, lookbackPeriod);
-
         } catch (Exception e) {
-            log.error("종목별 RSI 다이버전스 탐지 실패 [{}]: {}", stockCode, e.getMessage(), e);
-            return createNoDivergence("분석 실패: " + e.getMessage());
+            log.error("[RSI 다이버전스] {} 계산 실패: {}", stockCode, e.getMessage(), e);
+            return unknownDivergence("일봉을 받지 못했습니다.");
         }
     }
 
@@ -985,10 +981,8 @@ public class TechnicalIndicatorService {
             BigDecimal rsiDiff = prevPeakRsi.subtract(currentRsi);
             int strength = calculateDivergenceStrength(rsiDiff, true);
 
-            String interpretation = String.format(
-                    "🔻 하락 다이버전스 감지! 주가 신고가(%.0f > %.0f) but RSI 하락(%.1f < %.1f). " +
-                    "%d봉 전 고점 대비. 추세 반전(하락) 주의!",
-                    currentPrice, prevPeakPrice, currentRsi, prevPeakRsi, peakIndex);
+            String interpretation = String.format("주가는 %d거래일 전 고점(%,.0f원)보다 높은데 RSI 는 %.1f → %.1f 로 낮아졌습니다.",
+                    peakIndex, prevPeakPrice, prevPeakRsi, currentRsi);
 
             return DivergenceResult.builder()
                     .type(DivergenceType.BEARISH_REGULAR)
@@ -1072,10 +1066,8 @@ public class TechnicalIndicatorService {
             BigDecimal rsiDiff = currentRsi.subtract(prevTroughRsi);
             int strength = calculateDivergenceStrength(rsiDiff, false);
 
-            String interpretation = String.format(
-                    "🔺 상승 다이버전스 감지! 주가 신저가(%.0f < %.0f) but RSI 상승(%.1f > %.1f). " +
-                    "%d봉 전 저점 대비. 추세 반전(상승) 기대!",
-                    currentPrice, prevTroughPrice, currentRsi, prevTroughRsi, troughIndex);
+            String interpretation = String.format("주가는 %d거래일 전 저점(%,.0f원)보다 낮은데 RSI 는 %.1f → %.1f 로 높아졌습니다.",
+                    troughIndex, prevTroughPrice, prevTroughRsi, currentRsi);
 
             return DivergenceResult.builder()
                     .type(DivergenceType.BULLISH_REGULAR)
@@ -1127,6 +1119,11 @@ public class TechnicalIndicatorService {
                 .isValid(false)
                 .detectedAt(java.time.LocalDateTime.now())
                 .build();
+    }
+
+    /** 모름 — 일봉을 못 받았거나 종가가 모자란다. '다이버전스 없음'(NONE)으로 답하지 않는다(§4c). */
+    private static DivergenceResult unknownDivergence(String reason) {
+        return DivergenceResult.builder().interpretation(reason).isValid(false).detectedAt(java.time.LocalDateTime.now()).build();
     }
 
     // ========== 다이버전스 결과 클래스 ==========

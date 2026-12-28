@@ -144,7 +144,7 @@
 
     <!-- ========== 트레이딩 지표 탭 ========== -->
     <div v-else-if="hasData && mainTab === 'indicators'" class="indicators-tab-content">
-      <TradingIndicatorsPage :embedded="true" />
+      <TradingIndicatorsPage :key="stockCode" :stock-code="stockCode" />
     </div>
 
     <!-- ========== 종합 분석 탭 (기존 컨텐츠) ========== -->

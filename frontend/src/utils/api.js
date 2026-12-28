@@ -759,10 +759,6 @@ export const tradingIndicatorAPI = {
   // 종목코드로 RSI 다이버전스 탐지
   detectDivergenceByStock(stockCode, lookbackPeriod = 40) {
     return apiClient.get(`/trading-indicators/divergence/${stockCode}?lookbackPeriod=${lookbackPeriod}`);
-  },
-  // 종합 분석
-  getComprehensive(stockCode) {
-    return apiClient.get(`/trading-indicators/comprehensive/${stockCode}`);
   }
 };
 

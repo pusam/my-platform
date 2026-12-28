@@ -976,7 +976,7 @@ public class StockDetailService {
 
             if (chart.getVwap() != null && currentPrice != null) {
                 if (currentPrice.compareTo(chart.getVwap()) > 0) {
-                    buyReasons.add("VWAP 상회 (매수세 우위)");
+                    buyReasons.add("하루 평균 체결가(VWAP) 위");
                 }
             }
         }

@@ -2,29 +2,26 @@ package com.myplatform.backend.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.myplatform.backend.dto.TradingIndicatorDto.VwapResult;
-import com.myplatform.backend.dto.TradingIndicatorDto.VwapSignal;
+import com.myplatform.backend.util.DayTradedValue;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 
 /**
- * VWAP (Volume Weighted Average Price) 계산 서비스
+ * VWAP(거래량 가중 평균 가격) — 그날 하루의 평균 체결가. 표시 전용(추천·봇·시그널에 쓰지 않는다).
  *
- * VWAP = Σ(Typical Price × Volume) / Σ(Volume)
- * Typical Price = (High + Low + Close) / 3
+ * <p><b>하루 누적 거래대금 ÷ 누적 거래량</b>이다(2026-12-28). 예전엔 분봉을 더했는데 KIS 는 한 번에 1분봉 30건만 주므로
+ * '당일 VWAP' 이 실제로는 최근 30분 평균이었다. 두 누적값은 같은 분봉 응답의 {@code output1} 에 있다
+ * (공식 샘플 inquire_time_itemchartprice: {@code acml_tr_pbmn}·{@code acml_vol}) — 호출을 더 하지 않는다.
  *
- * 활용:
- * - 현재가 > VWAP: 매수 우위 (기관 매수 추정)
- * - 현재가 < VWAP: 매도 우위 (기관 매도 추정)
- *
- * 주의사항:
- * - 장 시작 직후(09:00~09:10)는 데이터 부족으로 신뢰도 낮음
- * - 09:10분 이후부터 신뢰 가능
+ * <p>현재가가 이 값보다 높다는 것은 '그날 평균적으로 거래된 가격보다 높다'까지다. 장 전·휴장일엔 직전 거래일 값일 수 있어 '오늘'이라 하지 않는다. 누가 샀는지·더 오를지는 말하지 않는다.
  */
 @Service
 @RequiredArgsConstructor
@@ -33,94 +30,55 @@ public class VwapService {
 
     private final KoreaInvestmentService kisService;
 
-    private static final BigDecimal THREE = new BigDecimal("3");
     private static final BigDecimal HUNDRED = new BigDecimal("100");
     private static final int SCALE = 4;
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
-    // VWAP 신호 임계값
-    private static final BigDecimal STRONG_THRESHOLD = new BigDecimal("2.0");  // 2% 괴리 시 강한 신호
-    private static final BigDecimal NEUTRAL_THRESHOLD = new BigDecimal("0.3"); // 0.3% 이내는 중립
+    /** 이 폭(%) 안이면 '거의 같다'고 말한다. */
+    private static final BigDecimal NEAR_PERCENT = new BigDecimal("0.3");
 
-    // 신뢰 가능 최소 데이터 수 (10분)
-    private static final int MIN_RELIABLE_DATA_POINTS = 10;
+    /** 단위가 맞지 않는 응답을 알린 날 — 종목마다 되풀이하지 않는다. */
+    private volatile LocalDate mismatchLoggedOn;
 
-    /**
-     * 특정 종목의 당일 VWAP 계산
-     *
-     * @param stockCode 종목코드
-     * @return VWAP 결과
-     */
+    /** 못 받은 이유는 로그에 남기고 화면엔 이 한 문장만 — KIS 원문·예외 문구를 보이지 않는다. */
+    private static final String NOT_RECEIVED = "하루 거래량·거래대금을 받지 못했습니다";
+
+    /** 하루 평균 체결가 — 모르면 {@code vwap} 이 null 이고 {@code interpretation} 이 이유다. */
     public VwapResult calculateVwap(String stockCode) {
-        log.debug("VWAP 계산 시작: {}", stockCode);
-
         if (!kisService.isConfigured()) {
             log.warn("VWAP 계산 불가 - 한투 API 미설정");
-            return createErrorResult(stockCode, "API 미설정");
+            return createErrorResult(stockCode, NOT_RECEIVED);
         }
 
         try {
-            // 분봉 데이터 조회
             JsonNode response = kisService.getStockMinuteChart(stockCode);
-            if (response == null) {
-                return createErrorResult(stockCode, "분봉 데이터 조회 실패");
+            if (response == null || !"0".equals(response.path("rt_cd").asText())) {
+                log.warn("[VWAP] {} 분봉 조회 실패: {}", stockCode, response == null ? "응답 없음" : response.path("msg1").asText());
+                return createErrorResult(stockCode, NOT_RECEIVED);
             }
 
-            String rtCd = response.has("rt_cd") ? response.get("rt_cd").asText() : "";
-            if (!"0".equals(rtCd)) {
-                String msg = response.has("msg1") ? response.get("msg1").asText() : "Unknown error";
-                log.warn("VWAP 분봉 API 에러 [{}]: {}", stockCode, msg);
-                return createErrorResult(stockCode, msg);
+            // 하루 누적값과 현재가 — output1. output2(최근 1분봉 30건)는 하루가 아니라서 쓰지 않는다
+            JsonNode day = response.path("output1");
+            String stockName = day.path("hts_kor_isnm").asText(stockCode);
+            BigDecimal currentPrice = getDecimalValue(day, "stck_prpr");
+            BigDecimal volume = getDecimalValue(day, "acml_vol");
+            BigDecimal tradedValue = getDecimalValue(day, "acml_tr_pbmn");
+            if (currentPrice == null || volume == null || tradedValue == null) {
+                return createErrorResult(stockCode, NOT_RECEIVED);
             }
-
-            JsonNode output2 = response.get("output2");
-            if (output2 == null || !output2.isArray() || output2.isEmpty()) {
-                return createErrorResult(stockCode, "분봉 데이터 없음");
+            if (volume.signum() == 0) {
+                return createErrorResult(stockCode, "아직 체결이 없습니다");
             }
-
-            // 종목명 (output1에서 가져옴)
-            String stockName = stockCode;
-            JsonNode output1 = response.get("output1");
-            if (output1 != null && output1.has("hts_kor_isnm")) {
-                stockName = output1.get("hts_kor_isnm").asText();
-            }
-
-            // VWAP 계산
-            BigDecimal sumTypicalPriceVolume = BigDecimal.ZERO;
-            BigDecimal sumVolume = BigDecimal.ZERO;
-            BigDecimal currentPrice = null;
-            int dataCount = 0;
-
-            for (JsonNode candle : output2) {
-                BigDecimal high = getDecimalValue(candle, "stck_hgpr");
-                BigDecimal low = getDecimalValue(candle, "stck_lwpr");
-                BigDecimal close = getDecimalValue(candle, "stck_prpr");
-                BigDecimal volume = getDecimalValue(candle, "cntg_vol");
-
-                if (high == null || low == null || close == null || volume == null) {
-                    continue;
+            BigDecimal vwap = DayTradedValue.averagePrice(tradedValue, volume, currentPrice);
+            if (vwap == null) {
+                LocalDate today = LocalDate.now(KST);
+                if (!today.equals(mismatchLoggedOn)) {
+                    mismatchLoggedOn = today;
+                    log.warn("[VWAP] {} 거래대금 {} ÷ 거래량 {} 이 현재가 {} 와 동떨어졌다 — 값을 내지 않는다(단위 확인, 오늘 한 번만 알림)",
+                            stockCode, tradedValue, volume, currentPrice);
                 }
-
-                // 현재가는 첫 번째 캔들(최신)에서 가져옴
-                if (currentPrice == null) {
-                    currentPrice = close;
-                }
-
-                // Typical Price = (H + L + C) / 3
-                BigDecimal typicalPrice = high.add(low).add(close)
-                        .divide(THREE, SCALE, RoundingMode.HALF_UP);
-
-                // 누적 계산
-                sumTypicalPriceVolume = sumTypicalPriceVolume.add(typicalPrice.multiply(volume));
-                sumVolume = sumVolume.add(volume);
-                dataCount++;
+                return createErrorResult(stockCode, "하루 거래량·거래대금을 읽지 못했습니다");
             }
-
-            if (sumVolume.compareTo(BigDecimal.ZERO) == 0 || currentPrice == null) {
-                return createErrorResult(stockCode, "유효한 거래량 데이터 없음");
-            }
-
-            // VWAP = Σ(TP × V) / Σ(V)
-            BigDecimal vwap = sumTypicalPriceVolume.divide(sumVolume, 0, RoundingMode.HALF_UP);
 
             // 괴리율 계산: (현재가 - VWAP) / VWAP × 100
             BigDecimal deviation = currentPrice.subtract(vwap)
@@ -128,14 +86,7 @@ public class VwapService {
                     .multiply(HUNDRED)
                     .setScale(2, RoundingMode.HALF_UP);
 
-            // 신호 결정
-            VwapSignal signal = determineSignal(deviation);
-
-            // 신뢰 가능 여부 (09:10 이후 또는 데이터 10개 이상)
-            boolean isReliable = isMarketReliableTime() && dataCount >= MIN_RELIABLE_DATA_POINTS;
-
-            // 해석 생성
-            String interpretation = generateInterpretation(signal, deviation, isReliable);
+            boolean reliable = !earlySession(LocalTime.now(KST));
 
             VwapResult result = VwapResult.builder()
                     .stockCode(stockCode)
@@ -143,88 +94,30 @@ public class VwapService {
                     .vwap(vwap)
                     .currentPrice(currentPrice)
                     .deviation(deviation)
-                    .signal(signal)
-                    .interpretation(interpretation)
-                    .dataPointCount(dataCount)
-                    .isReliable(isReliable)
+                    .interpretation(describe(deviation))
+                    .isReliable(reliable)
                     .calculatedAt(LocalDateTime.now())
                     .build();
 
-            log.info("VWAP 계산 완료: {} - VWAP={}, 현재가={}, 괴리율={}%, 신호={}",
-                    stockCode, vwap, currentPrice, deviation, signal);
+            log.debug("[VWAP] {} 하루 평균 {} · 현재가 {} · 거리 {}%", stockCode, vwap, currentPrice, deviation);
 
             return result;
 
         } catch (Exception e) {
             log.error("VWAP 계산 실패 [{}]: {}", stockCode, e.getMessage(), e);
-            return createErrorResult(stockCode, e.getMessage());
+            return createErrorResult(stockCode, NOT_RECEIVED);
         }
     }
 
-    /**
-     * VWAP 신호 결정
-     */
-    private VwapSignal determineSignal(BigDecimal deviation) {
-        if (deviation == null) {
-            return VwapSignal.NEUTRAL;
-        }
-
-        BigDecimal absDeviation = deviation.abs();
-
-        if (deviation.compareTo(STRONG_THRESHOLD) >= 0) {
-            return VwapSignal.STRONG_BUY;
-        } else if (deviation.compareTo(BigDecimal.ZERO) > 0 && absDeviation.compareTo(NEUTRAL_THRESHOLD) > 0) {
-            return VwapSignal.BUY;
-        } else if (deviation.negate().compareTo(STRONG_THRESHOLD) >= 0) {
-            return VwapSignal.STRONG_SELL;
-        } else if (deviation.compareTo(BigDecimal.ZERO) < 0 && absDeviation.compareTo(NEUTRAL_THRESHOLD) > 0) {
-            return VwapSignal.SELL;
-        } else {
-            return VwapSignal.NEUTRAL;
-        }
+    /** 장 초반이라 하루 평균이라 부르기엔 표본이 적은 때 — 08:00(NXT 개장)~09:10. 장이 끝난 뒤는 하루가 다 찬 값이다. 순수 함수. */
+    static boolean earlySession(LocalTime now) {
+        return !now.isBefore(LocalTime.of(8, 0)) && now.isBefore(LocalTime.of(9, 10));
     }
 
-    /**
-     * 장 시작 후 10분 경과 여부 (09:10 이후)
-     */
-    private boolean isMarketReliableTime() {
-        // KST 명시 — 코드베이스 관례(DateTimeUtil.kstNow 계열)와 통일. JVM 기본 TZ 가 KST 아니면 오판정.
-        LocalTime now = LocalTime.now(java.time.ZoneId.of("Asia/Seoul"));
-        LocalTime reliableStart = LocalTime.of(9, 10);
-        LocalTime marketClose = LocalTime.of(15, 30);
-
-        return now.isAfter(reliableStart) && now.isBefore(marketClose);
-    }
-
-    /**
-     * 해석 생성
-     */
-    private String generateInterpretation(VwapSignal signal, BigDecimal deviation, boolean isReliable) {
-        StringBuilder sb = new StringBuilder();
-
-        if (!isReliable) {
-            sb.append("⚠️ 장 초반 데이터로 신뢰도 낮음. ");
-        }
-
-        switch (signal) {
-            case STRONG_BUY:
-                sb.append(String.format("현재가가 VWAP 대비 %.1f%% 상회. 기관 매집 추정, 추가 상승 기대.", deviation));
-                break;
-            case BUY:
-                sb.append(String.format("현재가가 VWAP 상회(%.1f%%). 매수 세력 우위.", deviation));
-                break;
-            case NEUTRAL:
-                sb.append("현재가가 VWAP 근처. 방향성 탐색 중.");
-                break;
-            case SELL:
-                sb.append(String.format("현재가가 VWAP 하회(%.1f%%). 매도 세력 우위.", deviation));
-                break;
-            case STRONG_SELL:
-                sb.append(String.format("현재가가 VWAP 대비 %.1f%% 하회. 기관 매도 추정, 하락 주의.", deviation));
-                break;
-        }
-
-        return sb.toString();
+    /** 현재가와 하루 평균 체결가의 거리 — 사실만 말한다. 순수 함수. */
+    static String describe(BigDecimal deviation) {
+        if (deviation.abs().compareTo(NEAR_PERCENT) <= 0) return "현재가가 하루 평균 체결가와 거의 같습니다.";
+        return String.format("현재가가 하루 평균 체결가보다 %.1f%% %s.", deviation.abs(), deviation.signum() > 0 ? "높습니다" : "낮습니다");
     }
 
     /**
@@ -249,7 +142,7 @@ public class VwapService {
     private VwapResult createErrorResult(String stockCode, String message) {
         return VwapResult.builder()
                 .stockCode(stockCode)
-                .interpretation("VWAP 계산 실패: " + message)
+                .interpretation(message)
                 .isReliable(false)
                 .calculatedAt(LocalDateTime.now())
                 .build();

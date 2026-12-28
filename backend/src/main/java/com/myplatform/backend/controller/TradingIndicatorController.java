@@ -22,7 +22,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 트레이딩 핵심 지표 API Controller
+ * 트레이딩 핵심 지표 API Controller — 관찰용 표시 전용.
+ *
+ * <p>'종합 분석'(VWAP ±40 · 나스닥 선물 ±30 만으로 '강한 매수 신호. 적극 매수 고려')은 없앴다(2026-12-28). 검증되지 않은 두 값으로 만든
+ * 매수 권유였고, 둘 다 모르면 0점 '중립. 소규모 진입'이라 답했다. 매수·매도 판단은 결론 카드(StockConclusionService) 하나다.
  *
  * - VWAP (거래량 가중 평균 가격)
  * - 나스닥 선물 (글로벌 시장)
@@ -47,10 +50,7 @@ public class TradingIndicatorController {
     @GetMapping("/vwap/{stockCode}")
     @Operation(
         summary = "VWAP 계산",
-        description = "당일 분봉 데이터 기반 VWAP(거래량 가중 평균 가격) 계산.\n\n" +
-                     "- 현재가 > VWAP: 매수 우위\n" +
-                     "- 현재가 < VWAP: 매도 우위\n\n" +
-                     "⚠️ 09:10분 이후부터 신뢰도 높음"
+        description = "하루 평균 체결가 = 누적 거래대금 ÷ 누적 거래량(KRX+NXT 통합). 모르면 vwap=null 과 이유."
     )
     public ResponseEntity<Map<String, Object>> getVwap(
             @Parameter(description = "종목코드 (6자리)", example = "005930")
@@ -163,8 +163,7 @@ public class TradingIndicatorController {
     @Operation(
         summary = "RSI 다이버전스 탐지",
         description = "가격 데이터에서 RSI 다이버전스 감지.\n\n" +
-                     "**하락 다이버전스**: 주가 신고가 + RSI 전고점 하회 → 매도 신호\n\n" +
-                     "**상승 다이버전스**: 주가 신저가 + RSI 전저점 상회 → 매수 신호\n\n" +
+                     "하락: 주가는 앞 고점보다 높은데 RSI 는 낮다. 상승: 주가는 앞 저점보다 낮은데 RSI 는 높다. type=null 은 모름.\n\n" +
                      "lookbackPeriod: 20~60 권장 (기본값 40)"
     )
     public ResponseEntity<Map<String, Object>> detectDivergence(
@@ -202,44 +201,6 @@ public class TradingIndicatorController {
         return ResponseEntity.ok(buildSuccessResponse(result));
     }
 
-    // ========== 5. 종합 분석 ==========
-
-    @GetMapping("/comprehensive/{stockCode}")
-    @Operation(
-        summary = "종합 분석",
-        description = "특정 종목에 대한 VWAP + 글로벌 시장 + RSI 다이버전스 종합 분석"
-    )
-    public ResponseEntity<Map<String, Object>> getComprehensiveAnalysis(
-            @Parameter(description = "종목코드", example = "005930")
-            @PathVariable String stockCode) {
-
-        log.info("종합 분석 API 호출: {}", stockCode);
-
-        // 1. VWAP
-        VwapResult vwap = vwapService.calculateVwap(stockCode);
-
-        // 2. 글로벌 시장
-        NasdaqFuturesResult nasdaq = globalMarketService.getNasdaqFutures();
-
-        // 3. 섹터 랭킹
-        LeadingSectorResult sectors = sectorAnalysisService.getLeadingSectorRanking();
-
-        // 4. 종합 점수 계산
-        int score = calculateOverallScore(vwap, nasdaq);
-        String recommendation = generateRecommendation(score, vwap, nasdaq);
-
-        ComprehensiveAnalysis result = ComprehensiveAnalysis.builder()
-                .vwap(vwap)
-                .globalMarket(nasdaq)
-                .sectorRanking(sectors)
-                .overallScore(score)
-                .recommendation(recommendation)
-                .analysisTime(LocalDateTime.now())
-                .build();
-
-        return ResponseEntity.ok(buildSuccessResponse(result));
-    }
-
     // ========== 헬퍼 메서드 ==========
 
     private Map<String, Object> buildSuccessResponse(Object data) {
@@ -248,61 +209,6 @@ public class TradingIndicatorController {
         response.put("data", data);
         response.put("timestamp", LocalDateTime.now());
         return response;
-    }
-
-    /**
-     * 종합 점수 계산 (-100 ~ +100)
-     */
-    private int calculateOverallScore(VwapResult vwap, NasdaqFuturesResult nasdaq) {
-        int score = 0;
-
-        // VWAP 점수 (최대 ±40점)
-        if (vwap != null && vwap.getSignal() != null) {
-            switch (vwap.getSignal()) {
-                case STRONG_BUY: score += 40; break;
-                case BUY: score += 20; break;
-                case NEUTRAL: break;
-                case SELL: score -= 20; break;
-                case STRONG_SELL: score -= 40; break;
-            }
-        }
-
-        // 글로벌 시장 점수 (최대 ±30점)
-        if (nasdaq != null && nasdaq.getSignal() != null) {
-            switch (nasdaq.getSignal()) {
-                case POSITIVE: score += 30; break;
-                case NEUTRAL: break;
-                case CAUTION: score -= 15; break;
-                case NEGATIVE: score -= 30; break;
-            }
-        }
-
-        return Math.max(-100, Math.min(100, score));
-    }
-
-    /**
-     * 종합 추천 생성
-     */
-    private String generateRecommendation(int score, VwapResult vwap, NasdaqFuturesResult nasdaq) {
-        StringBuilder sb = new StringBuilder();
-
-        if (nasdaq != null && nasdaq.isTradingHalt()) {
-            sb.append("🚫 글로벌 악재로 매수 보류 권장. ");
-        }
-
-        if (score >= 50) {
-            sb.append("✅ 강한 매수 신호. 적극 매수 고려.");
-        } else if (score >= 20) {
-            sb.append("👍 매수 우위. 분할 매수 고려.");
-        } else if (score >= -20) {
-            sb.append("➖ 중립. 관망 또는 소규모 진입.");
-        } else if (score >= -50) {
-            sb.append("👎 매도 우위. 신규 매수 자제.");
-        } else {
-            sb.append("⛔ 강한 매도 신호. 보유 종목 리스크 관리.");
-        }
-
-        return sb.toString();
     }
 
     // ========== 요청 DTO ==========
