@@ -52,7 +52,7 @@ public class DartService {
     // 2026-07-28 보강: 관리종목·상장적격성(실질심사)·감사의견 비적정 계열(의견거절/의견한정/부적정)이
     // 빠져 있어 해당 공시가 무페널티 통과하던 구멍을 막음. "의견거절"은 기존 "감사의견거절"의 상위집합.
     private static final List<String> DANGER_KEYWORDS = Arrays.asList(
-            "유상증자", "무상감자", "배임", "횡령", "거래정지",
+            "유상증자", "유무상증자", "무상감자", "감자결정", "배임", "횡령", "거래정지",
             "불성실공시", "최대주주변경", "상장폐지", "의견거절",
             "의견한정", "부적정", "관리종목", "상장적격성",
             "자본잠식", "부도", "파산", "회생절차", "워크아웃"
@@ -554,6 +554,9 @@ public class DartService {
             "종속회사", "자회사", "타법인", "주식담보제공"
     );
 
+    /** 무상증자로 멈춘 것은 위험이 아니다(2026-12-28) — 거래소가 발표 날 잠깐 멈추는 절차다. 돈을 더 걷는 '유무상증자'는 해당하지 않는다. */
+    private static final java.util.regex.Pattern HALTED_FOR_BONUS_ISSUE = java.util.regex.Pattern.compile("거래정지.*(?<!유)(?<!유[ㆍ·,])무상증자");
+
     /**
      * 같은 위험 공시의 반복 WARN 억제 — (회사|제목) 키로 <b>하루 첫 발견만</b> WARN.
      *
@@ -592,7 +595,7 @@ public class DartService {
         }
 
         for (String keyword : DANGER_KEYWORDS) {
-            if (reportNm.contains(keyword)) {
+            if (reportNm.contains(keyword) && !("거래정지".equals(keyword) && HALTED_FOR_BONUS_ISSUE.matcher(reportNm).find())) {
                 return keyword;
             }
         }

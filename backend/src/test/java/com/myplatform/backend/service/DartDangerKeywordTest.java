@@ -50,6 +50,27 @@ class DartDangerKeywordTest {
         assertThat(DartService.matchDangerKeyword("최대주주변경을수반하는주식담보제공계약체결")).isNull();
     }
 
+    /** 운영 12/28: 슈피겐코리아가 무상증자 발표 날의 거래정지로 '위험 공시'·저평가 점수 −5 였다. */
+    @Test
+    @DisplayName("재현: 무상증자로 잠깐 멈춘 것은 위험이 아니다 — 병합·감자·풍문으로 멈춘 것은 그대로 위험")
+    void haltForBonusIssueIsNotDangerous() {
+        assertThat(DartService.matchDangerKeyword("주권매매거래정지              (무상증자)")).isNull();
+        assertThat(DartService.matchDangerKeyword("주요사항보고서(무상증자결정)")).isNull();
+        assertThat(DartService.matchDangerKeyword("주권매매거래정지 (주식의 병합, 분할 등 전자등록 변경, 말소)")).isEqualTo("거래정지");
+        assertThat(DartService.matchDangerKeyword("주권매매거래정지 (풍문 또는 보도 관련)")).isEqualTo("거래정지");
+    }
+
+    /** DART 제목에는 '무상감자'도 '유상증자'도 적히지 않는다 — 제일엠앤에스 12/24 '감자결정', 대동기어 6/10 '유무상증자결정'. */
+    @Test
+    @DisplayName("재현: 감자와 유무상증자는 위험이다 — 실제 제목은 '감자결정'·'유무상증자결정'이라 한 번도 걸리지 않았다")
+    void capitalReductionAndMixedOffering() {
+        assertThat(DartService.matchDangerKeyword("[기재정정]주요사항보고서(감자결정)")).isEqualTo("감자결정");
+        assertThat(DartService.matchDangerKeyword("주요사항보고서(유무상증자결정)")).isEqualTo("유무상증자");
+        assertThat(DartService.matchDangerKeyword("주권매매거래정지 (유무상증자)")).isNotNull();
+        assertThat(DartService.matchDangerKeyword("감자결정(자회사의 주요경영사항)")).isNull();
+        assertThat(DartService.matchDangerKeyword("유무상증자결정(종속회사의주요경영사항)")).isNull();
+    }
+
     @Test
     @DisplayName("평범한 공시·null 은 위험 아님")
     void benignTitles() {
