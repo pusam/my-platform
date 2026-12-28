@@ -66,6 +66,7 @@ class NewcomerAlertServiceTest {
 
     @BeforeEach
     void rememberInAMap() {
+        when(telegram.deliverSignal(anyString())).thenReturn(true);
         when(redis.get(anyString(), anyString(), any(TypeReference.class))).thenAnswer(i -> stored.get(i.getArgument(0) + ":" + i.getArgument(1)));
         doAnswer(i -> stored.put(i.getArgument(0) + ":" + i.getArgument(1), i.getArgument(2)))
                 .when(redis).put(anyString(), anyString(), any(), any(Duration.class));
@@ -81,7 +82,25 @@ class NewcomerAlertServiceTest {
         ReflectionTestUtils.setField(scheduler, "newcomerAlertService", service(magic, leaders));   // 밤사이 배포로 재시작했어도
         scheduler.morningAlert();
 
-        verify(telegram, times(1)).sendSignal(anyString());
+        verify(telegram, times(1)).deliverSignal(anyString());
+    }
+
+    @Test
+    @DisplayName("재현: 텔레그램에 닿지 않았으면 기억하지 않는다 — 새로 든 종목은 한 번만 알리므로 그 아침에 못 보내면 영영 모른다")
+    void undeliveredNewcomersAreToldTheNextMorning() {
+        service(magic).sendNewcomers();
+        clock = at(LocalDate.of(2026, 12, 30));
+        magic.stocks = List.of(magic.stocks.get(0), stock("192440", "슈피겐코리아"));
+        when(telegram.deliverSignal(anyString())).thenReturn(false);
+        service(magic).sendNewcomers();
+
+        clock = at(LocalDate.of(2027, 1, 4));
+        when(telegram.deliverSignal(anyString())).thenReturn(true);
+        service(magic).sendNewcomers();
+
+        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+        verify(telegram, times(3)).deliverSignal(sent.capture());
+        assertThat(sent.getAllValues().get(2)).contains("새로 든 종목").contains("슈피겐코리아").doesNotContain("동방선기");
     }
 
     @Test
@@ -118,7 +137,7 @@ class NewcomerAlertServiceTest {
         service(magic, leaders).sendNewcomers();
 
         ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
-        verify(telegram, times(2)).sendSignal(text.capture());
+        verify(telegram, times(2)).deliverSignal(text.capture());
         assertThat(text.getAllValues().get(1))
                 .startsWith("<b>🆕 목록에 새로 든 종목</b>\n가격은 직전 거래일 시세 · 매수 신호가 아닙니다\n")
                 .contains("""
@@ -139,13 +158,13 @@ class NewcomerAlertServiceTest {
         run(LocalDate.of(2026, 12, 29), full);
         run(LocalDate.of(2026, 12, 30), without);
         run(LocalDate.of(2027, 1, 12), full);        // 14일 만에 돌아왔다
-        verify(telegram, times(1)).sendSignal(anyString());
+        verify(telegram, times(1)).deliverSignal(anyString());
 
         run(LocalDate.of(2027, 1, 13), without);
         run(LocalDate.of(2027, 1, 27), without);     // 보름 넘게 없었다
         run(LocalDate.of(2027, 1, 28), full);
         ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
-        verify(telegram, times(2)).sendSignal(text.capture());
+        verify(telegram, times(2)).deliverSignal(text.capture());
         assertThat(text.getAllValues().get(1)).contains("<b>피델릭스</b>").doesNotContain("동방선기");
     }
 
@@ -154,7 +173,7 @@ class NewcomerAlertServiceTest {
     void longOutageDoesNotMakeEverythingNew() {
         run(LocalDate.of(2026, 12, 29), magic.stocks);
         run(LocalDate.of(2027, 1, 29), magic.stocks);
-        verify(telegram, times(1)).sendSignal(anyString());
+        verify(telegram, times(1)).deliverSignal(anyString());
     }
 
     @Test
@@ -167,7 +186,7 @@ class NewcomerAlertServiceTest {
         magic.stocks = null;   // 읽기 실패
         leaders.stocks = List.of(stock("086790", "하나금융지주"));
         service(magic, leaders).sendNewcomers();
-        verify(telegram, times(2)).sendSignal(anyString());
+        verify(telegram, times(2)).deliverSignal(anyString());
 
         clock = at(LocalDate.of(2026, 12, 31));
         magic.stocks = List.of();   // 빈 목록 — 계산은 됐지만 견줄 것이 없다
@@ -175,7 +194,7 @@ class NewcomerAlertServiceTest {
         clock = at(LocalDate.of(2027, 1, 4));
         magic.stocks = full;
         service(magic, leaders).sendNewcomers();
-        verify(telegram, times(2)).sendSignal(anyString());   // 돌아온 목록이 '새 종목'으로 나가지 않는다
+        verify(telegram, times(2)).deliverSignal(anyString());   // 돌아온 목록이 '새 종목'으로 나가지 않는다
     }
 
     @Test
@@ -185,7 +204,7 @@ class NewcomerAlertServiceTest {
         NewcomerAlertService service = service(magic);
         service.sendNewcomers();
         service.sendNewcomers();
-        verify(telegram, times(1)).sendSignal(anyString());
+        verify(telegram, times(1)).deliverSignal(anyString());
     }
 
     @Test
@@ -198,7 +217,7 @@ class NewcomerAlertServiceTest {
         run(LocalDate.of(2026, 12, 30), more);
 
         ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
-        verify(telegram, times(2)).sendSignal(text.capture());
+        verify(telegram, times(2)).deliverSignal(text.capture());
         assertThat(text.getAllValues().get(1)).contains("• <b>슈피겐코리아</b> (192440)\n   근거 192440\n");
     }
 
@@ -243,7 +262,7 @@ class NewcomerAlertServiceTest {
 
     private String sentOnce() {
         ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
-        verify(telegram, times(1)).sendSignal(text.capture());
+        verify(telegram, times(1)).deliverSignal(text.capture());
         return text.getValue();
     }
 

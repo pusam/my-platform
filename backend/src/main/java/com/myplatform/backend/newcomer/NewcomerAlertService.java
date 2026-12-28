@@ -67,6 +67,7 @@ public class NewcomerAlertService {
         List<Section> arrived = new ArrayList<>();
         List<Section> first = new ArrayList<>();
         List<String> summary = new ArrayList<>();
+        Map<String, Map<String, LocalDate>> counted = new HashMap<>();   // 보낸 다음에야 기억한다
         for (WatchedList list : lists) {
             List<Stock> now;
             try {
@@ -84,13 +85,18 @@ public class NewcomerAlertService {
             List<Stock> fresh = seen == null ? now : now.stream().filter(s -> !seen.containsKey(s.code())).toList();
             summary.add(list.key() + " " + now.size() + (seen == null ? "(처음)" : "(새로 " + fresh.size() + ")"));
             if (!fresh.isEmpty()) (seen == null ? first : arrived).add(new Section(list.title(), lines(list, fresh, today, seen == null)));
-            remember(list.key(), seen, now, today);
+            counted.put(list.key(), withToday(seen, now, today));
         }
         if (arrived.isEmpty() && first.isEmpty()) {
+            counted.forEach(this::remember);
             log.info("[아침알림] 새로 든 종목이 없어 보내지 않는다 — {}", String.join(" · ", summary));
             return;
         }
-        telegram.sendSignal(message(arrived, first));
+        if (!telegram.deliverSignal(message(arrived, first))) {
+            log.warn("[아침알림] 텔레그램에 닿지 않았다 — 기억하지 않고 다음 거래일 아침에 다시 알린다: {}", String.join(" · ", summary));
+            return;
+        }
+        counted.forEach(this::remember);
         log.info("[아침알림] 새로 든 종목 알림 1통 — {}{}", String.join(" · ", summary), arrived.stream()
                 .flatMap(s -> s.lines().stream()).map(l -> l.name() + "(" + l.code() + ")")
                 .collect(Collectors.joining(", ", arrived.isEmpty() ? "" : ": ", "")));
@@ -138,7 +144,7 @@ public class NewcomerAlertService {
     }
 
     /** 오늘 목록을 더하고 오래 빠져 있던 종목은 잊는다. 잊는 기준은 '이번에 센 날'이라 서버가 오래 꺼져 있던 것은 세지 않는다. */
-    private void remember(String key, Map<String, LocalDate> seen, List<Stock> now, LocalDate today) {
+    private static Map<String, LocalDate> withToday(Map<String, LocalDate> seen, List<Stock> now, LocalDate today) {
         Map<String, LocalDate> next = new TreeMap<>();
         if (seen != null) {
             seen.forEach((code, day) -> {
@@ -146,6 +152,10 @@ public class NewcomerAlertService {
             });
         }
         for (Stock s : now) next.put(s.code(), today);
+        return next;
+    }
+
+    private void remember(String key, Map<String, LocalDate> next) {
         memory.put(key, next);
         redisCacheService.put(MEMORY, key, next, MEMORY_TTL);
     }

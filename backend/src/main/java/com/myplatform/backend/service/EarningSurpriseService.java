@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -77,6 +78,11 @@ public class EarningSurpriseService {
     /** 거래정지·상폐 종목은 알림에 올리지 않는다(§4.9). 없으면(단위 테스트) 거르지 않는다. */
     @Autowired(required = false)
     private StockStatusService stockStatusService;
+
+    /** 월요일 실적 알림이 마지막으로 닿은 날 — 못 보낸 주의 실적을 다음 알림이 이어받는다. 없으면(단위 테스트) 달력대로다. */
+    @Autowired(required = false)
+    private RedisCacheService redisCacheService;
+    private static final String DELIVERED = "earnings-alert-delivered";
 
     java.time.Clock clock = java.time.Clock.systemDefaultZone();
 
@@ -559,7 +565,9 @@ public class EarningSurpriseService {
      * 나갔다. 순서도 변화율이라 직전 분기 이익이 0 에 가까운 회사가 늘 맨 위였다(드림텍 1.05억 → 135억 '+12,772%' — 작년 같은 분기는 106억이다).
      * 목록의 판정(직전 분기 +20% 또는 흑자 전환, 작년 같은 분기보다 증가)은 그대로 쓴다.
      */
-    public void sendEarningSurpriseAlert(LocalDate since) {
+    public void sendEarningSurpriseAlert(LocalDate previousAlertDay) {
+        LocalDate delivered = redisCacheService == null ? null : redisCacheService.get(DELIVERED, "last", LocalDate.class);
+        LocalDate since = delivered != null && delivered.isBefore(previousAlertDay) ? delivered : previousAlertDay;
         log.info("[어닝서프라이즈] 텔레그램 알림 시작 — {} 부터 들어온 실적만", since);
 
         List<EarningSurpriseDto> arrived = newlyReported(detectEarningSurprises(), since).stream()
@@ -571,6 +579,7 @@ public class EarningSurpriseService {
         }
         if (fresh.isEmpty()) {
             log.info("[어닝서프라이즈] 새로 들어온 실적 중 이익이 크게 는 종목 없음 - 알림 생략");
+            rememberDelivered();
             return;
         }
 
@@ -606,8 +615,16 @@ public class EarningSurpriseService {
         sb.append("━━━━━━━━━━━━━━━━\n");
         sb.append("\uD83E\uDD16 MyPlatform 실적 알림");
 
-        telegramService.sendMessage(sb.toString());
+        if (!telegramService.deliverBriefing(sb.toString())) {
+            log.warn("[어닝서프라이즈] 텔레그램에 닿지 않았다 — 다음 월요일에 {} 뒤의 실적부터 다시 알린다", since);
+            return;
+        }
+        rememberDelivered();
         log.info("[어닝서프라이즈] 텔레그램 알림 발송 - 새 실적 {}건 중 {}건", fresh.size(), shown.size());
+    }
+
+    private void rememberDelivered() {
+        if (redisCacheService != null) redisCacheService.put(DELIVERED, "last", LocalDate.now(clock), Duration.ofDays(60));
     }
 
     /** 이익이 크게 는 판정(증가·흑자 전환) 중 {@code since} 부터 들어온 것 — 늘어난 금액 순. 언제 들어왔는지 모르면 새 실적이라 하지 않는다. 순수. */

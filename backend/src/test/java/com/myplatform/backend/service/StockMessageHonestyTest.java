@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -98,6 +99,12 @@ class StockMessageHonestyTest {
         return service;
     }
 
+    private String earningsMessage() {
+        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
+        verify(telegram, atLeastOnce()).deliverBriefing(sent.capture());
+        return sent.getValue();
+    }
+
     private static EarningSurpriseDto.EarningSurpriseDtoBuilder earning(String code, String name, String before, String now, String yearAgo) {
         return EarningSurpriseDto.builder().stockCode(code).stockName(name).surpriseType(EarningSurpriseDto.SurpriseType.POSITIVE)
                 .previousOperatingProfit(new BigDecimal(before)).latestOperatingProfit(new BigDecimal(now))
@@ -117,7 +124,7 @@ class StockMessageHonestyTest {
 
         service.sendEarningSurpriseAlert(LocalDate.of(2026, 12, 21));
 
-        String m = sentMessage();
+        String m = earningsMessage();
         assertThat(m).startsWith("<b>\uD83C\uDFAF 새 분기 실적 — 이익이 크게 는 종목 2곳</b>\n12/21 뒤에 들어온 실적만 · 이익이 많이 는 순\n");
         assertThat(m).contains("<b>1. 피델릭스</b> (032580)\n⚠️ " + THIN + "\n⚠️ " + NOTE
                 + "\n   영업이익 145억 — 직전 분기 100억, 작년 같은 분기 120억\n   매출 1,200억 (직전 분기보다 +12.0%)\n   2026.09 분기\n");
@@ -133,10 +140,10 @@ class StockMessageHonestyTest {
         LocalDate since = LocalDate.of(2026, 12, 21);
 
         earningService(old, unknown).sendEarningSurpriseAlert(since);
-        verify(telegram, org.mockito.Mockito.never()).sendMessage(anyString());
+        verify(telegram, org.mockito.Mockito.never()).deliverBriefing(anyString());
 
         earningService(old, unknown, earning("018500", "동원금속", "144", "352", "85").latestCollectedOn(since).build()).sendEarningSurpriseAlert(since);
-        assertThat(sentMessage()).contains("동원금속").doesNotContain("드림텍").doesNotContain("AK홀딩스");
+        assertThat(earningsMessage()).contains("동원금속").doesNotContain("드림텍").doesNotContain("AK홀딩스");
     }
 
     /**
@@ -167,7 +174,7 @@ class StockMessageHonestyTest {
 
         service.sendEarningSurpriseAlert(since);
 
-        assertThat(sentMessage()).contains("종목 3곳").contains("상보").contains("SBI핀테크").contains("방림").doesNotContain("대한제강");
+        assertThat(earningsMessage()).contains("종목 3곳").contains("상보").contains("SBI핀테크").contains("방림").doesNotContain("대한제강");
     }
 
     private static DartControllingFinancial filing(int bsnsYear, String reprtCode, LocalDate filedOn) {
@@ -188,7 +195,36 @@ class StockMessageHonestyTest {
 
         service.sendEarningSurpriseAlert(LocalDate.of(2026, 12, 21));
 
-        assertThat(sentMessage()).contains("종목 2곳").contains("1. SK하이닉스").contains("2. 드림텍").doesNotContain("HMM");
+        assertThat(earningsMessage()).contains("종목 2곳").contains("1. SK하이닉스").contains("2. 드림텍").doesNotContain("HMM");
+    }
+
+    /** 분기 실적은 기한이 있는 주에 몰려 들어온다 — 그 월요일 한 통을 못 보내면 그 분기가 통째로 빠진다. */
+    @Test
+    @DisplayName("재현: 텔레그램에 닿지 않은 주의 실적은 다음 월요일이 이어받는다")
+    void undeliveredWeekIsCarriedOver() {
+        java.util.Map<String, LocalDate> stored = new java.util.HashMap<>();
+        RedisCacheService redis = mock(RedisCacheService.class);
+        when(redis.get(anyString(), anyString(), eq(LocalDate.class))).thenAnswer(i -> stored.get(i.getArgument(0) + ":" + i.getArgument(1)));
+        org.mockito.Mockito.doAnswer(i -> stored.put(i.getArgument(0) + ":" + i.getArgument(1), i.getArgument(2)))
+                .when(redis).put(anyString(), anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        EarningSurpriseDto friday = earning("018500", "동원금속", "144", "352", "85").latestCollectedOn(LocalDate.of(2027, 5, 14)).build();
+
+        monday(redis, LocalDate.of(2027, 5, 10), LocalDate.of(2027, 5, 3));               // 새 실적이 없던 월요일
+        monday(redis, LocalDate.of(2027, 5, 17), LocalDate.of(2027, 5, 10), friday);      // 보냈지만 닿지 않았다
+        when(telegram.deliverBriefing(anyString())).thenReturn(true);
+        monday(redis, LocalDate.of(2027, 5, 24), LocalDate.of(2027, 5, 17), friday);
+        assertThat(earningsMessage()).contains("5/10 뒤에 들어온 실적만").contains("동원금속");
+        monday(redis, LocalDate.of(2027, 5, 31), LocalDate.of(2027, 5, 24), friday);      // 이미 알렸다
+
+        verify(telegram, org.mockito.Mockito.times(2)).deliverBriefing(anyString());
+    }
+
+    private void monday(RedisCacheService redis, LocalDate today, LocalDate previous, EarningSurpriseDto... results) {
+        EarningSurpriseService service = earningService(results);
+        ReflectionTestUtils.setField(service, "redisCacheService", redis);
+        ReflectionTestUtils.setField(service, "clock", java.time.Clock.fixed(
+                today.atTime(8, 0).atZone(java.time.ZoneId.of("Asia/Seoul")).toInstant(), java.time.ZoneId.of("Asia/Seoul")));
+        service.sendEarningSurpriseAlert(previous);
     }
 
     @Test

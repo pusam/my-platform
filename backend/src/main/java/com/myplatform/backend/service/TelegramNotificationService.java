@@ -100,17 +100,25 @@ public class TelegramNotificationService {
     /** 브리핑 채널로 발송 (모닝브리핑, 마감알림, 헬스체크, 시장상태) */
     @Async("notificationExecutor")
     public void sendBriefing(String message) {
-        sendToChannel(botToken, chatId, message, "브리핑");
+        deliverBriefing(message);
+    }
+
+    /** 브리핑 채널로 그 자리에서 보내고 닿았는지 알려 준다 — {@link #deliverSignal} 과 같은 쓰임. */
+    public boolean deliverBriefing(String message) {
+        return sendToChannel(botToken, chatId, message, "브리핑");
     }
 
     /** 시그널 채널로 발송 (수급급증, 선점레이더, 복합조건, 봇매매) */
     @Async("notificationExecutor")
     public void sendSignal(String message) {
-        if (isSignalChannelConfigured()) {
-            sendToChannel(signalToken, signalChatId, message, "시그널");
-        } else {
-            sendToChannel(botToken, chatId, message, "시그널(→브리핑폴백)");
-        }
+        deliverSignal(message);
+    }
+
+    /** 시그널 채널로 그 자리에서 보내고 닿았는지 알려 준다 — 못 닿으면 다음에 다시 보내야 하는 알림용(재시도까지 부른 스레드가 기다린다). */
+    public boolean deliverSignal(String message) {
+        return isSignalChannelConfigured()
+                ? sendToChannel(signalToken, signalChatId, message, "시그널")
+                : sendToChannel(botToken, chatId, message, "시그널(→브리핑폴백)");
     }
 
     /** 리스크 채널로 발송 (리스크알리미, 킬스위치, 공매도경보) */
@@ -355,10 +363,11 @@ public class TelegramNotificationService {
         return 5L;  // 알 수 없으면 기본 5초 — 보수적으로 drop 결정
     }
 
-    private void sendToChannel(String token, String targetChatId, String message, String channelName) {
+    /** @return 닿았으면 true — 꺼져 있거나 재시도까지 실패하면 false */
+    private boolean sendToChannel(String token, String targetChatId, String message, String channelName) {
         if (!isEnabled()) {
             log.debug("텔레그램 비활성화 - {} 메시지 발송 생략", channelName);
-            return;
+            return false;
         }
         // 일시 장애(API 30초 다운, 네트워크 블립) 대비 재시도. 단 429 시 retry_after 헤더 존중 —
         // Telegram 이 30s+ 기다리라고 하는데 1s/3s 재시도하면 더 폭주만 시킴 → 즉시 drop.
@@ -371,7 +380,7 @@ public class TelegramNotificationService {
                 } else {
                     log.info("텔레그램 {} 채널 발송 완료", channelName);
                 }
-                return;
+                return true;
             } catch (org.springframework.web.client.HttpClientErrorException.BadRequest e) {
                 // HTML 파싱 실패(미이스케이프 <,>,& — 외부 호출자가 만든 메시지 포함) — 재시도해도
                 // 같은 400 이므로, 알림 유실 대신 태그 제거 평문으로 1회 폴백 발송하고 종료.
@@ -379,11 +388,12 @@ public class TelegramNotificationService {
                         channelName, e.getMessage());
                 try {
                     doSendMessage(token, targetChatId, stripHtml(message), null);
+                    return true;
                 } catch (Exception e2) {
                     log.error("텔레그램 {} 평문 폴백도 실패: {}", channelName, e2.getMessage());
                     undelivered(channelName, e2);
+                    return false;
                 }
-                return;
             } catch (org.springframework.web.client.HttpClientErrorException.TooManyRequests e) {
                 last = e;
                 long retryAfterSec = parseTelegramRetryAfter(e);
@@ -392,7 +402,7 @@ public class TelegramNotificationService {
                     log.warn("텔레그램 {} 채널 429 (retry_after {}s) — 즉시 drop (다음 사이클 대기)",
                             channelName, retryAfterSec);
                     undelivered(channelName, e);
-                    return;
+                    return false;
                 }
                 if (attempt < 3) {
                     long backoffMs = retryAfterSec * 1000L;
@@ -401,7 +411,7 @@ public class TelegramNotificationService {
                     try { Thread.sleep(backoffMs); }
                     catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
-                        return;
+                        return false;
                     }
                 }
             } catch (Exception e) {
@@ -414,7 +424,7 @@ public class TelegramNotificationService {
                     catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
                         log.error("텔레그램 {} 재시도 중단됨", channelName);
-                        return;
+                        return false;
                     }
                 }
             }
@@ -422,6 +432,7 @@ public class TelegramNotificationService {
         log.error("텔레그램 {} 채널 발송 최종 실패 (3회 시도): {}",
                 channelName, last == null ? "unknown" : last.getMessage(), last);
         undelivered(channelName, last);
+        return false;
     }
 
     private void doSendMessage(String token, String targetChatId, String text, String parseMode) {
