@@ -117,11 +117,15 @@ const isPreMarket = computed(() => {
   return isBeforeMarket.value || !hasValidData.value;
 });
 
+// 08시가 지났는데 서버가 아직 장전이라 한다 — 늦게 여는 날(새해 첫 거래일·수능일, 2026-12-30). 화면은 달력을 모르니 시각은 말하지 않는다
+const isLateOpen = computed(() => props.dataSource === '장전(초기화)' && isMarketHours.value);
+
 // 데이터 없음 안내 — 시간대별로 정확한 문구 (장 마감 후 "수집 중" 표기는 오해 유발)
 const noDataText = computed(() => {
   if (isWeekend.value) return '휴장 — 체결강도 데이터가 없습니다';
   if (isBeforeMarket.value) return 'NXT 프리마켓(08:00) 이후 체결강도가 표시됩니다';
   if (isAfterMarket.value) return '장 마감 — 당일 체결강도 데이터가 없습니다';
+  if (isLateOpen.value) return '장이 열리면 체결강도가 표시됩니다';
   return '체결 데이터를 수집하고 있습니다...';
 });
 
@@ -162,6 +166,7 @@ const signalText = computed(() => {
     if (isWeekend.value) return '휴장';
     if (isBeforeMarket.value) return '거래 시작 대기 (NXT 08:00~)';
     if (isAfterMarket.value) return '데이터 없음';
+    if (isLateOpen.value) return '거래 시작 대기';
     return '데이터 수집 중';
   }
   // 장 마감 후·주말 데이터가 있으면 마지막 거래일 값으로 표시

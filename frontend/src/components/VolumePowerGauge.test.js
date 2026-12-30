@@ -43,6 +43,13 @@ describe('VolumePowerGauge — 데이터 없음 정직 표시', () => {
     expect(w.find('.signal-badge').text()).toContain('종가')
   })
 
+  it("재현: 서버가 장전이라 하면 9시여도 '수집 중'이 아니라 거래 시작 대기다 — 10시에 여는 날(1/4·수능일)", () => {
+    at(9)
+    const w = mount(VolumePowerGauge, { props: { volumePower: 0, dataSource: '장전(초기화)' } })
+    expect(w.find('.signal-badge').text()).toBe('거래 시작 대기')
+    expect(w.find('.pre-market-text').text()).toBe('장이 열리면 체결강도가 표시됩니다')
+  })
+
   it('08시 이전 → 거래 시작 대기', () => {
     at(7)
     const w = mount(VolumePowerGauge, { props: { volumePower: 0 } })
