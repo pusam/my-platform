@@ -8,12 +8,14 @@ import com.myplatform.backend.entity.StockWatchlist;
 import com.myplatform.backend.repository.EarningsDisclosureRepository;
 import com.myplatform.backend.repository.StockWatchlistRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -55,6 +57,15 @@ public class EarningsDisclosureService {
 
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
+
+    /**
+     * 석 달치를 받다 끊기면 그 첫날을 남겨 다음 회차가 같은 날부터 다시 받는다(2026-12-30). DART 는 새 공시부터 주므로 첫 쪽만 받아도 '저장된
+     * 마지막 공시'는 오늘이다 — 그것만 보면 다 따라잡은 줄 알고 {@value #LOOKBACK_DAYS}일만 받아, 멈춰 있던 동안의 공시가 끝내 비었다.
+     */
+    static final String CACHE = "earnings-disclosure", UNFINISHED_FROM = "unfinished-from";
+
+    @Autowired(required = false)
+    private RedisCacheService redisCacheService;
 
     public EarningsDisclosureService(
             EarningsDisclosureRepository earningsRepository,
@@ -101,25 +112,40 @@ public class EarningsDisclosureService {
 
         int totalCollected = 0;
         LocalDate endDate = LocalDate.now();
-        LocalDate startDate = firstDay(endDate, earningsRepository.findLatestRceptDt());
+        String unfinished = redisCacheService == null ? null : redisCacheService.get(CACHE, UNFINISHED_FROM, String.class);
+        LocalDate startDate = unfinished != null ? LocalDate.parse(unfinished) : firstDay(endDate, earningsRepository.findLatestRceptDt());
+        boolean whole = true;
 
         // 유가증권(Y) + 코스닥(K) 모두 수집
         for (String corpCls : Arrays.asList("Y", "K")) {
             try {
-                totalCollected += collectByMarket(corpCls, startDate, endDate);
+                Collected got = collectByMarket(corpCls, startDate, endDate);
+                totalCollected += got.saved();
+                whole &= got.whole();
                 Thread.sleep(500); // DART API rate limit 방지
             } catch (Exception e) {
+                whole = false;
                 log.error("[실적공시] {} 시장 수집 실패: {}", corpCls, e.getMessage());
                 ScheduledJobRun.markFailed("실적공시 " + corpCls + " 시장", e);
             }
+        }
+
+        if (redisCacheService != null) {
+            if (whole && unfinished != null) redisCacheService.evict(CACHE, UNFINISHED_FROM);
+            if (!whole && startDate.isBefore(endDate.minusDays(LOOKBACK_DAYS)))
+                redisCacheService.put(CACHE, UNFINISHED_FROM, startDate.toString(), Duration.ofDays(90));
         }
 
         log.info("[실적공시] 수집 완료 - 총 {}건 저장", totalCollected);
         return totalCollected;
     }
 
-    private int collectByMarket(String corpCls, LocalDate startDate, LocalDate endDate) {
+    /** 한 시장에서 새로 저장한 건수와, 마지막 쪽까지 다 받았는지. */
+    private record Collected(int saved, boolean whole) {}
+
+    private Collected collectByMarket(String corpCls, LocalDate startDate, LocalDate endDate) {
         int collected = 0;
+        boolean whole = true;
         int pageNo = 1;
         int totalPage = 1;
 
@@ -144,7 +170,8 @@ public class EarningsDisclosureService {
                     if (!"000".equals(status)) {
                         log.warn("[실적공시] DART API 오류: {}", root.has("message") ? root.get("message").asText() : status);
                         // 013 = 조회된 자료 없음(정상 응답)
-                        if (!"013".equals(status)) ScheduledJobRun.markFailed("실적공시 " + corpCls + " 시장 — DART 응답 " + status);
+                        whole = "013".equals(status);
+                        if (!whole) ScheduledJobRun.markFailed("실적공시 " + corpCls + " 시장 — DART 응답 " + status);
                         break;
                     }
 
@@ -167,15 +194,17 @@ public class EarningsDisclosureService {
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                whole = false;
                 break;
             } catch (Exception e) {
                 log.error("[실적공시] 페이지 {} 조회 실패: {}", pageNo, e.getMessage());
                 ScheduledJobRun.markFailed("실적공시 " + corpCls + " 시장 " + pageNo + "쪽", e);
+                whole = false;
                 break;
             }
         }
 
-        return collected;
+        return new Collected(collected, whole);
     }
 
     private int saveDisclosure(JsonNode item) {
