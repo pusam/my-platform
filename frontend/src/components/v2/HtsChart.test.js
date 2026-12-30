@@ -11,7 +11,7 @@ vi.mock('lightweight-charts', () => {
     priceScale: () => ({ applyOptions: () => {} }),
   })
   return {
-    createChart: () => ({
+    createChart: (_el, options) => (created.chartOptions = options, {
       addSeries: (def, opts) => {
         if (def === 'CANDLE') created.candleOpts = opts
         const s = makeSeries()
@@ -45,6 +45,12 @@ describe('HtsChart.vue (렌더러 배선 — mock)', () => {
     created.priceLines = []
     created.fitContentCalls = 0
     created.crosshairCb = null
+  })
+
+  it('재현(12/30): 폰에서 차트 위를 위아래로 밀어도 화면이 넘어간다 — 세로 끌기를 차트가 가로채지 않는다', async () => {
+    mount(HtsChart, { props: { displayCandles: [], displayVolumes: [] }, attachTo: document.body })
+    await new Promise(r => setTimeout(r, 0))   // onMounted+nextTick
+    expect(created.chartOptions.handleScroll).toEqual({ vertTouchDrag: false })
   })
 
   it('마운트 시 캔들 시리즈를 한국 관례색(상승 빨강/하락 파랑)으로 생성', async () => {

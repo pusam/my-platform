@@ -78,6 +78,9 @@ function initChart() {
       horzLines: { color: 'rgba(255,255,255,0.05)' },
     },
     crosshair: { mode: CrosshairMode.Normal },
+    // 폰에서 차트에 손가락을 대고 위아래로 밀면 화면이 넘어가게(2026-12-30) — 기본값은 차트가 그 동작을 가로챈다. 화면 폭을 다 쓰는
+    // 차트라 그 위에서 시작하면 아래로 내려갈 수 없었다. 가격 축은 자동으로 맞추므로 세로 끌기로 할 일이 없다. 좌우 끌기·확대는 그대로.
+    handleScroll: { vertTouchDrag: false },
     rightPriceScale: {
       borderColor: 'rgba(255,255,255,0.1)',
       scaleMargins: { top: 0.08, bottom: 0.24 },   // 하단 24% 는 거래량 오버레이 공간
