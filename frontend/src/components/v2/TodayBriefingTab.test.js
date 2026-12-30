@@ -685,7 +685,8 @@ describe('TodayBriefingTab — 후보 등락률 기준일', () => {
     stubAll()
     recommendationAPI.getTop5.mockResolvedValue({ data: { success: true, dataTime: '12/30 20:05 기준', realtime: false, data: [
       { stockCode: '196170', stockName: '알테오젠', totalScore: 74, tags: [], closePrice: 412000, changeRate: 8.45, changeRateBasisDate: '2026-12-29' },
-      { stockCode: '079370', stockName: '제우스', totalScore: 68, tags: [], closePrice: 14150, changeRate: null, changeRateBasisDate: '2026-12-29' }
+      { stockCode: '079370', stockName: '제우스', totalScore: 68, tags: [], closePrice: 14150, changeRate: null, changeRateBasisDate: '2026-12-29', closeFinal: true },
+      { stockCode: '000001', stockName: '연휴앞', totalScore: 60, tags: [], closePrice: 10000, changeRate: 1.0, changeRateBasisDate: '2026-12-30', closeFinal: false }
     ] } })
     const w = await mountTab()
     const cells = w.findAll('.cc-price')
@@ -693,6 +694,7 @@ describe('TodayBriefingTab — 후보 등락률 기준일', () => {
     expect(cells[0].find('.cc-basis').text()).toBe('12/29 종가')
     expect(cells[1].text()).toContain('14,150원')        // 등락률을 몰라도 가격이 언제 것인지는 말한다
     expect(cells[1].find('.cc-basis').text()).toBe('12/29 종가')
+    expect(cells[2].find('.cc-basis').text()).toBe('12/30 저녁 시세')   // 다음 거래일 아침에야 정규장 종가다
   })
 
   it('실시간 시세가 있으면 종가가 아니라 그 값', async () => {

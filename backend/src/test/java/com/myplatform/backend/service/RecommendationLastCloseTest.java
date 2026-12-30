@@ -12,6 +12,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -54,6 +55,7 @@ class RecommendationLastCloseTest {
         ReflectionTestUtils.setField(service, "stockStatusService", status);
         ReflectionTestUtils.setField(service, "priceHistoryRepository", history);
         ReflectionTestUtils.setField(service, "snapshotRepository", mock(RecommendationSnapshotRepository.class));
+        ReflectionTestUtils.setField(service, "marketCalendar", new MarketCalendarService());
         return ReflectionTestUtils.invokeMethod(service, "buildResponse", items, "12/30 20:05 기준", false, null);
     }
 
@@ -74,6 +76,24 @@ class RecommendationLastCloseTest {
         assertThat(it.getChangeRate()).isEqualByComparingTo("8.45");
         assertThat(it.getChangeRateBasisDate()).isEqualTo(DAY2);
         assertThat(it.getCurrentPrice()).isNull();
+    }
+
+    @Test
+    @DisplayName("재현(12/30 재검토): 연휴 앞 저녁의 봉은 아직 저녁 값인데 나흘 동안 '12/30 종가'라 했다 — 다음 거래일 아침부터 종가")
+    void eveningValueIsNotAClose() {
+        RecommendationService service = mock(RecommendationService.class, CALLS_REAL_METHODS);
+        ReflectionTestUtils.setField(service, "marketCalendar", new MarketCalendarService());
+        RecommendationDto held = item("196170"), live = item("005930");
+        held.setChangeRateBasisDate(DAY2);
+        List<RecommendationDto> items = List.of(held, live);
+
+        for (LocalDateTime evening : List.of(DAY2.atTime(20, 10), LocalDateTime.of(2027, 1, 2, 9, 0), LocalDateTime.of(2027, 1, 4, 7, 59))) {
+            ReflectionTestUtils.invokeMethod(service, "markCloseFinal", items, evening);
+            assertThat(held.getCloseFinal()).as("%s", evening).isFalse();
+        }
+        ReflectionTestUtils.invokeMethod(service, "markCloseFinal", items, LocalDateTime.of(2027, 1, 4, 8, 0));
+        assertThat(held.getCloseFinal()).isTrue();
+        assertThat(live.getCloseFinal()).as("실시간 시세엔 기준일이 없다").isNull();
     }
 
     @Test

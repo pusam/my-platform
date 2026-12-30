@@ -112,7 +112,7 @@
                 {{ signedPercentOrDash(c.changeRate) }}
               </span>
               <!-- 마지막 확정 봉 기준이면 그 날짜(실시간 시세가 없을 때) — 다른 날 등락률을 '오늘'처럼 보이지 않게(2026-10-19) -->
-              <span v-if="c.changeRateBasisDate && (c.changeRate != null || (!c.currentPrice && c.closePrice))" class="cc-basis">{{ closeBasisLabel(c.changeRateBasisDate) }}</span>
+              <span v-if="c.changeRateBasisDate && (c.changeRate != null || (!c.currentPrice && c.closePrice))" class="cc-basis">{{ closeBasisLabel(c.changeRateBasisDate, c.closeFinal) }}</span>
               <span v-if="tradedValueLabel(c)" class="cc-liq">{{ tradedValueLabel(c) }}</span>
             </div>
           </div>

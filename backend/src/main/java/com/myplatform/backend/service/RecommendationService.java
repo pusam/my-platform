@@ -430,6 +430,17 @@ public class RecommendationService {
         }
     }
 
+    /**
+     * 기준일 봉이 종가로 굳었는지 적는다(2026-12-30) — KIS 일봉의 그날 값은 저녁 내내 바뀌고 다음 거래일 아침에야 KRX 종가다(§4c.32).
+     * 그 전엔 화면이 '종가'가 아니라 '저녁 시세'라 적는다: 연휴 앞(12/30) 저녁부터 1/4 아침까지 저녁 값이 '12/30 종가'로 보일 참이었다.
+     */
+    private void markCloseFinal(List<RecommendationDto> items, LocalDateTime now) {
+        for (RecommendationDto dto : items) {
+            java.time.LocalDate day = dto.getChangeRateBasisDate();
+            dto.setCloseFinal(day == null ? null : !now.isBefore(SignalD3EvaluationService.barFinalAt(day, marketCalendar)));
+        }
+    }
+
     /** 받은 시세를 후보에 얹는다 — 시세가 없는 후보는 그대로 둔다(모르는 값을 채우지 않는다). */
     private static void applyQuotes(List<RecommendationDto> items,
                                     Map<String, com.myplatform.backend.dto.StockPriceDto> prices) {
@@ -477,6 +488,7 @@ public class RecommendationService {
         // 실시간 시세로 changeRate/currentPrice 갱신
         refreshPrices(items);
         attachLastClose(items);
+        markCloseFinal(items, LocalDateTime.now());
 
         Map<String, Integer> deltaMap = new HashMap<>();
         try {
@@ -3644,6 +3656,8 @@ public class RecommendationService {
         private BigDecimal currentPrice;
         // 받아 둔 시세가 없을 때 마지막 확정 봉의 종가 — 날짜는 changeRateBasisDate(등락률과 같은 봉)(2026-12-30). 현재가가 아니다. 표시 전용.
         private BigDecimal closePrice;
+        // 그 봉이 KRX 종가로 굳었는가 — false 면 저녁 시세(다음 거래일 아침까지), 기준일이 없으면 null(2026-12-30). 표시 전용.
+        private Boolean closeFinal;
         // 20거래일 평균 거래대금(억 원, 소수 둘째 자리) — 종합추천(2026-11-11, DB 스냅샷 복원 목록은 null)과 저평가(2026-12-28). 모르면 null.
         private BigDecimal avgTradedValueEok;
         // 저평가 TOP 10 전용 — 4 항목 점수 분해 (UI 막대 그래프용). 종합 추천은 모두 null.
