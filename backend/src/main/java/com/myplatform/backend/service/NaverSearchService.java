@@ -32,7 +32,7 @@ import java.util.function.Function;
  * [검색 전략 v5 - 강제 날짜순 + Fail-safe]
  * 1. 검색어: 종목명 딱 한 단어만 (수식어 금지)
  * 2. 정렬: sort=date 고정 (sim 절대 금지!)
- * 3. display: 30개 (충분히 가져옴)
+ * 3. display: 100개 (한 번에 받을 수 있는 최대)
  * 4. 날짜 파싱: Locale.ENGLISH 필수, 실패 시 살려둠
  * 5. Fail-safe: 7일 필터 후 0건이면 원본 상위 5개 반환
  */
@@ -74,7 +74,7 @@ public class NaverSearchService {
 
     // ========== 하드코딩 설정 ==========
     private static final String SORT_DATE = "date";      // 절대 sim 금지!
-    private static final int DISPLAY_COUNT = 30;         // 충분히 가져오기
+    private static final int DISPLAY_COUNT = 100;        // 한 번에 받을 수 있는 최대(호출 수는 그대로) — 30건은 큰 회사엔 몇 분 치라 제목에 이름이 든 것이 1~5건이었다(2026-12-30)
     private static final int MAX_NEWS_AGE_DAYS = 7;      // 7일 이내 필터
     private static final int FALLBACK_COUNT = 5;         // Fail-safe 반환 개수
     private static final int MAX_RESULT_COUNT = 15;      // 최종 반환 최대 개수
@@ -84,6 +84,25 @@ public class NaverSearchService {
             "악재", "검찰", "횡령", "배임", "수사", "기소",
             "적자", "손실", "하락", "폭락", "실적악화", "공매도"
     );
+
+    /** 언론이 쓰는 이름 — {@code others} 는 그 이름을 품었지만 다른 회사인 이름들. */
+    private record PressName(String name, List<String> others) {}
+
+    /**
+     * 종목명이 기사 제목에 나오지 않는 회사(2026-12-30) — 10/15 부터 NAVER 6번·한국전력 3번·한국주철관공업 23번의 분류가 전부 '재료 없음'이었다. 기사는
+     * '네이버'·'한전'·'한국주철관'이라 쓴다. 종목명으로도 기사가 찾아지는 회사(삼성에스디에스·LS ELECTRIC)는 넣지 않는다.
+     */
+    private static final Map<String, PressName> PRESS_NAMES = Map.of(
+            "NAVER", new PressName("네이버", List.of()),
+            "한국전력", new PressName("한전", List.of("한전KPS", "한전기술", "한전산업", "한전KDN", "한전원자력연료")),
+            "한국주철관공업", new PressName("한국주철관", List.of()));
+
+    /** 기사 제목에서 찾을 이름들 — 앞의 것이 검색어다. 대개 종목명 하나다. */
+    static List<String> newsNames(String stockName) {
+        String own = stockName.trim();
+        PressName press = PRESS_NAMES.get(own);
+        return press == null ? List.of(own) : List.of(press.name(), own);
+    }
 
     // 제외 키워드 (비관련 기사)
     private static final List<String> EXCLUDE_KEYWORDS = Arrays.asList(
@@ -233,8 +252,9 @@ public class NaverSearchService {
         log.info("[NaverSearch] 설정: sort={}, display={}", SORT_DATE, DISPLAY_COUNT);
 
         // 1. API 호출 (날짜순 고정!) — 호출 실패는 '0건'이 아니라 SearchFailedException(재료 NONE 캐시 금지, §4c)
-        List<NewsItem> rawNews = callNaverApi(cleanStockName);
-        log.info("[NaverSearch] 검색어: '{}', API 응답: {}건", cleanStockName, rawNews.size());
+        String query = newsNames(cleanStockName).get(0);
+        List<NewsItem> rawNews = callNaverApi(query);
+        log.info("[NaverSearch] 검색어: '{}', API 응답: {}건", query, rawNews.size());
 
         if (rawNews.isEmpty()) {
             log.warn("[NaverSearch] API 응답 0건 - 검색 종료");
@@ -498,25 +518,25 @@ public class NaverSearchService {
      * 3. 비관련 키워드(연예, 스포츠 등) 제외
      */
     private List<NewsItem> filterByRelevance(List<NewsItem> newsList, String stockName) {
-        String stockNameLower = stockName.toLowerCase().trim();
         List<NewsItem> result = new ArrayList<>();
 
         // 관련 없는 종목 키워드 (삼성전자 검색 시 제외할 키워드들)
         List<String> competitorKeywords = getCompetitorKeywords(stockName);
-        // 이 이름을 품은 다른 상장사들 — '컨텍'을 찾으면 마이크로컨텍솔루션 기사가 섞여 온다(2026-12-28)
-        List<String> longerNames = longerListedNames.apply(stockName);
+        // 이 이름을 품은 다른 회사들 — '컨텍'을 찾으면 마이크로컨텍솔루션 기사가 섞여 온다(2026-12-28)
+        PressName press = PRESS_NAMES.get(stockName);
+        Map<String, List<String>> longerNames = new LinkedHashMap<>();
+        for (String name : newsNames(stockName)) {
+            longerNames.put(name, press != null && press.name().equals(name) ? press.others() : longerListedNames.apply(name));
+        }
 
         for (NewsItem news : newsList) {
             String title = news.getTitle() != null ? news.getTitle().toLowerCase() : "";
             String desc = news.getDescription() != null ? news.getDescription().toLowerCase() : "";
 
-            // ★ 제목에 종목명이 반드시 포함되어야 함
-            if (!title.contains(stockNameLower)) {
-                log.trace("[NaverSearch] 제외 (제목에 종목명 없음): {}", news.getTitle());
-                continue;
-            }
-            if (NewsTitleRules.isAboutAnotherCompany(news.getTitle(), stockName, longerNames)) {
-                log.debug("[NaverSearch] 제외 (이름이 더 긴 다른 상장사 기사): {}", news.getTitle());
+            // ★ 제목에 종목명이 반드시 포함되어야 함 — 남의 이름의 일부로만 들어 있으면 아니다
+            if (longerNames.entrySet().stream().noneMatch(e -> title.contains(e.getKey().toLowerCase())
+                    && !NewsTitleRules.isAboutAnotherCompany(news.getTitle(), e.getKey(), e.getValue()))) {
+                log.trace("[NaverSearch] 제외 (제목에 종목명 없음 · 남의 회사 기사): {}", news.getTitle());
                 continue;
             }
 

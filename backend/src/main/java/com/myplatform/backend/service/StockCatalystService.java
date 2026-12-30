@@ -83,8 +83,7 @@ public class StockCatalystService {
         try {
             // 7일 안 기사만 — 목록용 검색은 최근 기사가 없으면 오래된 기사를 채워 준다(그걸 오늘 재료로 분류하던 것, 2026-10-03)
             // 시세 속보와 기부 소식은 모델에게 보이지 않는다(2026-12-28, NewsTitleRules) — 준 제목 안에서 고르기 때문이다
-            List<NewsItem> news = NewsTitleRules.worthClassifying(NaverSearchService.withinDays(naver.searchStockNews(stockName), today,
-                    NaverSearchService.CATALYST_NEWS_DAYS), stockName, today);
+            List<NewsItem> news = candidates(naver, stockName, today);
             if (news.isEmpty()) {
                 // 재료가 될 기사 0건 = 재료 없음 — NONE 캐시 (재호출 방지). 소스는 가용(위 가드 통과)이라 조회 실패가 아니다.
                 return save(stockCode, stockName, today, CatalystType.NONE, Direction.NONE, null, null, null);
@@ -110,6 +109,13 @@ public class StockCatalystService {
             log.debug("[Catalyst] 분류 실패 ({}): {}", stockCode, e.getMessage());
             return null;
         }
+    }
+
+    /** 재료가 될 수 있는 7일 안 기사 — 시세 속보는 언론이 쓰는 이름('네이버')으로도 가린다. 단건·배치 공통. */
+    private static List<NewsItem> candidates(NaverSearchService naver, String stockName, LocalDate today) {
+        List<NewsItem> news = NaverSearchService.withinDays(naver.searchStockNews(stockName), today, NaverSearchService.CATALYST_NEWS_DAYS);
+        for (String name : NaverSearchService.newsNames(stockName)) news = NewsTitleRules.worthClassifying(news, name, today);
+        return news;
     }
 
     /** 배치 분류 참조 — 종목코드 + 종목명(뉴스 검색용). */
@@ -160,8 +166,7 @@ public class StockCatalystService {
             if (repository.findByStockCodeAndCatalystDate(ref.code(), today).isPresent()) continue;
             List<NewsItem> news;
             try {
-                news = NewsTitleRules.worthClassifying(NaverSearchService.withinDays(naver.searchStockNews(ref.name()), today,
-                        NaverSearchService.CATALYST_NEWS_DAYS), ref.name(), today);   // 위 단건 경로와 같은 규칙
+                news = candidates(naver, ref.name(), today);   // 위 단건 경로와 같은 규칙
             }
             catch (Exception e) { continue; }   // 뉴스 조회 실패 → 미캐시(재시도)
             if (news.isEmpty()) {

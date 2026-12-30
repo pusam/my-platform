@@ -517,6 +517,22 @@ class StockCatalystServiceTest {
     }
 
     @Test
+    @DisplayName("언론이 쓰는 이름의 시세 속보도 거른다 — '네이버 21만원, 1.2% 상승'은 NAVER 의 재료가 아니다(2026-12-30)")
+    void pressNameBulletinsAreNotAsked() {
+        when(repository.findByStockCodeAndCatalystDate(anyString(), any(LocalDate.class))).thenReturn(Optional.empty());
+        when(naverProvider.getIfAvailable()).thenReturn(naver);
+        when(geminiProvider.getIfAvailable()).thenReturn(gemini);
+        when(naver.isAvailable()).thenReturn(true);
+        when(naver.searchStockNews("NAVER")).thenReturn(List.of(
+                NewsItem.builder().pubDate(RECENT).title("네이버 21만4000원, 1.20% 상승 마감").build(),
+                NewsItem.builder().pubDate(RECENT).title("NAVER 21만4000원, 1.20% 상승 마감").build()));
+        when(repository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        assertThat(service().getCatalyst("035420", "NAVER").getCatalystType()).isEqualTo(CatalystType.NONE);
+        verifyNoInteractions(gemini);
+    }
+
+    @Test
     @DisplayName("resolveNewsLink — headline 일치 뉴스 링크 우선, 없으면 첫 뉴스, 전부 없으면 null(§4c)")
     void resolveNewsLink_matchesHeadlineThenFirst() {
         List<NewsItem> news = List.of(

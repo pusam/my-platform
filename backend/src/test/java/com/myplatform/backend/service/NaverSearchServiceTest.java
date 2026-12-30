@@ -88,7 +88,7 @@ class NaverSearchServiceTest {
         assertThat(s).doesNotContain("%25");
         // 고정 파라미터 유지
         assertThat(s).contains("sort=date");
-        assertThat(s).contains("display=30");
+        assertThat(s).contains("display=100");
     }
 
     @Test
@@ -107,7 +107,7 @@ class NaverSearchServiceTest {
         NaverSearchService svc = service(LEGACY_ID, LEGACY_SECRET, HUB_ID, HUB_SECRET,
                 "https://naverapihub.apigw.ntruss.com/search/v1/news");
         server.expect(once(), requestTo("https://naverapihub.apigw.ntruss.com/search/v1/news?query=" + SAMSUNG_ENCODED
-                        + "&display=30&start=1&sort=date&format=json"))
+                        + "&display=100&start=1&sort=date&format=json"))
                 .andExpect(method(HttpMethod.GET))
                 .andExpect(header("X-NCP-APIGW-API-KEY-ID", HUB_ID))
                 .andExpect(header("X-NCP-APIGW-API-KEY", HUB_SECRET))
@@ -128,7 +128,7 @@ class NaverSearchServiceTest {
     void hubRoute_usesConfiguredUrl() {
         NaverSearchService svc = service("", "", HUB_ID, HUB_SECRET, "https://hub.example.test/search/v1/news");
         server.expect(once(), requestTo("https://hub.example.test/search/v1/news?query=" + SAMSUNG_ENCODED
-                        + "&display=30&start=1&sort=date&format=json"))
+                        + "&display=100&start=1&sort=date&format=json"))
                 .andExpect(header("X-NCP-APIGW-API-KEY-ID", HUB_ID))
                 .andRespond(withSuccess(newsBody(1), MediaType.APPLICATION_JSON));
 
@@ -141,7 +141,7 @@ class NaverSearchServiceTest {
     void legacyRoute_onlyLegacyKeys() {
         NaverSearchService svc = service(LEGACY_ID, LEGACY_SECRET, "", "", null);
         server.expect(once(), requestTo("https://openapi.naver.com/v1/search/news.json?query=" + SAMSUNG_ENCODED
-                        + "&display=30&start=1&sort=date"))
+                        + "&display=100&start=1&sort=date"))
                 .andExpect(header("X-Naver-Client-Id", LEGACY_ID))
                 .andExpect(header("X-Naver-Client-Secret", LEGACY_SECRET))
                 .andExpect(headerDoesNotExist("X-NCP-APIGW-API-KEY-ID"))
@@ -269,5 +269,34 @@ class NaverSearchServiceTest {
 
         assertThat(svc.searchStockNews("컨텍")).extracting(NewsItem::getTitle).containsExactly("컨텍, 위성 지상국 공급계약");
         server.verify();
+    }
+
+    @Test
+    @DisplayName("재현(2026-12-30): NAVER·한국전력은 기사 제목이 '네이버'·'한전'이다 — 종목명으로 찾아 늘 '재료 없음'이었다")
+    void searchesByTheNameThePressUses() {
+        assertThat(titlesFor("NAVER", "%EB%84%A4%EC%9D%B4%EB%B2%84", "네이버, AI 검색 유료화", "NAVER 자사주 소각 결정", "카카오, 새 메신저 공개"))
+                .containsExactly("네이버, AI 검색 유료화", "NAVER 자사주 소각 결정");
+        assertThat(titlesFor("한국전력", "%ED%95%9C%EC%A0%84", "한전, 전기요금 인상 요청", "한전KPS, 원전 정비 수주", "한전KPS·한전 임금협상 타결",
+                "한국전력기술, 원전 설계 계약", "한국전력 부채 200조"))
+                .containsExactly("한전, 전기요금 인상 요청", "한전KPS·한전 임금협상 타결", "한국전력 부채 200조");
+        assertThat(NaverSearchService.newsNames(" 삼성전자 ")).as("대개는 종목명 하나").containsExactly("삼성전자");
+    }
+
+    /** 그 종목으로 검색했을 때 남는 제목들 — 검색어(UTF-8 인코딩)와 건수도 확인한다. */
+    private List<String> titlesFor(String stockName, String encodedQuery, String... titles) {
+        rest = new RestTemplate();
+        server = MockRestServiceServer.bindTo(rest).build();
+        NaverSearchService svc = new NaverSearchService(rest, "", "", HUB_ID, HUB_SECRET, null,
+                name -> "한국전력".equals(name) ? List.of("한국전력기술") : List.of());
+        String pubDate = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss Z", Locale.ENGLISH)
+                .format(ZonedDateTime.now(ZoneId.of("Asia/Seoul")));
+        String items = java.util.Arrays.stream(titles)
+                .map(t -> "{\"title\":\"" + t + "\",\"link\":\"a\",\"pubDate\":\"" + pubDate + "\"}")
+                .collect(java.util.stream.Collectors.joining(","));
+        server.expect(once(), requestTo(org.hamcrest.Matchers.containsString("query=" + encodedQuery + "&display=100&")))
+                .andRespond(withSuccess("{\"items\":[" + items + "]}", MediaType.APPLICATION_JSON));
+        List<String> kept = svc.searchStockNews(stockName).stream().map(NewsItem::getTitle).toList();
+        server.verify();
+        return kept;
     }
 }
