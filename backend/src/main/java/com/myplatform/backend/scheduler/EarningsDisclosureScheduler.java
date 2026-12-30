@@ -15,6 +15,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 실적공시 자동 수집 스케줄러
@@ -23,12 +24,16 @@ import java.time.Duration;
  * - 매일 08:00 (장 시작 전) - DART 실적공시 수집
  * - 매일 16:30 (장 마감 후) - DART 실적공시 수집(알림은 5분 공시 감시 {@code DartDisclosureMonitorService} 가 보낸다)
  * - 두 회차 모두 목록을 받은 뒤 새 잠정실적의 원문을 읽는다({@link PreliminaryResultService} — 카드 표시용), 목록 회사의 새 실적을 알린다
- * - 서버 시작 시 1회 자동 수집
+ * - 서버 시작 시 1회 자동 수집(목록이 비었을 때만) · 부팅 11분 뒤 아직 읽지 않은 잠정실적 원문을 마저 읽는다
  */
 @Component
 @RequiredArgsConstructor
 @Slf4j
 public class EarningsDisclosureScheduler {
+
+    private static final int BOOT_CATCH_UP_MINUTES = 11;
+    /** 부팅 뒤 읽기를 이어 도는 횟수 — 한 번에 {@code MAX_PER_RUN} 건씩. */
+    static final int BOOT_ROUNDS = 3;
 
     private final EarningsDisclosureService earningsService;
     private final PreliminaryResultService preliminaryResults;
@@ -97,6 +102,22 @@ public class EarningsDisclosureScheduler {
         } catch (Exception e) {
             log.error("[목록 실적] 알림 실패: {}", e.getMessage(), e);
             ScheduledJobRun.markFailed("목록 실적 알림", e);
+        }
+    }
+
+    /**
+     * 부팅 뒤 한 번 — 아직 읽지 않은 잠정실적 원문을 마저 읽는다. 배포는 대개 16:30 회차 뒤라, 이것이 없으면 새 버전이 읽을 것이 다음 거래일
+     * 08:00 까지 남아 그날 07:30 브리핑의 '이번 주 실적 발표'가 빈다. 이미 받아 둔 목록의 지난 공시라 휴장일에도 읽는다. 목록을 새로 받거나
+     * 알림을 보내지는 않는다.
+     */
+    @Scheduled(scheduler = "batchScheduler", initialDelay = BOOT_CATCH_UP_MINUTES, timeUnit = TimeUnit.MINUTES)
+    public void readPreliminaryResultsOnBoot() {
+        try {
+            int round = 1;
+            while (preliminaryResults.readNew() && round < BOOT_ROUNDS) round++;
+        } catch (Exception e) {
+            log.error("[잠정실적] 부팅 뒤 읽기 실패: {}", e.getMessage(), e);
+            ScheduledJobRun.markFailed("잠정실적 읽기", e);
         }
     }
 

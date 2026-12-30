@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -97,9 +98,24 @@ public class PreliminaryResultService {
     /** 호출 사이 간격 — 테스트는 0. */
     long callIntervalMillis = 100;
 
-    /** 아직 읽지 않은 잠정실적 공시의 원문을 읽는다 — 공시 목록을 받은 뒤에 부른다. */
-    public void readNew() {
-        if (dartApiKey == null || dartApiKey.isBlank()) return;   // 목록 수집이 이미 '키가 없다'고 알린다
+    private final AtomicBoolean reading = new AtomicBoolean(false);
+
+    /**
+     * 아직 읽지 않은 잠정실적 공시의 원문을 읽는다 — 공시 목록을 받은 뒤와 부팅 뒤에 부른다.
+     *
+     * @return 회차당 상한에 걸려 더 읽을 것이 남았으면 true — DART 가 그만하라고 했거나 이미 읽는 중이면 false
+     */
+    public boolean readNew() {
+        if (dartApiKey == null || dartApiKey.isBlank()) return false;   // 목록 수집이 이미 '키가 없다'고 알린다
+        if (!reading.compareAndSet(false, true)) return false;   // 부팅 뒤 읽기와 정기 회차가 겹쳤다 — 같은 원문을 두 번 받지 않는다
+        try {
+            return readPending();
+        } finally {
+            reading.set(false);
+        }
+    }
+
+    private boolean readPending() {
         LocalDate since = LocalDate.now(clock).minusDays(LOOKBACK_DAYS);
         LocalDate yearAgo = LocalDate.now(clock).minusYears(1);
         LocalDate yearAgoFrom = yearAgo.minusDays(YEAR_AGO_LEAD_DAYS);
@@ -110,7 +126,7 @@ public class PreliminaryResultService {
                         disclosures.findFirstResultsBetween(yearAgoFrom.format(DateTimeFormatter.BASIC_ISO_DATE),
                                 yearAgo.plusDays(LOOKBACK_DAYS).format(DateTimeFormatter.BASIC_ISO_DATE)).stream())
                 .filter(d -> !done.contains(d.getRceptNo())).toList();
-        if (pending.isEmpty()) return;
+        if (pending.isEmpty()) return false;
 
         List<DartCompany> known = companies.findAll();
         Map<String, String> stockByCorp = known.stream().collect(Collectors.toMap(DartCompany::getCorpCode, DartCompany::getStockCode, (a, b) -> a));
@@ -162,6 +178,7 @@ public class PreliminaryResultService {
             log.warn("[잠정실적] 원문 받기를 그만뒀다 — {}. 읽지 못한 공시는 다음 회차가 다시 묻는다", stopped);
             ScheduledJobRun.markFailed("잠정실적 원문 — " + stopped);
         }
+        return left > 0 && stopped == null;
     }
 
     /**

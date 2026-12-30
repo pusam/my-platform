@@ -383,7 +383,7 @@ class PreliminaryResultServiceTest {
         listed(IntStream.range(0, PreliminaryResultService.MAX_PER_RUN + 20)
                 .mapToObj(i -> filing(String.format("202701088%05d", i), CONSOLIDATED)).toArray(EarningsDisclosure[]::new));
         when(restTemplate.getForObject(any(URI.class), eq(byte[].class))).thenReturn(zip("<p></p>"));
-        service().readNew();
+        assertThat(service().readNew()).as("더 읽을 것이 남았다").isTrue();
         assertThat(saved).hasSize(PreliminaryResultService.MAX_PER_RUN);
 
         PreliminaryResultService noKey = service();
@@ -392,6 +392,29 @@ class PreliminaryResultServiceTest {
         ReflectionTestUtils.setField(noKey, "restTemplate", untouched);
         noKey.readNew();
         verifyNoInteractions(untouched);
+    }
+
+    @Test
+    @DisplayName("다 읽었거나 DART 가 그만하라고 하면 '더 없다' — 부팅 뒤 따라잡기가 이어 돌지 않게. 겹쳐 부르면 뒤엣것은 바로 돌아간다")
+    void saysWhetherMoreIsLeft() {
+        listed(filing("20270108800001", CONSOLIDATED));
+        answers("20270108800001", zip(form("억원", "150", "1,200", "1,000")));
+        PreliminaryResultService s = service();
+        List<Boolean> second = new ArrayList<>();
+        when(repository.findRceptNosSince(any())).thenAnswer(i -> {
+            if (second.isEmpty()) second.add(s.readNew());   // 읽는 중에 또 부른다
+            return Set.of();
+        });
+        assertThat(s.readNew()).isFalse();
+        assertThat(second).containsExactly(false);
+        assertThat(saved).hasSize(1);
+
+        saved.clear();
+        listed(IntStream.range(0, PreliminaryResultService.MAX_PER_RUN + 20)
+                .mapToObj(i -> filing(String.format("202701088%05d", i), CONSOLIDATED)).toArray(EarningsDisclosure[]::new));
+        when(restTemplate.getForObject(any(URI.class), eq(byte[].class)))
+                .thenReturn("<result><status>020</status></result>".getBytes(StandardCharsets.UTF_8));
+        assertThat(s.readNew()).isFalse();
     }
 
     private void listedYearAgo(EarningsDisclosure... rows) {
