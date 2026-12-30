@@ -58,6 +58,23 @@ describe('StockDetailDashboard — 진단 점수를 모를 때의 게이지', ()
     expect(gaugeScore(w)).toBe('-')
   })
 
+  it('재현(12/30): 일봉을 못 받으면 빈 상자만 있었다 — 받지 못했다고 말하고, 받으면 차트를 그린다', async () => {
+    stockDetailAPI.getHeavy.mockResolvedValue(heavy(20, 'SAFE'))
+    stockDetailAPI.getDiagnosis.mockResolvedValue(diagnosis(70))
+    const w = shallowMount(StockDetailDashboard)
+    expect(w.text()).not.toContain('일봉을 받지 못했습니다')   // 아직 읽는 중
+    await flushPromises()
+    expect(w.text()).toContain('일봉을 받지 못했습니다')
+    expect(w.find('.hts-chart-wrap').exists()).toBe(false)
+
+    const candles = [{ date: '2026-12-29', open: 100, high: 105, low: 99, close: 104 }]
+    stockDetailAPI.getQuick.mockResolvedValue({ data: { success: true, data: { ...quick.data.data, chartData: { candles, volumes: [{ volume: 10 }] } } } })
+    const ok = shallowMount(StockDetailDashboard)
+    await flushPromises()
+    expect(ok.text()).not.toContain('일봉을 받지 못했습니다')
+    expect(ok.find('.hts-chart-wrap').exists()).toBe(true)
+  })
+
   it('진단 조회가 실패해도 같다 — "-"', async () => {
     stockDetailAPI.getHeavy.mockResolvedValue(heavy(20, 'SAFE'))
     stockDetailAPI.getDiagnosis.mockResolvedValue({ data: { success: false } })

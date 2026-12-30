@@ -206,6 +206,10 @@
           <div v-else-if="isIntraday && !displayCandles.length" class="intraday-note">
             당일 분봉 없음 — 장 시작 전(09:00 이전)이거나 휴장일입니다. 일봉 보기(7/30일)를 이용하세요.
           </div>
+          <!-- 일봉을 못 받으면 빈 상자만 있었다(2026-12-30) — 무엇이 없는지 말한다. 읽기가 끝나기 전엔 말하지 않는다 -->
+          <div v-else-if="!isIntraday && lastUpdated && !displayCandles.length" class="intraday-note">
+            ⚠️ 일봉을 받지 못했습니다 — 시세 서버(KIS) 문제일 수 있습니다. 잠시 뒤 새로고침하면 다시 받습니다.
+          </div>
           <!-- HTS 차트 (lightweight-charts) — 십자선·축눈금·줌/팬 내장. 데이터/토글은 props 로만 전달. -->
           <div v-else class="hts-chart-wrap">
             <HtsChart
