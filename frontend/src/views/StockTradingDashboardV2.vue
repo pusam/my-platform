@@ -247,19 +247,17 @@
                   </div>
                 </div>
                 <div class="rec-price-area">
-                  <span v-if="rec.currentPrice" class="rec-current-price">{{ Number(rec.currentPrice).toLocaleString('ko-KR') }}원</span>
-                  <!-- 받아 둔 시세가 없으면 재무 수집 때의 주가를 언제 것인지와 함께(2026-12-30) — 현재가가 아니다 -->
-                  <template v-else-if="rec.valuePrice">
-                    <span class="rec-current-price">{{ Number(rec.valuePrice).toLocaleString('ko-KR') }}원</span>
-                    <span class="rec-price-basis">{{ rec.valuePriceBasis }}</span>
+                  <!-- 장이 열린 동안엔 지금 시세와 시각, 아니면 재무 수집 때의 주가를 언제 것인지와 함께(2026-12-30) -->
+                  <template v-for="p in [valueCardPrice(rec)]" :key="rec.stockCode">
+                    <span v-if="p.price" class="rec-current-price">{{ Number(p.price).toLocaleString('ko-KR') }}원</span>
+                    <span class="rec-price-now">
+                      <span v-if="p.change != null" class="rec-change" :class="signClass(p.change)">{{ signedPercentOrDash(p.change) }}</span>
+                      <span v-if="p.basis" class="rec-price-basis">{{ p.basis }}</span>
+                    </span>
                   </template>
                   <!-- 20·60거래일 등락(2026-12-30) — 싼 목록에서도 이미 크게 오른 종목은 그렇게 보이게 -->
                   <span v-for="m in valueMoves(rec)" :key="m.label" class="rec-price-basis rec-move">{{ m.label }}
                     <b class="rec-net" :class="m.sign">{{ m.text }}</b></span>
-                  <span v-if="rec.changeRate != null" class="rec-change"
-                        :class="signClass(rec.changeRate)">
-                    {{ signedPercentOrDash(rec.changeRate) }}
-                  </span>
                 </div>
               </div>
             </div>
@@ -277,7 +275,7 @@
 
         <!-- ②-a2 주도주 TOP 20 (시가총액 1조 이상, 20거래일 평균 거래대금 순 — 표시 전용) -->
         <SectionLeaders v-if="activeGnbTab === 'discover' && discoverGroup === 'list' && discoverListTab === 'leaders'"
-                        @open-stock="goToStock" />
+                        ref="leaders" :trading="currentPhaseKey === 'during'" @open-stock="goToStock" />
 
         <!-- ②-b 성장주 TOP 10 (발굴 탭 — 빠르게 크는 종목, 저평가와 짝) -->
         <div id="briefing-section-growth" class="top-rec section-card" v-if="activeGnbTab === 'discover' && discoverGroup === 'list' && discoverListTab === 'growth'">
@@ -710,6 +708,7 @@ const VALUE_SIZE_STORAGE_KEY = 'discover.valueMinCapEok'
 const VALUE_TRADABLE_STORAGE_KEY = 'discover.valueTradableOnly'
 import { kstDateOf, closedTodayFromStatus, closedOn, tradingStartOn } from '../utils/marketPhase'
 import { closeBasisLabel, todayKstIso, cardTags, isWarnTag } from '../utils/stockFormat'
+import { quoteReader, liveQuote } from '../utils/liveQuotes'
 import { KEEP_SCROLL } from '../utils/scrollPosition'
 
 // ===================== 유틸: 타임아웃 래퍼 =====================
@@ -914,6 +913,7 @@ export default {
       phaseFailed: false,   // 장 전·장 후 신호의 수급 조회 실패 — '신호 없음'과 구분한다(2026-12-10)
       preMarketData: [],   // 장 전
       postMarketData: [],  // 장 후
+      valueQuotes: {},     // 저평가 카드의 지금 시세(code → {price, change, at}) — 장이 열린 동안만 채운다(2026-12-30)
       phaseQuotes: {},     // 시간대 카드 등락률 — 시세 단일 경로(/api/stock/{code}) 값만(2026-10-03)
       investorTop5: [],    // 외국인/기관 TOP 5
       // 데이터 갱신 추적 — DataFreshness 컴포넌트용
@@ -962,6 +962,14 @@ export default {
     // 방문 기록은 늘리지 않는다(뒤로 가기는 앞 화면으로).
     screenQuery(q) {
       this.$router?.replace({ query: Object.fromEntries(new URLSearchParams(q)), state: KEEP_SCROLL })
+    },
+    // 카드의 지금 시세(2026-12-30) — 목록을 받거나, 보고 있는 목록·장 상태가 바뀔 때 읽는다. 그 뒤로는 60초 갱신이 5분마다 다시 읽는다.
+    valueTop10() {
+      this.refreshListPrices()
+    },
+    livePriceList(list) {
+      if (list !== 'value') this._valueQuoteReader?.stop()
+      this.refreshListPrices()
     },
     phaseSignalCodes(codes) {
       this.loadPhaseQuotes(codes)
@@ -1012,6 +1020,7 @@ export default {
   },
   beforeUnmount() {
     this.removeKeyboardShortcut()
+    this._valueQuoteReader?.stop()
     this._stopPolling()
     this._stopCountdown()
     if (this._phaseTimer) { clearInterval(this._phaseTimer); this._phaseTimer = null }
@@ -1052,6 +1061,11 @@ export default {
       // 목록(💎저평가)은 60초마다 다시 읽지 않는다 — 그 화면에 '갱신 시각' 막대를 띄우지 않는다(2026-10-07)
       return this.activeGnbTab === 'market'
         || (this.activeGnbTab === 'discover' && this.discoverGroup !== 'list' && this.discoverSubTab === 'board')
+    },
+    /** 카드에 지금 시세를 붙일 목록(value·leaders) — 그 목록이 보이고 장이 열려 있을 때만, 아니면 null(2026-12-30). */
+    livePriceList() {
+      return this.activeGnbTab === 'discover' && this.discoverGroup === 'list' && this.currentPhaseKey === 'during'
+        && DISCOVER_LIST_SUBS.includes(this.discoverListTab) ? this.discoverListTab : null
     },
     /** 목록 줄에 보일 트랙 — visibleDiscoverListKeys 순서가 아니라 discoverListTabs 순서. */
     // 💎저평가 '거래되는 종목만' 단추 — 서버가 하한을 껐으면(재 두었는데 하한이 null) 고를 기준이 없어 감춘다.
@@ -1137,7 +1151,8 @@ export default {
     },
     phaseBanner() {
       // '60초 자동 갱신'은 실제로 60초마다 다시 읽는 화면(갱신 막대가 뜨는 화면)에서만 — 💎저평가 목록·백테스트는 다시 읽지 않는다(2026-10-19)
-      const duringHint = this.showFreshness ? '실시간 추적 중 · 60초 자동 갱신' : '이 화면은 자동으로 다시 읽지 않습니다'
+      const duringHint = this.showFreshness ? '실시간 추적 중 · 60초 자동 갱신'
+        : this.livePriceList ? '목록은 그대로 두고 주가만 5분마다 다시 읽습니다' : '이 화면은 자동으로 다시 읽지 않습니다'
       const banners = {
         pre:    { icon: '🌅', label: '장 준비',    hint: `${this.lateOpenAt ? `오늘은 ${this.lateOpenAt}에 엽니다` : '개장 전'} — 추천·관심종목 점검`, cls: 'phase-pre' },
         during: { icon: '🟢', label: '장 진행 중',  hint: duringHint, cls: 'phase-during' },
@@ -1359,6 +1374,7 @@ export default {
         // 오늘 탭의 시장 한 줄(KOSPI·KOSDAQ·진단)은 반대로 한 번도 다시 읽지 않아 페이지를 연 시점 값이 그대로 보였다.
         const tab = this.activeGnbTab
         // 갱신 시각은 하나라도 실제로 받았을 때만(2026-10-07) — 예전엔 전부 실패해도 '방금 갱신'이었다. 다음 시도 카운트다운은 그대로 돈다.
+        if (tab === 'discover') this.refreshListPrices()   // 기다리지 않는다 — 카드가 하나씩 채워진다
         await this._markWhenReceived([
           ...(tab === 'market' ? [this.loadMarketMap(), this.loadSupplyPanel()] : []),
           ...(tab === 'today' ? [this.loadMarketLine()] : []),
@@ -1496,6 +1512,19 @@ export default {
         if (!this.valueTop10.length) this.valueTopUnavailable = true
       }
       finally { if (seq === this._valueReqSeq) this.valueTopLoading = false }
+    },
+    /** 보고 있는 목록의 카드에 지금 시세를 붙인다(2026-12-30) — 장이 열린 동안만. */
+    refreshListPrices() {
+      if (this.livePriceList === 'leaders') this.$refs.leaders?.readPrices()
+      if (this.livePriceList !== 'value') return
+      this._valueQuoteReader ??= quoteReader((code, quote) => { this.valueQuotes = { ...this.valueQuotes, [code]: quote } })
+      this._valueQuoteReader.read(this.valueTop10.map((rec) => rec.stockCode))
+    },
+    /** 저평가 카드의 가격 — 지금 시세(시각), 없으면 서버가 기억한 시세, 그것도 없으면 저장된 종가(언제 것인지). */
+    valueCardPrice(rec) {
+      return liveQuote(this.valueQuotes[rec.stockCode])
+        || (rec.currentPrice ? { price: rec.currentPrice, change: rec.changeRate ?? null, basis: null }
+          : { price: rec.valuePrice ?? null, change: null, basis: rec.valuePriceBasis ?? null })
     },
     // 💎저평가 시가총액 크기 선택(2026-11-19) — 점수·순서 규칙은 같고 대상만 줄인다. 다른 크기의 목록을 잠깐이라도 보이지 않게 먼저 비운다.
     selectValueSize(minCapEok) {
@@ -2465,6 +2494,7 @@ export default {
 .rec-current-price { font-size: 12px; color: rgba(255,255,255,0.7); font-weight: 500; }
 .rec-change { font-size: 12px; font-weight: 600; display: block; text-align: right; }
 .rec-price-basis { font-size: 11px; color: var(--text-muted, #8a95a3); white-space: nowrap; }
+.rec-price-now { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 4px; }
 
 /* ===== 수급 현황 패널 ===== */
 .supply-summary { display: flex; gap: 12px; margin-bottom: 10px; }

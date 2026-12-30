@@ -2,11 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
 vi.mock('../../utils/api', () => ({
-  recommendationAPI: { getLeaders: vi.fn() }
+  recommendationAPI: { getLeaders: vi.fn() },
+  stockAPI: { getStockPrice: vi.fn() }
 }))
 
 import SectionLeaders from './SectionLeaders.vue'
-import { recommendationAPI } from '../../utils/api'
+import { recommendationAPI, stockAPI } from '../../utils/api'
+import { todayKstIso } from '../../utils/stockFormat'
 import { LEADERS_LIST_BASIS } from '../../utils/marketDataLabels'
 
 // 11/18 운영 자료로 뽑아 본 표본(11/17 기준 값) — 1위 SK하이닉스 · 2위 삼성전자
@@ -53,6 +55,29 @@ describe('SectionLeaders', () => {
     const monday = await mountWith(ok({ ...LIST, basisDate: '2026-12-18', closeFinal: true }))
     expect(monday.text()).toContain('12.18 종가 기준')
     expect(monday.text()).not.toContain('저녁 시세')
+  })
+
+  it('재현(12/30): 장중에도 기준일 종가만 보였다 — 장이 열린 동안엔 지금 시세와 등락, 못 받은 종목은 종가 그대로', async () => {
+    recommendationAPI.getLeaders.mockResolvedValue(ok(LIST))
+    stockAPI.getStockPrice.mockReset()
+    stockAPI.getStockPrice.mockImplementation(async (code) => {
+      if (code === '009150') throw new Error('timeout')
+      return { data: { data: { currentPrice: code === '000660' ? 1120000 : 189000, changeRate: code === '000660' ? 2.0 : -0.68, volume: 10, fetchedAt: todayKstIso() + (code === '000660' ? 'T13:42:00' : 'T13:31:00') } } }
+    })
+    const w = mount(SectionLeaders, { props: { trading: true } })
+    await flushPromises()
+    const price = w.findAll('.leaders-price').map((e) => e.text().replace(/\s+/g, ' '))
+    expect(price).toEqual(['1,120,000원 +2.0%', '189,000원 -0.7%', '300,000원'])
+    expect(w.find('.leaders-foot').text()).toContain('등락률이 붙은 이름 옆 값은 오늘 13:31 이후 시세, 없는 값은 기준일 종가')
+
+    // 장이 닫혀 있으면 부르지 않는다
+    stockAPI.getStockPrice.mockClear()
+    const closed = await mountWith(ok(LIST))
+    expect(stockAPI.getStockPrice).not.toHaveBeenCalled()
+    expect(closed.find('.leaders-price').text()).toBe('1,098,000원')
+    await closed.setProps({ trading: true })       // 장이 열리면 그때 읽는다
+    await flushPromises()
+    expect(stockAPI.getStockPrice).toHaveBeenCalledTimes(3)
   })
 
   it("목록 위에 '이 목록대로 샀다면'을 보인다 — 서버가 재지 않았으면 그 줄이 없다", async () => {

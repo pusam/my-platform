@@ -11,7 +11,7 @@ describe('후보·발굴 갱신 연결', () => {
       activeGnbTab: tab, isRefreshing: false,
       $refs: tab === 'today' ? { todayBriefing: { refresh } } : { judgmentBoard: { refresh } },
       loadMarketMap: vi.fn().mockResolvedValue(), loadSupplyPanel: vi.fn().mockResolvedValue(),
-      loadMarketLine: vi.fn().mockResolvedValue(), _markWhenReceived: M._markWhenReceived
+      loadMarketLine: vi.fn().mockResolvedValue(), _markWhenReceived: M._markWhenReceived, refreshListPrices: vi.fn()
     }
     await M._refreshAll.call(ctx)
     expect(refresh).toHaveBeenCalledOnce()
@@ -35,7 +35,7 @@ describe('60초 갱신은 보이는 탭의 데이터만(2026-10-07)', () => {
   const ctxFor = (tab) => ({
     activeGnbTab: tab, isRefreshing: false, lastUpdated: null, $refs: {},
     loadMarketMap: vi.fn().mockResolvedValue(), loadSupplyPanel: vi.fn().mockResolvedValue(),
-    loadMarketLine: vi.fn().mockResolvedValue(), _markWhenReceived: M._markWhenReceived
+    loadMarketLine: vi.fn().mockResolvedValue(), _markWhenReceived: M._markWhenReceived, refreshListPrices: vi.fn()
   })
 
   it('재현: 발굴 탭에선 시장 탭 데이터(시장 지도 5콜·수급 패널 3콜)를 다시 읽지 않는다 — 화면에 없다', async () => {
@@ -50,6 +50,15 @@ describe('60초 갱신은 보이는 탭의 데이터만(2026-10-07)', () => {
     await M._refreshAll.call(ctx)
     expect(ctx.loadMarketLine).toHaveBeenCalledOnce()
     expect(ctx.loadMarketMap).not.toHaveBeenCalled()
+  })
+
+  it('발굴 탭은 보고 있는 목록의 주가를 다시 읽는다(2026-12-30) — 다른 탭에선 읽지 않는다', async () => {
+    const ctx = ctxFor('discover')
+    await M._refreshAll.call(ctx)
+    expect(ctx.refreshListPrices).toHaveBeenCalledOnce()
+    const away = ctxFor('today')
+    await M._refreshAll.call(away)
+    expect(away.refreshListPrices).not.toHaveBeenCalled()
   })
 
   it('시장 탭은 지도·수급을 다시 읽는다', async () => {
@@ -101,7 +110,7 @@ describe('갱신 시각은 실제로 받았을 때만(2026-10-07)', () => {
   const ctxWith = (tab, ok) => ({
     activeGnbTab: tab, isRefreshing: false, lastUpdated: null, nextRefreshIn: 0, $refs: {},
     loadMarketMap: vi.fn().mockResolvedValue(ok), loadSupplyPanel: vi.fn().mockResolvedValue(ok),
-    loadMarketLine: vi.fn().mockResolvedValue(ok), _markWhenReceived: M._markWhenReceived
+    loadMarketLine: vi.fn().mockResolvedValue(ok), _markWhenReceived: M._markWhenReceived, refreshListPrices: vi.fn()
   })
 
   it('재현: 갱신이 전부 실패하면 시각을 바꾸지 않는다 — 예전엔 실패해도 “방금 갱신”이었다', async () => {

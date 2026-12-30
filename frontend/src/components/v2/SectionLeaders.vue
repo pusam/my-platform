@@ -29,7 +29,8 @@
             <span class="c-name">
               <span class="leaders-name">{{ it.stockName }}</span>
               <span v-if="it.market" class="leaders-market">{{ it.market }}</span>
-              <span v-if="it.closePrice" class="leaders-price">{{ Number(it.closePrice).toLocaleString('ko-KR') }}원</span>
+              <span v-for="p in [priceOf(it)]" v-show="p.price" :key="it.stockCode" class="leaders-price">{{ Number(p.price).toLocaleString('ko-KR') }}원
+                <b v-if="p.change != null" :class="signClass(p.change)">{{ signedPctLabel(p.change) }}</b></span>
             </span>
             <span class="c-num c-cap" data-label="시총">{{ eokLabel(it.marketCapEok) }}</span>
             <span class="c-num c-per" data-label="PER · PBR">{{ leadersMultiplesCell(it) }}</span>
@@ -42,7 +43,7 @@
         </li>
       </ol>
       <p class="leaders-foot">
-        이름 옆 값은 기준일 {{ closeFinal ? '종가' : '저녁 시세' }} · 순위를 매긴 {{ rankedCount }}종목 중 위 {{ items.length }}개(우선주·ETF 제외, 거래대금은 KRX 정규장) · PER 은 최근 4분기 이익, PBR 은 최근 분기 자본으로 나눈 값(재무 수집 때 주가,
+        <template v-if="oldestQuote">등락률이 붙은 이름 옆 값은 오늘 {{ oldestQuote }} 이후 시세, 없는 값은 </template><template v-else>이름 옆 값은 </template>기준일 {{ closeFinal ? '종가' : '저녁 시세' }} · 순위를 매긴 {{ rankedCount }}종목 중 위 {{ items.length }}개(우선주·ETF 제외, 거래대금은 KRX 정규장) · PER 은 최근 4분기 이익, PBR 은 최근 분기 자본으로 나눈 값(재무 수집 때 주가,
         일부는 최근 결산 기준) · 등락은 기준일 종가를 20·60거래일 전 종가와 견준 값(수정주가) ·
         하루 거래는 20거래일 평균 · {{ netHeader }} 값은 수급 확정치 표의 순매수 합이며 표에 없는 종목은 '-' 입니다<template v-if="quarterNote"> · {{ quarterNote }}</template><template v-if="!closeFinal"> ·
         기준일 값은 저녁 시세이고 다음 거래일 아침에 정규장 종가로 다시 계산합니다</template>
@@ -63,13 +64,16 @@ import {
   LEADERS_LIST_BASIS, leadersBasisLabel, leadersNetHeader, leadersNetCell, leadersMultiplesCell, eokLabel, signedPctLabel, signClass,
   quarterResultNote
 } from '../../utils/marketDataLabels'
+import { quoteReader, liveQuote } from '../../utils/liveQuotes'
 
 export default {
   name: 'SectionLeaders',
   components: { ListPerformanceLine, QuarterResultLine },
   emits: ['open-stock'],
   props: {
-    limit: { type: Number, default: 20 }
+    limit: { type: Number, default: 20 },
+    // 장이 열려 있다(08:00~20:00, 늦게 여는 날·휴장일은 허브가 안다) — 이때만 지금 시세를 읽는다(2026-12-30)
+    trading: { type: Boolean, default: false }
   },
   data() {
     return {
@@ -78,6 +82,8 @@ export default {
       performance: null,
       // 종목별 최근 분기 이익(2026-12-28) — 서버가 주지 않았으면 null
       quarters: null,
+      // 종목별 지금 시세(code → {price, change, at}) — 장이 열린 동안만 채운다
+      quotes: {},
       loading: false,
       // 조회 실패 — 보여 줄 목록이 없을 때만 켠다(받아 둔 목록이 있으면 그대로 보인다)
       unavailable: false,
@@ -108,10 +114,23 @@ export default {
     },
     rankedCount() {
       return Number(this.list && this.list.rankedCount) || this.items.length
+    },
+    /** 보이는 시세 가운데 가장 먼저 받은 것의 시각('13:31') — 하나도 없으면 null. */
+    oldestQuote() {
+      const at = this.items.map((it) => liveQuote(this.quotes[it.stockCode])?.at).filter(Boolean).sort()[0]
+      return at ? at.slice(11, 16) : null
+    }
+  },
+  watch: {
+    trading() {
+      this.readPrices()
     }
   },
   mounted() {
-    this.load()
+    this.load().then(() => this.readPrices())
+  },
+  beforeUnmount() {
+    this._quoteReader?.stop()
   },
   methods: {
     eokLabel,
@@ -120,6 +139,16 @@ export default {
     leadersMultiplesCell,
     netCell(item) {
       return leadersNetCell(item, this.windowDays)
+    },
+    /** 이름 옆 가격 — 지금 시세(등락률과 함께), 없으면 기준일 종가. */
+    priceOf(item) {
+      return liveQuote(this.quotes[item.stockCode]) || { price: item.closePrice, change: null }
+    },
+    /** 보이는 종목의 지금 시세를 읽는다 — 장이 열린 동안만. 허브가 60초마다 부르고 실제로는 5분에 한 번 읽는다. */
+    readPrices() {
+      if (!this.trading) return
+      this._quoteReader ??= quoteReader((code, quote) => { this.quotes = { ...this.quotes, [code]: quote } })
+      this._quoteReader.read(this.items.map((it) => it.stockCode))
     },
     /** 목록을 읽는다. 받았으면 true. 실패해도 받아 둔 목록은 지우지 않는다. */
     async load() {
@@ -286,8 +315,8 @@ export default {
   font-size: 12px;
   color: var(--text-muted, #8a95a3);
 }
-.c-num.positive { color: var(--stock-up, #f87171); }
-.c-num.negative { color: var(--stock-down, #60a5fa); }
+.c-num.positive, .leaders-price .positive { color: var(--stock-up, #f87171); }
+.c-num.negative, .leaders-price .negative { color: var(--stock-down, #60a5fa); }
 
 /* 좁은 화면 — 머리 줄을 숨기고 종목마다 세 줄(분기 이익이 있으면 네 줄)로 접는다(가로 스크롤 없음). 등락·순매수는 오른쪽 끝에 맞춰 위아래로 견준다.
    예전엔 값들이 이어 붙어 줄바꿈돼 종목마다 네 줄이었고 등락률의 자리가 서로 달랐다(2026-12-28) */

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Comp from '../StockTradingDashboardV2.vue'
 import { VALUE_LIST_BASIS, VALUE_LIST_RULES, valueNetLine } from '../../utils/marketDataLabels'
+import { todayKstIso } from '../../utils/stockFormat'
 
 vi.mock('../../utils/api', async (orig) => {
   const real = await orig()
@@ -80,7 +81,35 @@ describe('발굴 탭 💎저평가 목록', () => {
   it('재현(12/30): 받아 둔 시세가 없는 종목은 카드에 가격이 없었다 — 저장된 주가를 언제 것인지와 함께 보인다', () => {
     const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8').replace(/\r\n/g, '\n')
     const card = src.slice(src.indexOf('id="briefing-section-value"'), src.indexOf('조회 실패를 \'수집 중\'으로 보이지 않는다'))
-    expect(card).toMatch(/v-if="rec\.currentPrice"[\s\S]*v-else-if="rec\.valuePrice"[\s\S]*rec\.valuePriceBasis/)
+    expect(card).toMatch(/v-for="p in \[valueCardPrice\(rec\)\]"[\s\S]*p\.price[\s\S]*p\.basis/)
+    const price = (rec, valueQuotes = {}) => Comp.methods.valueCardPrice.call({ valueQuotes }, rec)
+    expect(price({ stockCode: 'A', valuePrice: 11000, valuePriceBasis: '12/29 종가' })).toEqual({ price: 11000, change: null, basis: '12/29 종가' })
+    expect(price({ stockCode: 'A', currentPrice: 11200, changeRate: 1.8, valuePrice: 11000 })).toEqual({ price: 11200, change: 1.8, basis: null })
+    expect(price({ stockCode: 'A' })).toEqual({ price: null, change: null, basis: null })
+  })
+
+  it('재현(12/30): 장중에 열어도 어제 종가만 보였다 — 장이 열린 동안엔 카드에 지금 시세와 그 시각', () => {
+    const at = todayKstIso() + 'T13:42:10'
+    const shown = Comp.methods.valueCardPrice.call({ valueQuotes: { A: { price: 11300, change: 2.73, at } } },
+      { stockCode: 'A', valuePrice: 11000, valuePriceBasis: '12/29 종가' })
+    expect(shown).toMatchObject({ price: 11300, change: 2.73, basis: '13:42' })
+
+    // 보고 있는 목록만, 장이 열린 동안만
+    const live = (over) => Comp.computed.livePriceList.call({ activeGnbTab: 'discover', discoverGroup: 'list', discoverListTab: 'value', currentPhaseKey: 'during', ...over })
+    expect([live({}), live({ discoverListTab: 'leaders' })]).toEqual(['value', 'leaders'])
+    for (const off of [{ currentPhaseKey: 'post' }, { currentPhaseKey: 'pre' }, { activeGnbTab: 'today' }, { discoverGroup: 'deep' }, { discoverListTab: 'growth' }]) {
+      expect(live(off)).toBe(null)
+    }
+
+    const read = vi.fn(), readPrices = vi.fn()
+    const ctx = (livePriceList) => ({ livePriceList, valueTop10: [{ stockCode: 'A' }, { stockCode: 'B' }], _valueQuoteReader: { read }, $refs: { leaders: { readPrices } } })
+    Comp.methods.refreshListPrices.call(ctx(null))
+    expect([read.mock.calls.length, readPrices.mock.calls.length]).toEqual([0, 0])
+    Comp.methods.refreshListPrices.call(ctx('value'))
+    expect(read.mock.calls).toEqual([[['A', 'B']]])
+    Comp.methods.refreshListPrices.call(ctx('leaders'))
+    expect(readPrices).toHaveBeenCalledOnce()
+    expect(Comp.computed.phaseBanner.call({ currentPhaseKey: 'during', showFreshness: false, livePriceList: 'value' }).hint).toContain('주가만 5분마다')
   })
 
   it('재현(11/10): 상위가 전부 만점이라 순서는 PER → PBR 인데 카드엔 그 값이 없었다 — 카드가 PER·PBR 을 보인다', () => {
