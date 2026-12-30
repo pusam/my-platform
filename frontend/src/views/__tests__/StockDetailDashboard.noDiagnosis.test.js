@@ -69,6 +69,12 @@ describe('StockDetailDashboard — 진단 점수를 모를 때의 게이지', ()
 
     const candles = [{ date: '2026-12-29', open: 100, high: 105, low: 99, close: 104 }]
     stockDetailAPI.getQuick.mockResolvedValue({ data: { success: true, data: { ...quick.data.data, chartData: { candles, volumes: [{ volume: 10 }] } } } })
+    // 재현(재검토): '새로고침하면 다시 받습니다'라면서 화면의 새로고침 단추는 주가·수급만 다시 읽었다
+    w.findComponent({ name: 'DataFreshness' }).vm.$emit('refresh')
+    await flushPromises()
+    expect(w.text()).not.toContain('일봉을 받지 못했습니다')
+    expect(w.find('.hts-chart-wrap').exists()).toBe(true)
+
     const ok = shallowMount(StockDetailDashboard)
     await flushPromises()
     expect(ok.text()).not.toContain('일봉을 받지 못했습니다')

@@ -1385,6 +1385,8 @@ const refreshRealtimeData = async () => {
       // 실시간 데이터만 갱신
       priceInfo.value = data.price;
       supplyDemand.value = data.supplyDemand;
+      // 차트는 열 때만 그린다(확대·보던 자리를 지키려고) — 그때 일봉을 못 받았으면 갱신 때 받는다(2026-12-30)
+      if (!chartData.value?.candles?.length && data.chartData) chartData.value = data.chartData;
       lastUpdated.value = new Date();
     }
   } catch (error) {
