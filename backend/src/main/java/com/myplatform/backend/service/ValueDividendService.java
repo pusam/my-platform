@@ -229,7 +229,8 @@ public class ValueDividendService {
             List<DividendSchedule.Event> future = events.stream().filter(e -> !e.recordDate().isBefore(today)).toList();
             if (!future.isEmpty()) ahead.put(code, future);
         }
-        // 지난 배당이 읽힌 종목 수는 위 줄의 배당수익률 종목 수와 비슷해야 한다 — 0 이면 응답 칸의 뜻이 바뀐 것이다
+        // 읽힌 종목 수는 배당수익률 종목 수의 절반쯤이 정상이다(12/30 운영 첫 회차 62종목 중 27) — 작년 12/31 이 기준일이던 회사는
+        // 지난 300일 창 밖이다. 0 이면 응답 칸의 뜻이 바뀐 것이다
         log.info("[저평가 배당] 배당 일정 {}종목({}) — 배당이 읽힌 종목 {}{} · 앞으로의 기준일이 정해진 종목 {} · 못 받음 {}",
                 asked, trigger, paid, samples.isEmpty() ? "" : "(예: " + String.join(", ", samples) + ")", ahead.size(), failed);
         return ahead;
