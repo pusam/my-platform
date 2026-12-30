@@ -242,11 +242,13 @@ class GeminiServiceTest {
         @Test
         @DisplayName("429 Rate Limit → 재시도 후 에러 메시지 반환")
         void rateLimited_returnsErrorMessage() {
-            // given
+            // given — Retry-After 를 준 서버의 말을 따른다(없으면 20초·40초를 기다려 시험이 60초 걸렸다)
+            HttpHeaders retrySoon = new HttpHeaders();
+            retrySoon.set(HttpHeaders.RETRY_AFTER, "0");
             when(mockRestTemplate.postForEntity(anyString(), any(), eq(Map.class)))
                     .thenThrow(HttpClientErrorException.create(
                             HttpStatus.TOO_MANY_REQUESTS, "Rate limited",
-                            HttpHeaders.EMPTY, "Resource has been exhausted".getBytes(), null));
+                            retrySoon, "Resource has been exhausted".getBytes(), null));
 
             // when
             String result = geminiService.chat("분석해줘");

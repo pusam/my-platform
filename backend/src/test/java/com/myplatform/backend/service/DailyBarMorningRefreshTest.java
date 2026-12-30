@@ -52,6 +52,7 @@ class DailyBarMorningRefreshTest {
         when(provider.getIfAvailable()).thenReturn(rs);
         var svc = new DailyBarRefreshService(repo, analysis, lock, calendar, provider);
         ReflectionTestUtils.setField(svc, "enabled", enabled);
+        svc.retryPauseMs = 0L;   // 운영은 30초 쉬고 다시 — 시험은 기다리지 않는다
         return new Rig(svc, analysis, repo);
     }
 
