@@ -108,3 +108,44 @@ describe('평일 공휴일 — 판정이 지워지지 않는다', () => {
     expect(ctx.closedTodayInfo).toEqual({ date: '2026-10-08', closed: false })
   })
 })
+
+/**
+ * 휴장일엔 '오늘 결산 · 장 마감', '내일 주목'이라고 하지 않는다(2026-12-30).
+ *
+ * 재현: 12/31(목) 휴장일 아침 10시에 열어 보니 '📊 오늘 결산 · 장 마감'이었고 그 아래 수급은 12.29 집계, AI 후보는 '내일 주목'이었다
+ * (다음 날도 휴장). 오늘 열린 장이 없으니 결산은 마지막 거래일 것이고, 다음에 볼 날은 '내일'이 아니라 다음 장이다.
+ */
+describe('휴장일 — 결산 문구', () => {
+  const at = (ms, info = null) => ({ phaseNow: ms, marketData: {}, closedTodayInfo: info })
+  const names = (closedDay) => ({
+    banner: Comp.computed.phaseBanner.call({ currentPhaseKey: 'post', closedDay, showFreshness: false }),
+    phase: Comp.computed.marketPhase.call({ currentPhaseKey: 'post', closedDay })
+  })
+
+  it('재현: 평일 휴장일(12/31)과 주말은 휴장이라고 하고 마지막 거래일 결산이라고 한다', () => {
+    const dec31 = Comp.computed.closedDay.call(at(Date.UTC(2026, 11, 31, 1, 0), { date: '2026-12-31', closed: true }))
+    const sunday = Comp.computed.closedDay.call(at(Date.UTC(2027, 0, 3, 1, 0)))
+    expect([dec31, sunday]).toEqual([true, true])
+    const { banner, phase } = names(true)
+    expect(banner.label).toBe('오늘 휴장')
+    expect(banner.hint).toContain('마지막 거래일 결산')
+    expect(phase.title).toBe('마지막 거래일 결산')
+    expect(phase.label).toBe('오늘 휴장')
+    expect(phase.empty).not.toContain('오늘 결산')
+  })
+
+  it('거래일 저녁은 종전대로 오늘 결산 · 장 마감', () => {
+    const evening = Comp.computed.closedDay.call(at(Date.UTC(2026, 11, 30, 11, 30), { date: '2026-12-30', closed: false }))
+    expect(evening).toBe(false)
+    const { banner, phase } = names(false)
+    expect(banner.label).toBe('장 마감')
+    expect(phase.title).toBe('오늘 결산')
+  })
+
+  it("재현: 장 마감 뒤의 AI 후보는 '내일'이 아니라 다음 장이다 — 금요일 저녁·연휴엔 내일 장이 없다", () => {
+    const signals = Comp.computed.postMarketSignals.call({
+      postMarketData: [], investorTop5: [], aiTopPicks: [{ stockCode: '005930', stockName: '삼성전자', aiScore: 75, changeRate: null }]
+    })
+    expect(signals[0].badge).toBe('🤖 다음 장 주목')
+  })
+})

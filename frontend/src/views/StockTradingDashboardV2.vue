@@ -749,6 +749,12 @@ function transformMarketData(d) {
   return null
 }
 
+/** 오늘(phaseNow 의 한국 날짜) 장이 안 열리는가 — 주말이거나 백엔드 달력(시장 상태 응답)이 휴장이라고 했다. */
+function isClosedDay(vm) {
+  const wd = new Date(vm.phaseNow).toLocaleDateString('en-US', { timeZone: 'Asia/Seoul', weekday: 'short' })
+  return wd === 'Sat' || wd === 'Sun' || closedOn(vm.closedTodayInfo, kstDateOf(vm.phaseNow)) || vm.marketData?.marketClosedToday === true
+}
+
 // ===================== 메인 컴포넌트 =====================
 
 export default {
@@ -1093,18 +1099,18 @@ export default {
       const keys = this.visibleDiscoverListKeys || []
       return (this.discoverListTabs || []).filter(t => keys.includes(t.key))
     },
+    /** 오늘 장이 안 열리는 날인가(주말·휴장일) — 국면은 저녁과 같은 post 지만 '오늘 결산·장 마감'이라 하지 않는다(2026-12-30). */
+    closedDay() { return isClosedDay(this) },
     currentPhaseKey() {
       // phaseNow(1분 틱)에 반응해야 한다 — new Date() 만 읽으면 반응형 의존성이 없어
       // 마운트 시 1회 계산 후 영구 캐시돼 08:00/20:00 경계를 넘어도 배너/신호가 안 바뀐다.
       // 시각은 KST 고정(해외/UTC 기기에서 국면 오판정 방지).
       const d = new Date(this.phaseNow)
-      const wd = d.toLocaleDateString('en-US', { timeZone: 'Asia/Seoul', weekday: 'short' })
       // 주말·휴장일 → 장 후. 평일 공휴일(10/9 한글날 등)은 백엔드 달력이 시장 상태 응답에 실어 준다(2026-10-07) — 예전엔 주말만 알아서
       // 공휴일 08~20시 내내 '장 진행 중 · 실시간 추적 중'이었다. 화면에 두 번째 휴장 달력을 두지 않는다.
       // 판정은 날짜와 함께 따로 기억한다(2026-10-19) — 시장 데이터 객체에만 두면 상태 조회 실패(객체를 비운다)·빈 진단(변환이 null)
       // 뒤에 사라져 다시 '장 진행 중'이었다. 어제 받은 판정은 쓰지 않는다.
-      const closedByCalendar = closedOn(this.closedTodayInfo, kstDateOf(this.phaseNow))
-      if (wd === 'Sat' || wd === 'Sun' || closedByCalendar || this.marketData?.marketClosedToday === true) return 'post'
+      if (isClosedDay(this)) return 'post'
       const [h, m] = d.toLocaleTimeString('en-GB', {
         timeZone: 'Asia/Seoul', hour12: false, hour: '2-digit', minute: '2-digit'
       }).split(':').map(Number)
@@ -1127,7 +1133,9 @@ export default {
       const banners = {
         pre:    { icon: '🌅', label: '장 준비',    hint: '개장 전 — 추천·관심종목 점검', cls: 'phase-pre' },
         during: { icon: '🟢', label: '장 진행 중',  hint: duringHint, cls: 'phase-during' },
-        post:   { icon: '📊', label: '장 마감',    hint: '오늘 결산 · 성과/수급 중심',     cls: 'phase-post' }
+        post:   this.closedDay
+          ? { icon: '📊', label: '오늘 휴장', hint: '마지막 거래일 결산 · 성과/수급 중심', cls: 'phase-post' }
+          : { icon: '📊', label: '장 마감',    hint: '오늘 결산 · 성과/수급 중심',     cls: 'phase-post' }
       }
       return banners[this.currentPhaseKey] || banners.post
     },
@@ -1136,7 +1144,9 @@ export default {
         // empty = 다 읽고도 보여 줄 신호가 없을 때의 문구다 — '로딩 중'이라고 쓰면 실패·없음이 다음 국면까지 불러오는 중으로 보인다(2026-12-10)
         pre: { icon: '🌅', title: '오늘 장 준비', label: '장 전', class: 'phase-pre', empty: '장 전 신호가 아직 없습니다' },
         during: { icon: '📈', title: '실시간 신호', label: '장 진행 중', class: 'phase-during', empty: '오늘 감지된 신호가 없습니다' },
-        post: { icon: '📊', title: '오늘 결산', label: '장 마감', class: 'phase-post', empty: '오늘 결산 신호가 없습니다' }
+        post: this.closedDay
+          ? { icon: '📊', title: '마지막 거래일 결산', label: '오늘 휴장', class: 'phase-post', empty: '마지막 거래일의 신호가 없습니다' }
+          : { icon: '📊', title: '오늘 결산', label: '장 마감', class: 'phase-post', empty: '오늘 결산 신호가 없습니다' }
       }
       return phases[this.currentPhaseKey]
     },
@@ -1195,7 +1205,7 @@ export default {
       // AI 전략
       this.aiTopPicks.slice(0, 2).forEach(p => {
         signals.push({
-          type: 'ai', badge: '🤖 내일 주목', stockCode: p.stockCode,
+          type: 'ai', badge: '🤖 다음 장 주목', stockCode: p.stockCode,
           stockName: p.stockName, reason: `AI ${p.aiScore || p.score}점`,
           changeRate: p.changeRate
         })
