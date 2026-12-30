@@ -41,6 +41,13 @@ final class NewsTitleRules {
      * @param longerNames 이 종목명을 품은 다른 상장사 이름들({@link StockMasterService#longerNamesOf})
      */
     static boolean isAboutAnotherCompany(String title, String stockName, Collection<String> longerNames) {
+        return isAboutAnotherCompany(title, stockName, longerNames, false);
+    }
+
+    /**
+     * @param headOnly 낱말 첫머리에 있을 때만 제 이름으로 본다 — 두 글자 줄임말('한전')은 '대한전선'·'북한전문가' 속에도 있다(2026-12-30)
+     */
+    static boolean isAboutAnotherCompany(String title, String stockName, Collection<String> longerNames, boolean headOnly) {
         if (title == null || stockName == null || stockName.isBlank()) return false;
         Collection<String> longer = longerNames == null ? List.of() : longerNames;
         String t = title.toLowerCase(Locale.ROOT);
@@ -49,6 +56,7 @@ final class NewsTitleRules {
         if (at < 0) return false;
         for (; at >= 0; at = t.indexOf(own, at + 1)) {
             int end = at + own.length();
+            if (headOnly && at > 0 && isHangul(t.charAt(at - 1))) continue;
             if (!insideLatinWord(t, at, end) && !coveredByLongerName(t, at, end, longer)) return false;
         }
         return true;
@@ -62,6 +70,10 @@ final class NewsTitleRules {
 
     private static boolean isLatin(char c) {
         return c >= 'a' && c <= 'z';
+    }
+
+    private static boolean isHangul(char c) {
+        return c >= '가' && c <= '힣';
     }
 
     private static boolean coveredByLongerName(String title, int from, int to, Collection<String> longerNames) {

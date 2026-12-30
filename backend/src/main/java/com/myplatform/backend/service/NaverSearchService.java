@@ -85,17 +85,17 @@ public class NaverSearchService {
             "적자", "손실", "하락", "폭락", "실적악화", "공매도"
     );
 
-    /** 언론이 쓰는 이름 — {@code others} 는 그 이름을 품었지만 다른 회사인 이름들. */
-    private record PressName(String name, List<String> others) {}
+    /** 언론이 쓰는 이름 — {@code others} 는 그 이름을 품었지만 다른 회사인 이름들, {@code headOnly} 는 낱말 첫머리에 있을 때만 그 회사로 보는 짧은 이름. */
+    private record PressName(String name, List<String> others, boolean headOnly) {}
 
     /**
      * 종목명이 기사 제목에 나오지 않는 회사(2026-12-30) — 10/15 부터 NAVER 6번·한국전력 3번·한국주철관공업 23번의 분류가 전부 '재료 없음'이었다. 기사는
      * '네이버'·'한전'·'한국주철관'이라 쓴다. 종목명으로도 기사가 찾아지는 회사(삼성에스디에스·LS ELECTRIC)는 넣지 않는다.
      */
     private static final Map<String, PressName> PRESS_NAMES = Map.of(
-            "NAVER", new PressName("네이버", List.of()),
-            "한국전력", new PressName("한전", List.of("한전KPS", "한전기술", "한전산업", "한전KDN", "한전원자력연료")),
-            "한국주철관공업", new PressName("한국주철관", List.of()));
+            "NAVER", new PressName("네이버", List.of(), false),
+            "한국전력", new PressName("한전", List.of("한전KPS", "한전기술", "한전산업", "한전KDN", "한전원자력연료"), true),
+            "한국주철관공업", new PressName("한국주철관", List.of(), false));
 
     /** 기사 제목에서 찾을 이름들 — 앞의 것이 검색어다. 대개 종목명 하나다. */
     static List<String> newsNames(String stockName) {
@@ -535,7 +535,8 @@ public class NaverSearchService {
 
             // ★ 제목에 종목명이 반드시 포함되어야 함 — 남의 이름의 일부로만 들어 있으면 아니다
             if (longerNames.entrySet().stream().noneMatch(e -> title.contains(e.getKey().toLowerCase())
-                    && !NewsTitleRules.isAboutAnotherCompany(news.getTitle(), e.getKey(), e.getValue()))) {
+                    && !NewsTitleRules.isAboutAnotherCompany(news.getTitle(), e.getKey(), e.getValue(),
+                            press != null && press.headOnly() && press.name().equals(e.getKey())))) {
                 log.trace("[NaverSearch] 제외 (제목에 종목명 없음 · 남의 회사 기사): {}", news.getTitle());
                 continue;
             }

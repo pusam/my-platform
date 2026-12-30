@@ -282,6 +282,15 @@ class NaverSearchServiceTest {
         assertThat(NaverSearchService.newsNames(" 삼성전자 ")).as("대개는 종목명 하나").containsExactly("삼성전자");
     }
 
+    @Test
+    @DisplayName("재현(2026-12-30 재검토): '한전'은 두 글자라 '대한전선'·'북한전문가' 속에도 있다 — 낱말 첫머리일 때만 한국전력 기사다")
+    void shortPressNameOnlyAtTheHeadOfAWord() {
+        assertThat(titlesFor("한국전력", "%ED%95%9C%EC%A0%84", "대한전선, 싱가포르 초고압 전력망 수주", "대한전기협회 신년 인사회", "북한전문가 초청 강연",
+                "[단독]한전, 요금 인상안 제출", "정부·한전 전력망 협의", "대한전선, 한전에 케이블 공급", "'한전' 신용등급 상향"))
+                .containsExactly("[단독]한전, 요금 인상안 제출", "정부·한전 전력망 협의", "대한전선, 한전에 케이블 공급", "'한전' 신용등급 상향");
+        assertThat(titlesFor("NAVER", "%EB%84%A4%EC%9D%B4%EB%B2%84", "탈네이버 나선 쇼핑몰들")).as("긴 이름은 그대로").hasSize(1);
+    }
+
     /** 그 종목으로 검색했을 때 남는 제목들 — 검색어(UTF-8 인코딩)와 건수도 확인한다. */
     private List<String> titlesFor(String stockName, String encodedQuery, String... titles) {
         rest = new RestTemplate();
