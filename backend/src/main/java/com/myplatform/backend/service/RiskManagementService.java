@@ -106,7 +106,7 @@ public class RiskManagementService {
         result.setDisclosuresChecked(disclosuresChecked);
         if (!disclosuresChecked) {
             String why = "공시 조회 실패 — 공시 위험은 확인하지 못했습니다";
-            result.setReason(result.getReason() == null || result.getReason().isBlank() ? why : why + " · " + result.getReason());
+            result.setReason(NOTHING_FOUND.equals(result.getReason()) ? why : why + " · " + result.getReason());
         }
 
         long elapsed = System.currentTimeMillis() - startTime;
@@ -181,6 +181,9 @@ public class RiskManagementService {
         return List.of();
     }
 
+    /** 공시까지 확인했을 때만 하는 말이다 — 공시를 못 봤으면 붙이지 않는다(2026-12-30). */
+    private static final String NOTHING_FOUND = "특별한 위험 요소가 발견되지 않았습니다.";
+
     /**
      * 규칙 기반 분석
      */
@@ -214,7 +217,7 @@ public class RiskManagementService {
         RiskStatus status = determineStatus(riskScore);
 
         if (reason.length() == 0) {
-            reason.append("특별한 위험 요소가 발견되지 않았습니다.");
+            reason.append(NOTHING_FOUND);
         }
 
         return RiskAnalysisDto.builder()

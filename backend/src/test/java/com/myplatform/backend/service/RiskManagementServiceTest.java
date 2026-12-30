@@ -146,7 +146,8 @@ class RiskManagementServiceTest {
             RiskAnalysisDto result = riskService.analyzeRisk(STOCK_NAME, STOCK_CODE);
 
             assertThat(result.getDisclosuresChecked()).isFalse();
-            assertThat(result.getReason()).contains("공시 조회 실패");
+            assertThat(result.getReason()).contains("공시 조회 실패")
+                    .as("재현(2026-12-30): '확인하지 못했습니다 · 특별한 위험 요소가 발견되지 않았습니다'").doesNotContain("발견되지 않았습니다");
         }
 
         @Test
