@@ -664,6 +664,18 @@ export function dailyRatioLabel(analysisDate) {
 }
 
 /**
+ * 지난 시간 — '10분 전'·'5시간 전'·'4일 전'(2026-12-30). 추천 스냅샷은 거래일에만 나와서 연휴 뒤 아침의 결론 카드가 '7059분 전'이었다.
+ * 두 시간까지는 분으로, 이틀까지는 시간으로 — 하루 안팎의 차이는 남긴다. 모르거나 음수면 빈 문자열.
+ */
+export function elapsedText(minutes) {
+  if (minutes === null || minutes === undefined || !Number.isFinite(Number(minutes)) || Number(minutes) < 0) return ''
+  const m = Math.floor(Number(minutes))
+  if (m < 120) return `${m}분 전`
+  const hours = Math.floor(m / 60)
+  return hours < 48 ? `${hours}시간 전` : `${Math.floor(hours / 24)}일 전`
+}
+
+/**
  * 지난 시세 표시 — '5시간 전 값'(2026-10-07). 해외 시세는 서버가 마지막 거래가 30분 넘게 지났으면 stale·dataAgeMinutes 를 준다
  * (Yahoo regularMarketTime 기준). 한국 낮에는 미국 현물 지수(VIX·SOX)·국채 금리가 닫혀 있어 그 등락은 지난밤 것인데,
  * 화면은 실시간 선물과 같은 모양으로 그려 오늘 움직임처럼 읽혔다. 실시간이거나 실패·나이를 모르면 빈 문자열.

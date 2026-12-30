@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { toMonthDay, tradeDataLabel, commodityFromResponse, krwFromFuturesQuote, storedPriceLabel, stockNameOnce, signedPercentOrDash, marketTotalOf, impactLabel, impactTone, marketConditionText, topNetSum, latestTradeDay, quoteNumberText } from './marketDataLabels'
+import { elapsedText, toMonthDay, tradeDataLabel, commodityFromResponse, krwFromFuturesQuote, storedPriceLabel, stockNameOnce, signedPercentOrDash, marketTotalOf, impactLabel, impactTone, marketConditionText, topNetSum, latestTradeDay, quoteNumberText } from './marketDataLabels'
 
 describe('marketTotalOf — 섹터 총 거래대금은 종목을 한 번만 센다', () => {
   it('재현: 섹터 합계를 더하면 겹치는 종목이 두 번 — 백엔드 marketTotalTradingValue 를 쓴다', () => {
@@ -375,5 +375,16 @@ describe('주도주·저평가 크기 이름표', () => {
     expect(normalizeValueSize('3000')).toBe(3000)
     expect(normalizeValueSize(10000)).toBe(10000)
     for (const v of [null, undefined, '', '777', 'abc', -1]) expect(normalizeValueSize(v)).toBe(0)
+  })
+})
+
+describe('elapsedText — 지난 시간을 읽을 수 있는 단위로(2026-12-30)', () => {
+  it("재현: 휴장 나흘 뒤 '7059분 전'이었다 — 두 시간부터는 시간, 이틀부터는 일", () => {
+    expect([0, 10, 119, 120, 1439, 2879, 2880, 7059].map(elapsedText)).toEqual(
+      ['0분 전', '10분 전', '119분 전', '2시간 전', '23시간 전', '47시간 전', '2일 전', '4일 전'])
+  })
+
+  it('모르면 빈 문자열', () => {
+    expect([null, undefined, NaN, -5, 'abc'].map(elapsedText)).toEqual(['', '', '', '', ''])
   })
 })

@@ -438,6 +438,17 @@ describe('StockConclusionCard — 열어 둔 동안', () => {
     expect(w.find('.conclusion-meta').text()).toContain('70분 전')
   })
 
+  it("재현: 연휴 뒤 아침엔 '7059분 전'이 아니라 '4일 전'이라고 한다(2026-12-30)", async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    vi.setSystemTime(new Date('2027-01-04T09:09:00+09:00'))
+    stubApi({ ...conclusionData, dataAt: '2026-12-30T11:30:00+09:00' })
+    const w = await mountCard()
+    const meta = w.find('.conclusion-meta')
+    expect(meta.text()).toContain('4일 전')
+    expect(meta.text()).not.toContain('분 전')
+    expect(meta.find('.freshness-dot').attributes('title')).not.toContain('분 전')
+  })
+
   it('재현: 열어 둔 동안 결론을 다시 읽는다(5분마다) — 새 스냅샷이 나오면 바뀐다', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
     vi.setSystemTime(new Date('2026-10-19T13:58:00+09:00'))

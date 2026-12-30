@@ -103,7 +103,7 @@
 
     <div v-if="conclusion.dataAt" class="conclusion-meta">
       <span class="freshness-dot" :class="freshnessClass" :title="freshnessLabel"></span>
-      <span>스냅샷: {{ formatDataAt(conclusion.dataAt) }} · {{ minutesAgo }}분 전</span>
+      <span>스냅샷: {{ formatDataAt(conclusion.dataAt) }} · {{ elapsedText(minutesAgo) }}</span>
     </div>
 
     <BuyChecklistModal v-if="showChecklist" :stock-code="stockCode" @close="showChecklist = false" />
@@ -120,6 +120,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import apiClient from '../../utils/api';
 import BuyChecklistModal from './BuyChecklistModal.vue';
 import ManualJournalModal from './ManualJournalModal.vue';
+import { elapsedText } from '../../utils/marketDataLabels';
 
 const props = defineProps({
   stockCode: { type: String, required: true }
@@ -362,7 +363,7 @@ const freshnessClass = computed(() => (isStale.value ? 'fresh-stale' : 'fresh-go
 const freshnessLabel = computed(() =>
   isStale.value
     ? (conclusion.value?.staleReason || '과거 스냅샷 — 현재 판단에 사용하지 않음')
-    : `현재 판단에 유효 — ${minutesAgo.value}분 전 스냅샷`);
+    : `현재 판단에 유효 — ${elapsedText(minutesAgo.value)} 스냅샷`);
 
 const openChecklist = () => { showChecklist.value = true; };
 </script>
