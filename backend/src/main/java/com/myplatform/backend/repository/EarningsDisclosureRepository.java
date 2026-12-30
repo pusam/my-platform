@@ -16,6 +16,10 @@ public interface EarningsDisclosureRepository extends JpaRepository<EarningsDisc
 
     boolean existsByRceptNo(String rceptNo);
 
+    /** 저장된 마지막 접수일(yyyyMMdd) — 없으면 null. */
+    @Query("SELECT MAX(e.rceptDt) FROM EarningsDisclosure e")
+    String findLatestRceptDt();
+
     List<EarningsDisclosure> findByRceptDtBetweenOrderByRceptDtDesc(String startDate, String endDate);
 
     List<EarningsDisclosure> findByCorpNameContainingOrderByRceptDtDesc(String corpName);

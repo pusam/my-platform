@@ -72,6 +72,22 @@ public class EarningsDisclosureService {
     }
 
     /**
+     * 날마다 되돌아보는 날수(2026-12-30) — 접수일보다 늦게 목록에 나타난 실적 공시는 9~12월에 가장 늦은 것이 6일(추석 연휴 5일 포함)이었다.
+     * 더 늦은 것은 새로 상장한 회사의 옛 공모 보고서뿐이고, 그것은 실적이 아니다.
+     */
+    static final int LOOKBACK_DAYS = 14;
+
+    /**
+     * 받을 기간의 첫날 — 순수. 석 달을 매번 다시 받으면 1,000쪽·9분 반이 걸려 뒤에 이어지는 실적 알림이 그만큼 늦는다. 처음이거나 오래 멈춰
+     * 있었으면(저장된 마지막 공시가 그보다 오래됐으면) 석 달을 통째로 받는다.
+     */
+    static LocalDate firstDay(LocalDate today, String lastReceived) {
+        LocalDate recent = today.minusDays(LOOKBACK_DAYS);
+        boolean keepingUp = lastReceived != null && lastReceived.compareTo(recent.format(DATE_FMT)) >= 0;
+        return keepingUp ? recent : today.minusMonths(3);
+    }
+
+    /**
      * DART에서 최근 실적공시 수집 (전체 시장)
      * - 유가증권(Y) + 코스닥(K)
      * - 실적 관련 키워드 필터
@@ -85,7 +101,7 @@ public class EarningsDisclosureService {
 
         int totalCollected = 0;
         LocalDate endDate = LocalDate.now();
-        LocalDate startDate = endDate.minusMonths(3);
+        LocalDate startDate = firstDay(endDate, earningsRepository.findLatestRceptDt());
 
         // 유가증권(Y) + 코스닥(K) 모두 수집
         for (String corpCls : Arrays.asList("Y", "K")) {
