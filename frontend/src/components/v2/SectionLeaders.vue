@@ -301,7 +301,8 @@ export default {
     padding: 9px 4px;
   }
   .leaders-item .c-rank { grid-area: rank; text-align: left; }
-  .leaders-item .c-name { grid-area: name; }
+  .leaders-item .c-name { grid-area: name; flex-wrap: wrap; row-gap: 0; }   /* 이름이 길면 줄이지 않고 가격을 다음 줄로 */
+  .leaders-item .leaders-market { display: none; }   /* 가격 자리(2026-12-30) — '엔키화이트햇'이 '엔키화이…'로 잘렸다 */
   .leaders-item .c-cap { grid-area: cap; }
   .leaders-item .c-value { grid-area: value; font-weight: 500; }
   .leaders-item .c-per { grid-area: per; }
