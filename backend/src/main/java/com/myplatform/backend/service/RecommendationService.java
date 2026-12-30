@@ -1212,7 +1212,7 @@ public class RecommendationService {
         boolean trading = isTradingHours(now);
         if (cachedValueTop10 != null && valueCacheTime != null
                 && valueCacheTime.isAfter(now.minusMinutes(CACHE_MINUTES))) {
-            return buildValueListResponse(0, cachedValueTop10, valueCacheTime.format(TIME_FMT) + " 기준", trading);
+            return buildValueListResponse(0, cachedValueTop10, calculatedAt(valueCacheTime), trading);
         }
         List<RecommendationDto> result;
         try {
@@ -1225,11 +1225,11 @@ public class RecommendationService {
             log.error("[저평가TOP10] 계산 실패: {}", e.getMessage(), e);
             // 폴백은 캐시 시각으로 라벨 — 옛 데이터에 현재 시각을 붙이지 않는다(§4c)
             if (cachedValueTop10 != null && valueCacheTime != null) {
-                return buildValueListResponse(0, cachedValueTop10, valueCacheTime.format(TIME_FMT) + " 기준", trading);
+                return buildValueListResponse(0, cachedValueTop10, calculatedAt(valueCacheTime), trading);
             }
             return Top5Response.unavailable();
         }
-        return buildValueListResponse(0, result, now.format(TIME_FMT) + " 기준", trading);
+        return buildValueListResponse(0, result, calculatedAt(now), trading);
     }
 
     /**
@@ -1266,7 +1266,7 @@ public class RecommendationService {
         ValueSizedCache cached = valueSizedCache.get(view);
         if (cached != null && cached.at().isAfter(now.minusMinutes(CACHE_MINUTES))
                 && java.util.Objects.equals(cached.tradedBasis(), tradedBasis)) {
-            return buildValueListResponse(minCapEok, cached.items(), cached.at().format(TIME_FMT) + " 기준", trading);
+            return buildValueListResponse(minCapEok, cached.items(), calculatedAt(cached.at()), trading);
         }
         List<RecommendationDto> result;
         try {
@@ -1275,10 +1275,15 @@ public class RecommendationService {
         } catch (Exception e) {
             log.error("[저평가TOP10] 계산 실패(시가총액 {}억 이상{}): {}", minCapEok, tradableOnly ? " · 거래되는 종목만" : "", e.getMessage(), e);
             // 폴백은 캐시 시각으로 라벨 — 옛 데이터에 현재 시각을 붙이지 않는다(§4c)
-            if (cached != null) return buildValueListResponse(minCapEok, cached.items(), cached.at().format(TIME_FMT) + " 기준", trading);
+            if (cached != null) return buildValueListResponse(minCapEok, cached.items(), calculatedAt(cached.at()), trading);
             return Top5Response.unavailable();
         }
-        return buildValueListResponse(minCapEok, result, now.format(TIME_FMT) + " 기준", trading);
+        return buildValueListResponse(minCapEok, result, calculatedAt(now), trading);
+    }
+
+    /** 저평가 목록 머리의 시각 — 값의 기준일이 아니라 목록을 계산한 때다. 값의 날짜는 카드의 가격 줄이 말한다(2026-12-30). */
+    private static String calculatedAt(LocalDateTime at) {
+        return at.format(TIME_FMT) + " 계산";
     }
 
     /** 저평가 목록 응답 — 카드에 하루 평균 거래대금을 붙이고, 하한과 거래대금을 언제·어디까지 쟀는지를 같이 말한다. */

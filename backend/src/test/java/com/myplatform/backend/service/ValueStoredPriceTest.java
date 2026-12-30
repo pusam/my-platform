@@ -146,4 +146,17 @@ class ValueStoredPriceTest {
         assertThat(RecommendationService.storedPriceBasis(day, day.atTime(16, 0), LocalTime.of(16, 40))).isEqualTo("12/29 아침");
         assertThat(RecommendationService.storedPriceBasis(day, null, LocalTime.of(15, 40))).as("언제 적혔는지 모르면 날짜만").isEqualTo("12/29");
     }
+
+    /**
+     * 재현: 휴장일(12/31)에 목록 머리가 '12/31 10:05 기준'이었다 — 그 시각은 목록을 계산한 때이고, 값(주가·PER)은 12/30 것이다(카드의
+     * 가격 줄은 '12/30 아침'이라 말한다). 계산한 시각은 '계산'이라고 부른다.
+     */
+    @Test
+    @DisplayName("재현: 목록 머리의 시각은 값의 기준이 아니라 계산한 때라고 말한다 — 전체·크기별 목록과 캐시 응답 모두")
+    void headerSaysWhenItWasCalculated() {
+        assertThat(service.getValueTop10().getDataTime()).matches("\\d{2}/\\d{2} \\d{2}:\\d{2} 계산");
+        assertThat(service.getValueTop10().getDataTime()).endsWith(" 계산");   // 두 번째는 캐시
+        assertThat(service.getValueTop10BySize(3000).getDataTime()).endsWith(" 계산");
+        assertThat(service.getValueTop10BySize(3000).getDataTime()).endsWith(" 계산");
+    }
 }
