@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
  *
  * <p>그날까지의 재료 2,100건을 다시 보니 셋이 섞여 있었다: ① 이름이 더 긴 <b>다른 상장사</b>의 기사('컨텍'에 마이크로컨텍솔루션의 악재,
  * 'LS'에 LS증권의 소송) 50건 ② <b>시세 속보</b>에 이미 알려진 이야기를 덧붙인 제목('… 6.67% 상승…3분기 영업이익 166억원'이 석 달 뒤에도
- * '실적 호재') ③ <b>기부·봉사 소식</b>. 모델은 준 제목 안에서 고르므로 고르기 전에 뺀다 — 남는 게 없으면 묻지 않고 '재료 없음'이다.
+ * '실적 호재') ③ <b>기부·봉사 소식</b>(브랜드평판 순위도 같다, 2026-12-30). 모델은 준 제목 안에서 고르므로 고르기 전에 뺀다 — 남는 게 없으면 묻지 않고 '재료 없음'이다.
  *
  * <p>확실할 때만 뺀다: 시세 뒤에 붙은 말이 없거나, 분위기뿐이거나(기대·주목·부각…), 묵은 분기의 숫자일 때만이다. 새 사실(계약·수사·증자…)이 적혀
  * 있거나 <b>모르는 말이면 남긴다</b> — 처음 보는 악재를 시세 속보로 빼면 그날은 '재료 없음'으로 굳고 보유·관심종목의 악재 알림도 안 간다.
@@ -25,30 +25,43 @@ final class NewsTitleRules {
 
     private NewsTitleRules() {}
 
-    /** 재료가 될 수 있는 기사만 — 시세 속보와 기부 소식을 뺀다. 순서는 그대로다. */
+    /** 재료가 될 수 있는 기사만 — 시세 속보와 기부 소식·브랜드평판 순위를 뺀다. 순서는 그대로다. */
     static List<NewsItem> worthClassifying(List<NewsItem> news, String stockName, LocalDate today) {
         return news.stream()
-                .filter(n -> !isPriceBulletin(n.getTitle(), stockName, today) && !isCharity(n.getTitle()))
+                .filter(n -> !isPriceBulletin(n.getTitle(), stockName, today) && !isCharity(n.getTitle()) && !isBrandRanking(n.getTitle()))
                 .toList();
     }
 
     // ==================== ① 다른 회사 ====================
 
     /**
-     * 제목 속 종목명이 전부 더 긴 상장사 이름의 일부인가. 제 이름이 한 번이라도 따로 있으면 아니다. 제목에 이름이 없으면 모른다(false).
+     * 제목 속 종목명이 전부 남의 이름의 일부인가 — 더 긴 상장사 이름이거나, 영문 이름이 다른 영문 낱말에 붙어 있다(2026-12-30 — 'KT'로 찾은
+     * SKT·KTX, 'LS'로 찾은 ELS). 제 이름이 한 번이라도 따로 있으면 아니다. 제목에 이름이 없으면 모른다(false).
      *
      * @param longerNames 이 종목명을 품은 다른 상장사 이름들({@link StockMasterService#longerNamesOf})
      */
     static boolean isAboutAnotherCompany(String title, String stockName, Collection<String> longerNames) {
-        if (title == null || stockName == null || stockName.isBlank() || longerNames == null || longerNames.isEmpty()) return false;
+        if (title == null || stockName == null || stockName.isBlank()) return false;
+        Collection<String> longer = longerNames == null ? List.of() : longerNames;
         String t = title.toLowerCase(Locale.ROOT);
         String own = stockName.trim().toLowerCase(Locale.ROOT);
         int at = t.indexOf(own);
         if (at < 0) return false;
         for (; at >= 0; at = t.indexOf(own, at + 1)) {
-            if (!coveredByLongerName(t, at, at + own.length(), longerNames)) return false;
+            int end = at + own.length();
+            if (!insideLatinWord(t, at, end) && !coveredByLongerName(t, at, end, longer)) return false;
         }
         return true;
+    }
+
+    /** 이름의 영문 끝이 다른 영문자에 바로 붙어 있는가 — 한글·숫자·기호가 붙은 것은 제 이름이다('KT스튜디오지니'·'GS25'). 제목은 소문자다. */
+    private static boolean insideLatinWord(String title, int from, int to) {
+        return (from > 0 && isLatin(title.charAt(from)) && isLatin(title.charAt(from - 1)))
+                || (to < title.length() && isLatin(title.charAt(to - 1)) && isLatin(title.charAt(to)));
+    }
+
+    private static boolean isLatin(char c) {
+        return c >= 'a' && c <= 'z';
     }
 
     private static boolean coveredByLongerName(String title, int from, int to, Collection<String> longerNames) {
@@ -136,5 +149,12 @@ final class NewsTitleRules {
     /** 기부·성금·봉사 소식인가 — 사업 이야기나 나쁜 소식이 같이 있으면 아니다. */
     static boolean isCharity(String title) {
         return title != null && CHARITY.matcher(title).find() && !BUSINESS.matcher(title).find();
+    }
+
+    private static final Pattern BRAND_RANKING = Pattern.compile("브랜드\\s?평판");
+
+    /** 달마다 나오는 '브랜드평판 N위'인가 — 검색량으로 매긴 순위라 회사에 생긴 일이 아니다. 사업 이야기가 같이 있으면 남긴다. */
+    static boolean isBrandRanking(String title) {
+        return title != null && BRAND_RANKING.matcher(title).find() && !BUSINESS.matcher(title).find();
     }
 }

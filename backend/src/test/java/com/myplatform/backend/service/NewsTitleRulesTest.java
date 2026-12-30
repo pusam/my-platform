@@ -40,6 +40,34 @@ class NewsTitleRulesTest {
         assertThat(NewsTitleRules.isAboutAnotherCompany("LS, LS증권 지분 정리", "LS", List.of("LS증권", "LS에코에너지"))).isFalse();
     }
 
+    @ParameterizedTest(name = "{0}: {1} → {2}")
+    @CsvSource(delimiter = '|', value = {
+            "KT|SKT, 5G 특화망 장비 공급계약|true",
+            "KT|KTX-이음 추가 투입…코레일, 증편|true",
+            "KT|SKT·KT, 6G 표준 공동 개발|false",
+            "KT|KT, 데이터센터 투자 확대|false",
+            "KT|KT스튜디오지니 드라마 해외 판매|false",
+            "LS|홍콩 ELS 손실 배상 확정|true",
+            "LS|LS, 전선 자회사 상장 추진|false",
+            "SG|ESG 평가 등급 상향|true",
+            "ISC|RISC-V 반도체 표준 확정|true",
+            "LG|LGU+ 요금제 개편|true",
+            "GS|GS25 편의점 점포 확대|false",
+            "DB|KDB산업은행, 구조조정 자금 지원|true",
+    })
+    @DisplayName("재현(2026-12-30): 영문 이름이 다른 영문 낱말의 일부면 그 회사 이야기가 아니다 — 'KT'로 찾은 SKT·KTX, 'LS'로 찾은 ELS")
+    void latinNameInsideAnotherWord(String name, String title, boolean another) {
+        assertThat(NewsTitleRules.isAboutAnotherCompany(title, name, List.of())).isEqualTo(another);
+    }
+
+    @Test
+    @DisplayName("한 제목에 둘이 섞여도 — 영문 낱말의 일부와 더 긴 상장사 이름뿐이면 남의 기사다")
+    void latinWordsAndLongerNamesTogether() {
+        List<String> longer = List.of("KT&G", "KT알파");
+        assertThat(NewsTitleRules.isAboutAnotherCompany("SKT·KT&G 배당 확대", "KT", longer)).isTrue();
+        assertThat(NewsTitleRules.isAboutAnotherCompany("SKT·KT&G·KT 배당 확대", "KT", longer)).isFalse();
+    }
+
     @Test
     @DisplayName("더 긴 상장사 이름은 종목마스터에서 — 우선주는 빼고, 마스터에 그대로 없는 표기(한국주철관)는 남의 회사라고 단정하지 않는다")
     void longerNamesComeFromTheMaster() {
@@ -165,9 +193,20 @@ class NewsTitleRulesTest {
     @DisplayName("재료가 될 수 있는 기사만 남긴다 — 순서는 그대로")
     void keepsOnlyWhatCanBeACatalyst() {
         List<NewsItem> news = List.of(item("티엘비 4만8000원, 장중 6.67% 상승…3분기 영업이익 166억원"),
+                item("티엘비, 12월 PCB 상장기업 브랜드평판 1위"),
                 item("티엘비, 고부가 PCB 공급계약 체결"), item("티엘비, 이웃돕기 성금 기탁"), item("티엘비 새 공장 착공"));
         assertThat(NewsTitleRules.worthClassifying(news, "티엘비", DEC_28)).extracting(NewsItem::getTitle)
                 .containsExactly("티엘비, 고부가 PCB 공급계약 체결", "티엘비 새 공장 착공");
+    }
+
+    @Test
+    @DisplayName("재현(2026-12-30): '브랜드평판 1위'는 재료가 아니다 — 실적 같은 사업 이야기가 같이 있으면 남긴다")
+    void brandRanking() {
+        assertThat(NewsTitleRules.isBrandRanking("LG에너지솔루션 12월 브랜드평판 1위…삼성SDI·에코프로비엠 추격")).isTrue();
+        assertThat(NewsTitleRules.isBrandRanking("[브랜드 평판] 현대건설, 건설회사 8월 1위")).isTrue();
+        assertThat(NewsTitleRules.isBrandRanking("브랜드평판 1위 메가스터디교육, 3분기 영업이익 40% 증가")).isFalse();
+        assertThat(NewsTitleRules.isBrandRanking("LG에너지솔루션, 새 브랜드 공개")).isFalse();
+        assertThat(NewsTitleRules.isBrandRanking(null)).isFalse();
     }
 
     private static NewsItem item(String title) {

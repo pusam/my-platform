@@ -125,6 +125,26 @@ class StockCatalystServiceTest {
         assertThat(prompt).contains("ORDER_WIN").contains("\"direction\"");
     }
 
+    @Test
+    @DisplayName("재현(2026-12-30): 제목이 '...'로 잘린 기사는 본문 앞부분을 같이 준다 — 'CXMT 명단 제외… SK하이닉스 주...'가 호재로 붙었다")
+    void cutTitlesComeWithTheBody() {
+        String cut = "미 국방부, 중국 CXMT '군사기업' 명단서 제외… 마이크론·SK하이닉스 주...";
+        List<NewsItem> news = List.of(
+                NewsItem.builder().title(cut).description("경쟁 심화 우려에  마이크론과\nSK하이닉스 주가가 내렸다. " + "가".repeat(300)).build(),
+                NewsItem.builder().title("SK하이닉스, HBM 공급계약 체결").description("제목이 온전하면 본문은 주지 않는다").build(),
+                NewsItem.builder().title("SK하이닉스 새 공장…").build());
+
+        String single = StockCatalystService.buildPrompt("SK하이닉스", news);
+        String batch = StockCatalystService.buildBatchPrompt(Map.of("000660", new StockCatalystService.StockNews("SK하이닉스", news)));
+
+        for (String prompt : List.of(single, batch)) {
+            assertThat(prompt).contains(cut + "\n").contains("본문: 경쟁 심화 우려에 마이크론과 SK하이닉스 주가가 내렸다. 가")
+                    .doesNotContain("제목이 온전하면").contains("경쟁사에 좋은 소식");
+            assertThat(prompt.lines().filter(l -> l.strip().startsWith("본문: ")).toList())
+                    .as("잘린 제목이고 본문이 있는 것만 · 너무 길지 않게").hasSize(1).allMatch(l -> l.strip().length() <= 130);
+        }
+    }
+
     // ================================================================
     // 텔레그램 재료 알림 — 호재→시그널 / 악재→리스크 / 중립→무알림
     // ================================================================
@@ -505,6 +525,11 @@ class StockCatalystServiceTest {
 
         assertThat(StockCatalystService.resolveNewsLink("소송 피소", news)).isEqualTo("http://n/2");
         assertThat(StockCatalystService.resolveNewsLink("매칭 안 됨", news)).isEqualTo("http://n/1");
+        // 모델이 옮겨 적으며 번호를 붙이거나 따옴표·말줄임표를 바꿔도 그 기사의 링크다(2026-12-30)
+        List<NewsItem> cut = List.of(NewsItem.builder().title("SK하이닉스, 새 공장 착공").link("http://n/1").build(),
+                NewsItem.builder().title("미 국방부, 중국 CXMT '군사기업' 명단서 제외… 마이크론·SK하이닉스 주...").link("http://n/2").build());
+        assertThat(StockCatalystService.resolveNewsLink("2. 미 국방부, 중국 CXMT ‘군사기업’ 명단서 제외… 마이크론·SK하이닉스 주", cut)).isEqualTo("http://n/2");
+        assertThat(StockCatalystService.resolveNewsLink("SK하이닉스", cut)).as("너무 짧으면 짐작하지 않는다").isEqualTo("http://n/1");
         assertThat(StockCatalystService.resolveNewsLink(null, news)).isEqualTo("http://n/1");
         assertThat(StockCatalystService.resolveNewsLink("소송", List.of())).isNull();
         assertThat(StockCatalystService.resolveNewsLink("소송", null)).isNull();

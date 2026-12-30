@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -236,7 +237,7 @@ public class StockCatalystService {
     }
 
     /**
-     * 대표 뉴스 링크 — 분류 근거 headline 과 제목이 일치하는 뉴스의 링크, 없으면 첫 뉴스 링크,
+     * 대표 뉴스 링크 — 분류 근거 headline 과 제목이 일치하는 뉴스의 링크(모델이 옮겨 적으며 바꾼 따옴표·말줄임표는 무시), 없으면 첫 뉴스 링크,
      * 그것도 없으면 null(알림에서 링크 줄 생략, §4c). 순수 함수(테스트 대상).
      */
     static String resolveNewsLink(String headline, List<NewsItem> news) {
@@ -247,9 +248,21 @@ public class StockCatalystService {
                     return firstNonBlank(item.getLink(), item.getOriginalLink());
                 }
             }
+            String said = comparable(headline);
+            for (NewsItem item : news) {
+                String title = item == null ? "" : comparable(item.getTitle());
+                if (Math.min(said.length(), title.length()) >= 12 && (said.startsWith(title) || title.startsWith(said))) {
+                    return firstNonBlank(item.getLink(), item.getOriginalLink());
+                }
+            }
         }
         NewsItem first = news.get(0);
         return first == null ? null : firstNonBlank(first.getLink(), first.getOriginalLink());
+    }
+
+    /** 같은 제목인지 견줄 때만 쓰는 꼴 — 앞 번호와 글자·숫자가 아닌 것을 뺀다. */
+    private static String comparable(String title) {
+        return title == null ? "" : title.replaceFirst("^\\s*\\d+\\.\\s+", "").replaceAll("[^\\p{L}\\p{N}]", "").toLowerCase(Locale.ROOT);
     }
 
     private static String firstNonBlank(String a, String b) {
@@ -310,6 +323,13 @@ public class StockCatalystService {
             + "그런 제목뿐이면 NONE. direction 은 주가 등락이 아니라 재료의 내용으로 정하라. "
             + "기부·봉사·후원·수상처럼 회사를 알리는 소식도 재료가 아니다.\n";
 
+    /** 단건·배치 프롬프트 공통(2026-12-30) — 잘린 제목과 다른 회사 이야기. 그날 아침 "미 국방부, 중국 CXMT '군사기업' 명단서 제외… 마이크론·SK하이닉스
+     * 주..." 가 SK하이닉스의 '규제 완화 호재'로 붙었다: 경쟁사에 좋은 소식이고, 네이버가 제목을 '주'에서 잘라 모델은 나머지를 볼 수 없었다. */
+    private static final String READING_RULE =
+            "제목 끝이 '...' 로 잘린 기사는 그 아래 '본문:' 을 함께 읽고 판단하라. headline 에는 번호와 본문을 빼고 제목만 그대로 적어라. "
+            + "direction 은 그 종목에 이로운지 해로운지다 — 경쟁사에 좋은 소식(경쟁사의 규제 해제·증설·수주)은 호재가 아니다. "
+            + "이로운지 해로운지 뚜렷하지 않으면 NEUTRAL.\n";
+
     /**
      * Gemini 분류 프롬프트 고정 프리픽스(지시/JSON형식/어휘) — 변동부(종목·뉴스) 앞에 둬 프롬프트
      * 프리픽스 캐시 후보로 만든다(토큰 비용↓). ⚠ 무료 티어의 병목은 RPM(요청 수)이라 캐시는 비용만
@@ -327,7 +347,7 @@ public class StockCatalystService {
             + "type 의미: ORDER_WIN=수주/공급계약, EARNINGS=실적/가이던스, MNA=인수합병/지분, "
             + "NEW_BUSINESS=신사업/신제품/기술, REGULATION=규제/정책, LITIGATION=소송/제재, "
             + "GOVERNANCE=지배구조/자사주/배당, OTHER=기타 재료, NONE=재료 없음.\n"
-            + PRICE_MOVE_RULE;
+            + PRICE_MOVE_RULE + READING_RULE;
 
     /** Gemini 분류 프롬프트 — 고정 프리픽스 + 변동부(종목명 + 뉴스 제목 최대 5건). */
     static String buildPrompt(String stockName, List<NewsItem> news) {
@@ -336,9 +356,23 @@ public class StockCatalystService {
         int i = 1;
         for (NewsItem item : news) {
             if (i > MAX_NEWS_FOR_PROMPT) break;
-            sb.append(i++).append(". ").append(item.getTitle()).append('\n');
+            appendNews(sb, "", i++, item);
         }
         return sb.toString();
+    }
+
+    /** 본문 앞부분 길이 — 네이버 요약은 대개 100자 안팎이다. */
+    private static final int BODY_LENGTH = 120;
+
+    /** 기사 한 건 — 제목이 잘렸으면(네이버는 긴 제목을 '...'로 자른다 — 지난 재료 2,129건 중 546건) 본문 앞부분을 다음 줄에 붙인다. */
+    private static void appendNews(StringBuilder sb, String indent, int no, NewsItem item) {
+        String title = item.getTitle();
+        sb.append(indent).append(no).append(". ").append(title).append('\n');
+        String body = item.getDescription();
+        boolean cut = title != null && (title.stripTrailing().endsWith("...") || title.stripTrailing().endsWith("…"));
+        if (cut && body != null && !body.isBlank()) {
+            sb.append(indent).append("   본문: ").append(truncate(body.replaceAll("\\s+", " ").strip(), BODY_LENGTH)).append('\n');
+        }
     }
 
     /** 배치 프롬프트 프리픽스 — N종목을 1콜로. code 키로 JSON 배열 반환 요구(RPM 실질↓, P2-CAT1). */
@@ -351,7 +385,7 @@ public class StockCatalystService {
             + "type 의미: ORDER_WIN=수주/공급계약, EARNINGS=실적/가이던스, MNA=인수합병/지분, "
             + "NEW_BUSINESS=신사업/신제품/기술, REGULATION=규제/정책, LITIGATION=소송/제재, "
             + "GOVERNANCE=지배구조/자사주/배당, OTHER=기타 재료, NONE=재료 없음.\n"
-            + PRICE_MOVE_RULE;
+            + PRICE_MOVE_RULE + READING_RULE;
 
     /** 배치 프롬프트 — 고정 프리픽스 + 종목별(code=…) 뉴스 블록. 순수 함수(테스트 대상). */
     static String buildBatchPrompt(Map<String, StockNews> pending) {
@@ -363,7 +397,7 @@ public class StockCatalystService {
             int n = 1;
             for (NewsItem item : e.getValue().news()) {
                 if (n > MAX_NEWS_FOR_PROMPT) break;
-                sb.append("  ").append(n++).append(". ").append(item.getTitle()).append('\n');
+                appendNews(sb, "  ", n++, item);
             }
         }
         return sb.toString();
