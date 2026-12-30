@@ -28,4 +28,7 @@ public class SimpleMarketStatusResponse {
     private BigDecimal kospiChange;
     private BigDecimal kosdaqIndex;
     private BigDecimal kosdaqChange;
+
+    /** 위 지수 값의 거래일(2026-12-30) — 장 전·휴장일엔 직전 거래일이다. 모르면 null. */
+    private LocalDate indexAsOf;
 }

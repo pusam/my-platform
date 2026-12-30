@@ -326,7 +326,7 @@ export default {
     }
   },
   mounted() {
-    this.username = localStorage.getItem('username') || 'User'
+    this.username = UserManager.displayName('User')
     this.isAdmin = localStorage.getItem('role') === 'ADMIN'
     this.loadNews()
     this.loadFinanceSummary()

@@ -5,7 +5,7 @@
         <span class="header-icon">📡</span>
         시장 HUD
       </h3>
-      <span class="update-time" v-if="lastUpdated && !loading">{{ lastUpdated }} 기준</span>
+      <span class="update-time" v-if="basisLabel && !loading">{{ basisLabel }}</span>
     </div>
 
     <!-- 로딩 상태: 스켈레톤 UI -->
@@ -89,6 +89,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { marketAPI, globalFuturesAPI } from '@/utils/api';
 import { krwFromFuturesQuote } from '@/utils/marketDataLabels';
+import { closeBasisLabel, todayKstIso } from '@/utils/stockFormat';
 import { checkCrash, getMarketStatus } from '@/composables/useMarketStatus';
 import { formatNumber, formatChange, getChangeClass } from '@/utils/marketFormatters';
 
@@ -97,6 +98,13 @@ const exchangeData = ref(null);
 const loading = ref(true);
 const lastUpdated = ref('');
 let refreshInterval = null;
+
+// 지수가 오늘 것이 아니면 받은 시각이 아니라 그 거래일을 말한다(2026-12-30) — 장 전·휴장일에 어제 지수를 '오전 08:10 기준'이라 했다
+const basisLabel = computed(() => {
+  const asOf = marketData.value?.indexAsOf;
+  if (asOf && asOf !== todayKstIso()) return `지수 ${closeBasisLabel(asOf)}`;
+  return lastUpdated.value ? `${lastUpdated.value} 기준` : '';
+});
 
 // 폭락 감지 (공통 컴포저블 사용)
 const isCrash = computed(() => checkCrash(marketData.value));

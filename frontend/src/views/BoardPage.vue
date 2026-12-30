@@ -281,7 +281,7 @@ import { QuillEditor } from '@vueup/vue-quill';
 import '@vueup/vue-quill/dist/vue-quill.snow.css';
 import LoadingSpinner from '../components/LoadingSpinner.vue';
 import BackButton from '../components/BackButton.vue';
-import { TokenManager } from '../utils/auth';
+import { TokenManager, UserManager } from '../utils/auth';
 
 export default {
   name: 'BoardPage',
@@ -320,7 +320,7 @@ export default {
     };
   },
   mounted() {
-    this.currentUsername = localStorage.getItem('username') || '';
+    this.currentUsername = UserManager.getUser()?.username || '';   // 글의 author(아이디)와 견준다 — 이름이 아니다
     this.loadBoards();
   },
   computed: {

@@ -7,6 +7,22 @@ import { UserManager, TokenManager } from './auth';
  * /login 접근을 /user 로 되돌려 "로그아웃해도 반응 없음" 버그가 됐다(UserDashboard/AdminDashboard
  * 의 손수 removeItem 이 jwt_refresh_token 을 안 지우던 문제 — UserManager.logout 로 통일).
  */
+describe('UserManager.displayName — 화면에 보일 이름', () => {
+  beforeEach(() => localStorage.clear());
+
+  it("재현(12/30): 로그인할 때 받은 이름을 보인다 — 예전엔 아무도 적지 않는 'username' 칸을 읽어 늘 'User'였다", () => {
+    UserManager.setUser({ username: 'hong', name: '홍길동', role: 'USER' });
+    expect(UserManager.displayName('User')).toBe('홍길동');
+    UserManager.setUser({ username: 'hong', name: '', role: 'USER' });
+    expect(UserManager.displayName('User')).toBe('hong');
+  });
+
+  it('로그인 정보가 없으면 넘겨준 말', () => {
+    expect(UserManager.displayName('User')).toBe('User');
+    expect(UserManager.displayName()).toBe('');
+  });
+});
+
 describe('UserManager.logout — 세션 완전 종료(가드 canRefresh 차단)', () => {
   beforeEach(() => {
     localStorage.clear();

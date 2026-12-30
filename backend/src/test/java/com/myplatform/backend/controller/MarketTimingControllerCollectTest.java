@@ -41,6 +41,18 @@ class MarketTimingControllerCollectTest {
     }
 
     @Test
+    @DisplayName("홈의 시장 HUD 도 지수가 언제 것인지 안다(2026-12-30) — 예전엔 거래일을 주지 않아 화면이 받은 시각을 붙였다")
+    void simpleStatusCarriesIndexSessionDay() {
+        MarketTimingDto timing = MarketTimingDto.builder()
+                .kospi(MarketTimingDto.MarketStatusDto.builder().indexClose(new java.math.BigDecimal("5238.44"))
+                        .indexAsOf(java.time.LocalDate.of(2026, 12, 29)).build())
+                .build();
+        org.mockito.Mockito.when(service.getCurrentMarketTiming()).thenReturn(timing);
+
+        assertThat(controller.getSimpleStatus().getBody().getData().getIndexAsOf()).isEqualTo(java.time.LocalDate.of(2026, 12, 29));
+    }
+
+    @Test
     @DisplayName("예상 못 한 오류는 종전대로 500 — 거절과 장애를 섞지 않는다")
     void unexpectedErrorStays500() {
         doThrow(new RuntimeException("DB down")).when(service).collectMarketData();

@@ -222,7 +222,8 @@ public class MarketTimingController {
             // KOSPI/KOSDAQ 지수 정보 추가
             if (timing.getKospi() != null) {
                 builder.kospiIndex(timing.getKospi().getIndexClose())
-                        .kospiChange(timing.getKospi().getIndexChangeRate());
+                        .kospiChange(timing.getKospi().getIndexChangeRate())
+                        .indexAsOf(timing.getKospi().getIndexAsOf());
             }
             if (timing.getKosdaq() != null) {
                 builder.kosdaqIndex(timing.getKosdaq().getIndexClose())

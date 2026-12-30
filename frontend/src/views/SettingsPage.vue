@@ -671,7 +671,7 @@ const updateProfile = async () => {
     if (response.data.success) {
       profile.value = response.data.data
       profileMessage.value = '프로필이 저장되었습니다.'
-      localStorage.setItem('username', profileForm.name)
+      UserManager.setUser({ ...UserManager.getUser(), name: profileForm.name })
     } else {
       profileError.value = response.data.message
     }

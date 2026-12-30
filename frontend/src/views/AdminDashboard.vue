@@ -461,7 +461,7 @@ export default {
     }
   },
   mounted() {
-    this.username = localStorage.getItem('username') || 'Admin'
+    this.username = UserManager.displayName('Admin')
     this.loadStats()
     this.loadServerStatus()
     this.checkTelegramStatus()

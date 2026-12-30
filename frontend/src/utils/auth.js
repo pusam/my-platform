@@ -117,6 +117,13 @@ export const UserManager = {
     }
   },
 
+  // 화면에 보일 이름 — 로그인할 때 받은 이름, 없으면 아이디(2026-12-30). 예전 화면들은 설정에서 프로필을 고쳤을 때만 적히는
+  // 'username' 칸을 읽어 로그인한 사람에게 늘 'User'라 했다.
+  displayName(fallback = '') {
+    const user = this.getUser();
+    return (user && (user.name || user.username)) || fallback;
+  },
+
   // 역할 정보 가져오기
   getRole() {
     return safeGetItem('role');
