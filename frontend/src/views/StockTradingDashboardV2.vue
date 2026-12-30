@@ -1101,6 +1101,11 @@ export default {
     },
     /** 오늘 장이 안 열리는 날인가(주말·휴장일) — 국면은 저녁과 같은 post 지만 '오늘 결산·장 마감'이라 하지 않는다(2026-12-30). */
     closedDay() { return isClosedDay(this) },
+    /** 평소(08:00 거래 시작)보다 늦게 여는 날의 개장 시각 'HH:mm'(새해 첫 거래일·수능일) — 평소이거나 모르면 null(2026-12-30). */
+    lateOpenAt() {
+      const mins = tradingStartOn(this.closedTodayInfo, kstDateOf(this.phaseNow))
+      return mins != null && mins > 480 ? this.closedTodayInfo.startsAt.slice(0, 5) : null
+    },
     currentPhaseKey() {
       // phaseNow(1분 틱)에 반응해야 한다 — new Date() 만 읽으면 반응형 의존성이 없어
       // 마운트 시 1회 계산 후 영구 캐시돼 08:00/20:00 경계를 넘어도 배너/신호가 안 바뀐다.
@@ -1131,7 +1136,7 @@ export default {
       // '60초 자동 갱신'은 실제로 60초마다 다시 읽는 화면(갱신 막대가 뜨는 화면)에서만 — 💎저평가 목록·백테스트는 다시 읽지 않는다(2026-10-19)
       const duringHint = this.showFreshness ? '실시간 추적 중 · 60초 자동 갱신' : '이 화면은 자동으로 다시 읽지 않습니다'
       const banners = {
-        pre:    { icon: '🌅', label: '장 준비',    hint: '개장 전 — 추천·관심종목 점검', cls: 'phase-pre' },
+        pre:    { icon: '🌅', label: '장 준비',    hint: `${this.lateOpenAt ? `오늘은 ${this.lateOpenAt}에 엽니다` : '개장 전'} — 추천·관심종목 점검`, cls: 'phase-pre' },
         during: { icon: '🟢', label: '장 진행 중',  hint: duringHint, cls: 'phase-during' },
         post:   this.closedDay
           ? { icon: '📊', label: '오늘 휴장', hint: '마지막 거래일 결산 · 성과/수급 중심', cls: 'phase-post' }
@@ -1142,7 +1147,7 @@ export default {
     marketPhase() {
       const phases = {
         // empty = 다 읽고도 보여 줄 신호가 없을 때의 문구다 — '로딩 중'이라고 쓰면 실패·없음이 다음 국면까지 불러오는 중으로 보인다(2026-12-10)
-        pre: { icon: '🌅', title: '오늘 장 준비', label: '장 전', class: 'phase-pre', empty: '장 전 신호가 아직 없습니다' },
+        pre: { icon: '🌅', title: '오늘 장 준비', label: this.lateOpenAt ? `${this.lateOpenAt} 개장` : '장 전', class: 'phase-pre', empty: '장 전 신호가 아직 없습니다' },
         during: { icon: '📈', title: '실시간 신호', label: '장 진행 중', class: 'phase-during', empty: '오늘 감지된 신호가 없습니다' },
         post: this.closedDay
           ? { icon: '📊', title: '마지막 거래일 결산', label: '오늘 휴장', class: 'phase-post', empty: '마지막 거래일의 신호가 없습니다' }
