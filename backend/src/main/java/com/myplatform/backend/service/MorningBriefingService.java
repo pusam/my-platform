@@ -13,12 +13,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 모닝 브리핑 서비스
@@ -115,10 +118,28 @@ public class MorningBriefingService {
         warmCatalysts();
     }
 
+    /**
+     * '이번 주 실적 발표' 줄을 기다리는 한도(2026-12-30) — 저평가 목록을 새로 만들며 종목마다 DART 에 위험 공시를 하나씩 묻는다. DART 가 응답하지
+     * 않는 아침엔 7분까지 걸려 브리핑 전체가 늦는다. 넘으면 그 줄 없이 보낸다(평소 6~15초).
+     */
+    private Duration expectedResultsWait = Duration.ofSeconds(60);
+
     private void appendExpectedResults(StringBuilder sb) {
         if (listResults == null) return;
+        CompletableFuture<String> line = new CompletableFuture<>();
+        Thread asking = new Thread(ScheduledJobRun.carry(() -> {
+            try {
+                line.complete(listResults.expectedResults());
+            } catch (Throwable e) {
+                line.completeExceptionally(e);
+            }
+        }), "briefing-results");
+        asking.setDaemon(true);
+        asking.start();
         try {
-            sb.append(listResults.expectedResults());
+            sb.append(line.get(expectedResultsWait.toMillis(), TimeUnit.MILLISECONDS));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (Exception e) {
             log.warn("[모닝브리핑] 실적 일정 조회 실패 — 그 줄 없이 보낸다: {}", e.toString());
             ScheduledJobRun.markFailed("모닝 브리핑 — 실적 발표 예정", e);
