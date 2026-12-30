@@ -401,6 +401,35 @@ public class RecommendationService {
         }
     }
 
+    /**
+     * 받아 둔 시세가 없는 후보에 마지막 확정 봉의 종가·등락률·날짜를 한 벌로 싣는다(2026-12-30). 표시 전용.
+     *
+     * <p>장이 끝난 저녁·주말·연휴엔 시세 캐시(15분)가 비어 '오늘' 카드에 가격이 없었고, 재시작 뒤 DB 에서 되살린 목록은 등락률까지
+     * 없었다 — 나흘 쉬는 동안 후보 이름과 점수만 보인다. 셋을 같은 봉에서 가져온다: 계산할 때의 등락률(전날 봉)에 그 뒤에 저장된
+     * 봉의 종가를 붙이면 서로 다른 날의 값이 한 줄에 선다. 현재가가 아니므로 {@code currentPrice} 에 넣지 않는다.
+     * 봉이 없거나 조회가 실패하면 그대로 둔다(가격 없음). 점수·순서·시그널 기록은 이 값을 읽지 않는다.
+     */
+    private void attachLastClose(List<RecommendationDto> items) {
+        List<String> codes = items.stream().filter(d -> d.getCurrentPrice() == null).map(RecommendationDto::getStockCode).toList();
+        if (codes.isEmpty()) return;
+        try {
+            Map<String, StockPriceHistory> latest = new HashMap<>();
+            for (StockPriceHistory b : priceHistoryRepository.findByStockCodesSince(codes, java.time.LocalDate.now().minusDays(14))) {
+                if (b == null || b.getTradeDate() == null || b.getClosePrice() == null || b.getClosePrice().signum() <= 0) continue;
+                latest.merge(b.getStockCode(), b, (a, c) -> c.getTradeDate().isAfter(a.getTradeDate()) ? c : a);
+            }
+            for (RecommendationDto dto : items) {
+                StockPriceHistory b = dto.getCurrentPrice() == null ? latest.get(dto.getStockCode()) : null;
+                if (b == null) continue;
+                dto.setClosePrice(b.getClosePrice());
+                dto.setChangeRate(b.getChangeRate());
+                dto.setChangeRateBasisDate(b.getTradeDate());
+            }
+        } catch (Exception e) {
+            log.warn("[종합추천] 후보의 마지막 종가 조회 실패 — 가격 없이 보인다: {}", e.getMessage());
+        }
+    }
+
     /** 받은 시세를 후보에 얹는다 — 시세가 없는 후보는 그대로 둔다(모르는 값을 채우지 않는다). */
     private static void applyQuotes(List<RecommendationDto> items,
                                     Map<String, com.myplatform.backend.dto.StockPriceDto> prices) {
@@ -447,6 +476,7 @@ public class RecommendationService {
         items = activeRecommendations(items);
         // 실시간 시세로 changeRate/currentPrice 갱신
         refreshPrices(items);
+        attachLastClose(items);
 
         Map<String, Integer> deltaMap = new HashMap<>();
         try {
@@ -3607,6 +3637,8 @@ public class RecommendationService {
         private BigDecimal changeRate;
         private java.time.LocalDate changeRateBasisDate;
         private BigDecimal currentPrice;
+        // 받아 둔 시세가 없을 때 마지막 확정 봉의 종가 — 날짜는 changeRateBasisDate(등락률과 같은 봉)(2026-12-30). 현재가가 아니다. 표시 전용.
+        private BigDecimal closePrice;
         // 20거래일 평균 거래대금(억 원, 소수 둘째 자리) — 종합추천(2026-11-11, DB 스냅샷 복원 목록은 null)과 저평가(2026-12-28). 모르면 null.
         private BigDecimal avgTradedValueEok;
         // 저평가 TOP 10 전용 — 4 항목 점수 분해 (UI 막대 그래프용). 종합 추천은 모두 null.

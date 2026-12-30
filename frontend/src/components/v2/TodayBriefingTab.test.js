@@ -681,6 +681,31 @@ describe('TodayBriefingTab — 후보 등락률 기준일', () => {
     expect(w.find('.cc-basis').text()).toBe('10/16 종가')
   })
 
+  it('재현(12/30): 저녁·주말·연휴엔 시세가 없어 카드에 가격이 없었다 — 마지막 종가를 그 날짜와 함께', async () => {
+    stubAll()
+    recommendationAPI.getTop5.mockResolvedValue({ data: { success: true, dataTime: '12/30 20:05 기준', realtime: false, data: [
+      { stockCode: '196170', stockName: '알테오젠', totalScore: 74, tags: [], closePrice: 412000, changeRate: 8.45, changeRateBasisDate: '2026-12-29' },
+      { stockCode: '079370', stockName: '제우스', totalScore: 68, tags: [], closePrice: 14150, changeRate: null, changeRateBasisDate: '2026-12-29' }
+    ] } })
+    const w = await mountTab()
+    const cells = w.findAll('.cc-price')
+    expect(cells[0].text()).toContain('412,000원')
+    expect(cells[0].find('.cc-basis').text()).toBe('12/29 종가')
+    expect(cells[1].text()).toContain('14,150원')        // 등락률을 몰라도 가격이 언제 것인지는 말한다
+    expect(cells[1].find('.cc-basis').text()).toBe('12/29 종가')
+  })
+
+  it('실시간 시세가 있으면 종가가 아니라 그 값', async () => {
+    stubAll()
+    recommendationAPI.getTop5.mockResolvedValue({ data: { success: true, dataTime: '10:30 기준', realtime: true, data: [
+      { stockCode: '196170', stockName: '알테오젠', totalScore: 74, tags: [], currentPrice: 415500, closePrice: 412000, changeRate: 0.85 }
+    ] } })
+    const w = await mountTab()
+    expect(w.find('.cc-price').text()).toContain('415,500원')
+    expect(w.find('.cc-price').text()).not.toContain('412,000')
+    expect(w.find('.cc-basis').exists()).toBe(false)
+  })
+
   it('실시간 시세면(기준일 없음) 날짜를 붙이지 않는다', async () => {
     stubAll()
     const w = await mountTab()

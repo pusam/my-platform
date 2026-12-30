@@ -106,12 +106,13 @@
               </div>
             </div>
             <div class="cc-price">
-              <span v-if="c.currentPrice" class="cc-price-num">{{ Number(c.currentPrice).toLocaleString('ko-KR') }}원</span>
+              <!-- 받아 둔 시세가 없으면(저녁·주말·연휴) 마지막 확정 봉의 종가 — 아래 날짜 줄이 언제 값인지 말한다(2026-12-30) -->
+              <span v-if="c.currentPrice || c.closePrice" class="cc-price-num">{{ Number(c.currentPrice || c.closePrice).toLocaleString('ko-KR') }}원</span>
               <span v-if="c.changeRate != null" class="cc-change" :class="changeClass(c.changeRate)">
                 {{ signedPercentOrDash(c.changeRate) }}
               </span>
               <!-- 마지막 확정 봉 기준이면 그 날짜(실시간 시세가 없을 때) — 다른 날 등락률을 '오늘'처럼 보이지 않게(2026-10-19) -->
-              <span v-if="c.changeRate != null && c.changeRateBasisDate" class="cc-basis">{{ closeBasisLabel(c.changeRateBasisDate) }}</span>
+              <span v-if="c.changeRateBasisDate && (c.changeRate != null || (!c.currentPrice && c.closePrice))" class="cc-basis">{{ closeBasisLabel(c.changeRateBasisDate) }}</span>
               <span v-if="tradedValueLabel(c)" class="cc-liq">{{ tradedValueLabel(c) }}</span>
             </div>
           </div>
