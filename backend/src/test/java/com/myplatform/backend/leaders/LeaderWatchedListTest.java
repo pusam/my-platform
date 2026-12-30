@@ -34,7 +34,7 @@ class LeaderWatchedListTest {
     void fourListsInOrder() throws Exception {
         when(recommendation.getValueTop10()).thenReturn(new Top5Response(List.of(
                 RecommendationDto.builder().stockCode("192440").stockName("슈피겐코리아").valuePer(new BigDecimal("4.68"))
-                        .valuePbr(new BigDecimal("0.418")).valueMarketCapEok(new BigDecimal("1457.3")).build(),
+                        .valuePbr(new BigDecimal("0.418")).valueMarketCapEok(new BigDecimal("1457.3")).return20d(new BigDecimal("-3.2")).build(),
                 RecommendationDto.builder().stockCode("007700").stockName("F&F홀딩스").valueMarketCapEok(new BigDecimal("12345")).build()),
                 "08:30 기준", false, Map.of()));
         when(leaders.getLeaders(20)).thenReturn(new LeaderList(LocalDate.of(2026, 12, 28), true, false, 282, BigDecimal.TEN, 20,
@@ -57,7 +57,7 @@ class LeaderWatchedListTest {
                     "✨ 마법의 공식 상위 5", "🔄 턴어라운드 상위 2");
             assertThat(lists).extracting(WatchedList::checksTrading).containsExactly(true, false, true, true);
             assertThat(lists.get(0).stocks()).extracting(WatchedList.Stock::detail)
-                    .containsExactly("1위 · PER 4.7배 · PBR 0.42배 · 시가총액 1,457억", "2위 · 시가총액 1.2조");
+                    .containsExactly("1위 · PER 4.7배 · PBR 0.42배 · 시가총액 1,457억 · 20거래일 -3.2%", "2위 · 시가총액 1.2조");
             assertThat(lists.get(1).stocks()).extracting(WatchedList.Stock::detail)
                     .containsExactly("1위 · 하루 거래 8.1조 · 20거래일 +3.0%", "19위 · 하루 거래 2,346억 · 20거래일 +5.3%", "20위 · 하루 거래 2,301억 · 20거래일 -7.0%", "21위");
             assertThat(lists.get(2).stocks()).extracting(WatchedList.Stock::detail).containsExactly("1위 · PER 3.4배 · ROE 28.1% · 영업이익률 17.2%");

@@ -468,6 +468,13 @@ export function signedPctLabel(pct) {
   return (n > 0 ? '+' : '') + fixed + '%'
 }
 
+/** 저평가 카드의 20·60거래일 등락(2026-12-30) — 아는 것만. 주도주 목록과 같은 이름·같은 자릿수. */
+export function valueMoves(item) {
+  return [['20거래일', item?.return20d], ['60거래일', item?.return60d]]
+    .filter(([, v]) => v != null && v !== '' && Number.isFinite(Number(v)))
+    .map(([label, v]) => ({ label, text: signedPctLabel(v), sign: signClass(v) }))
+}
+
 /** 오른 값·내린 값의 색 클래스 — 모르거나 0 이면 ''(색을 입히지 않는다). */
 export function signClass(v) {
   if (v == null || v === '') return ''

@@ -292,6 +292,11 @@ public interface StockFinancialDataRepository extends JpaRepository<StockFinanci
             + "AND f.reportDate <= CURRENT_DATE ORDER BY f.stockCode ASC, f.reportDate DESC")
     List<StockFinancialData> findDailyRowsOf(@Param("codes") java.util.Collection<String> codes, @Param("since") LocalDate since);
 
+    /** 주어진 종목들의 KIS 일별 행 가운데 <b>그 날짜들</b>의 것만(2026-12-30, 저평가 목록의 20·60거래일 등락). 순서는 정하지 않는다. */
+    @Query("SELECT f FROM StockFinancialData f WHERE f.stockCode IN :codes AND f.marketCap IS NOT NULL AND f.reportDate IN :dates "
+            + "AND f.reportDate <= CURRENT_DATE")
+    List<StockFinancialData> findDailyRowsOn(@Param("codes") java.util.Collection<String> codes, @Param("dates") java.util.Collection<LocalDate> dates);
+
     /** 그날의 KIS 일별 행 전부(시가총액이 있는 행) — 지난 목록의 성적을 잴 때 그날 자료로 순위를 다시 매긴다(2026-12-28). */
     @Query("SELECT f FROM StockFinancialData f WHERE f.reportDate = :day AND f.marketCap IS NOT NULL")
     List<StockFinancialData> findDailyRowsOn(@Param("day") LocalDate day);

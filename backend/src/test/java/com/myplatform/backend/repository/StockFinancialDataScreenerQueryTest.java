@@ -164,6 +164,27 @@ class StockFinancialDataScreenerQueryTest {
     }
 
     @Test
+    @DisplayName("날짜를 골라 읽는 일별 행(저평가 목록의 20·60거래일 등락) — 물은 종목·물은 날짜만, 네이버 행(시총 없음)과 미래 행은 빼고")
+    void dailyRowsOnGivenDates() {
+        LocalDate then = TODAY.minusDays(30);
+        for (String code : List.of("F00006", "F00007")) {
+            for (LocalDate day : List.of(then, then.plusDays(1), TODAY)) {
+                repo.saveAndFlush(StockFinancialData.builder().stockCode(code).stockName(code).market("KOSPI").reportDate(day)
+                        .marketCap(new BigDecimal("1000")).currentPrice(new BigDecimal("5000")).build());
+            }
+        }
+        repo.saveAndFlush(StockFinancialData.builder().stockCode("F00008").stockName("네이버").market("KOSPI").reportDate(then)
+                .currentPrice(new BigDecimal("5000")).build());
+        repo.saveAndFlush(StockFinancialData.builder().stockCode("F00006").stockName("미래").market("KOSPI").reportDate(ESTIMATE_DATE)
+                .marketCap(new BigDecimal("1000")).currentPrice(new BigDecimal("5000")).build());
+
+        List<StockFinancialData> rows = repo.findDailyRowsOn(List.of("F00006", "F00008"), List.of(then, ESTIMATE_DATE));
+
+        assertThat(rows).extracting(StockFinancialData::getStockCode).containsExactly("F00006");
+        assertThat(rows.get(0).getReportDate()).isEqualTo(then);
+    }
+
+    @Test
     @DisplayName("PEG — 오늘 행에 PEG 가 있으면 미래 행(PEG 없음) 때문에 빠지지 않는다")
     void lowPegKeepsStockWithFutureEstimateRow() {
         kisRow("D00004", "8.0", "12.0", "6.0", "0.8", "20.0", "20.0");

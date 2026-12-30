@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { elapsedText, toMonthDay, tradeDataLabel, commodityFromResponse, krwFromFuturesQuote, storedPriceLabel, stockNameOnce, signedPercentOrDash, marketTotalOf, impactLabel, impactTone, marketConditionText, topNetSum, latestTradeDay, quoteNumberText } from './marketDataLabels'
+import { elapsedText, valueMoves, signClass, toMonthDay, tradeDataLabel, commodityFromResponse, krwFromFuturesQuote, storedPriceLabel, stockNameOnce, signedPercentOrDash, marketTotalOf, impactLabel, impactTone, marketConditionText, topNetSum, latestTradeDay, quoteNumberText } from './marketDataLabels'
 
 describe('marketTotalOf — 섹터 총 거래대금은 종목을 한 번만 센다', () => {
   it('재현: 섹터 합계를 더하면 겹치는 종목이 두 번 — 백엔드 marketTotalTradingValue 를 쓴다', () => {
@@ -386,5 +386,14 @@ describe('elapsedText — 지난 시간을 읽을 수 있는 단위로(2026-12-3
 
   it('모르면 빈 문자열', () => {
     expect([null, undefined, NaN, -5, 'abc'].map(elapsedText)).toEqual(['', '', '', '', ''])
+  })
+})
+
+describe('valueMoves — 저평가 카드의 최근 등락(2026-12-30)', () => {
+  it('재현: 한 달 새 57% 오른 종목과 제자리인 종목이 같은 모양이었다 — 아는 것만 줄로 만든다', () => {
+    expect(valueMoves({ return20d: 56.7, return60d: -3 })).toEqual([
+      { label: '20거래일', text: '+56.7%', sign: signClass(1) }, { label: '60거래일', text: '-3.0%', sign: signClass(-1) }])
+    expect(valueMoves({ return20d: 0, return60d: null })).toEqual([{ label: '20거래일', text: '0.0%', sign: '' }])
+    expect([valueMoves({}), valueMoves(null), valueMoves({ return20d: '', return60d: 'x' })]).toEqual([[], [], []])
   })
 })

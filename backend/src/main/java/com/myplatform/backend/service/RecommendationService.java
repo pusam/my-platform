@@ -72,6 +72,7 @@ public class RecommendationService {
     private final LiquidityFloorService liquidityFloorService;
     // 저평가 목록 종목의 하루 평균 거래대금(2026-12-28) — 카드 표시와 '거래되는 종목만' 보기 전용. 점수·종합추천은 읽지 않는다.
     private final ValueTradedValueService valueTradedValueService;
+    private final StoredPriceMoveService storedPriceMoveService;
     // 시그널 적중률 추적 — phase 12 통합. ObjectProvider 로 안전 주입 (순환/누락 방어).
     private final org.springframework.beans.factory.ObjectProvider<SignalOutcomeService> signalOutcomeProvider;
     // 크론 dead-man switch — 08:00 발굴 리셋 성공 심박 기록(best-effort). null-safe(단위테스트 미주입 보존).
@@ -1304,6 +1305,7 @@ public class RecommendationService {
         if (valueTradedValueService == null) return response;
         for (RecommendationDto d : response.getItems()) d.setAvgTradedValueEok(valueTradedValueService.avgEok(d.getStockCode()));
         attachStoredPrices(response.getItems());
+        attachMoves(response.getItems());
         response.applyLiquidity(liquidityFloorService == null ? null : liquidityFloorService.floorOrNull(), null);
         response.applyTradedCoverage(valueTradedValueService.coverage(minCapEok));
         return response;
@@ -1345,7 +1347,24 @@ public class RecommendationService {
     static String storedPriceBasis(java.time.LocalDate day, LocalDateTime writtenAt, java.time.LocalTime marketClose) {
         String date = day.getMonthValue() + "/" + day.getDayOfMonth();
         if (writtenAt == null) return date;
-        return date + (writtenAt.isBefore(day.atTime(marketClose).minusMinutes(10)) ? " 아침" : " 오후");
+        return date + (isMorningPrice(day, writtenAt, marketClose) ? " 아침" : " 오후");
+    }
+
+    /** 그날 장 마감 전에 적힌 주가인가 — 그러면 전 거래일 종가다. 적힌 시각을 모르면 아니라고 본다. */
+    static boolean isMorningPrice(java.time.LocalDate day, LocalDateTime writtenAt, java.time.LocalTime marketClose) {
+        return writtenAt != null && writtenAt.isBefore(day.atTime(marketClose).minusMinutes(10));
+    }
+
+    /** 20·60거래일 등락(2026-12-30) — 싸다는 말만으로는 이미 크게 오른 종목과 제자리인 종목이 구분되지 않는다. 모르면 싣지 않는다. 표시 전용. */
+    private void attachMoves(List<RecommendationDto> items) {
+        if (storedPriceMoveService == null) return;
+        Map<String, StoredPriceMoveService.Move> moves =
+                storedPriceMoveService.movesOf(items.stream().map(RecommendationDto::getStockCode).toList());
+        for (RecommendationDto d : items) {
+            StoredPriceMoveService.Move m = moves.get(d.getStockCode());
+            d.setReturn20d(m == null ? null : m.return20d());
+            d.setReturn60d(m == null ? null : m.return60d());
+        }
     }
 
     private Top5Response buildValueResponse(List<RecommendationDto> items, String dataTime, boolean realtime) {
@@ -3672,6 +3691,9 @@ public class RecommendationService {
         // 저평가 TOP 10 전용 — 받아 둔 시세가 없을 때 재무 수집 때의 주가와 그 시점('12/30 아침')(2026-12-30). 현재가가 아니다. 표시 전용.
         private BigDecimal valuePrice;
         private String valuePriceBasis;
+        // 저평가 TOP 10 전용 — 저장된 주가로 본 20·60거래일 등락(%, 소수 첫째 자리)(2026-12-30). 모르거나 주식 수가 바뀌었으면 null. 표시 전용.
+        private BigDecimal return20d;
+        private BigDecimal return60d;
         // 저평가 TOP 10 전용 — 시가총액(억 원, 보통주). 모르면 null(2026-11-19). 작은 회사인지 큰 회사인지 카드에서 보이게. 표시 전용.
         private BigDecimal valueMarketCapEok;
         // 성장주 TOP 10 전용 — 3 항목 점수 분해 (UI 막대 그래프용). 그 외 트랙은 null.

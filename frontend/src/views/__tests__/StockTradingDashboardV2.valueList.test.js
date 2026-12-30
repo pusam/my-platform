@@ -71,6 +71,12 @@ describe('발굴 탭 💎저평가 목록', () => {
     expect(ctx.valueTop10).toHaveLength(1)
   })
 
+  it('재현(12/30): 이미 크게 오른 종목도 제자리인 종목과 같은 모양이었다 — 가격 아래에 20·60거래일 등락', () => {
+    const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8').replace(/\r\n/g, '\n')
+    const card = src.slice(src.indexOf('id="briefing-section-value"'), src.indexOf('조회 실패를 \'수집 중\'으로 보이지 않는다'))
+    expect(card).toMatch(/rec-price-area[\s\S]*v-for="m in valueMoves\(rec\)"[\s\S]*m\.label[\s\S]*:class="m\.sign"[\s\S]*m\.text/)
+  })
+
   it('재현(12/30): 받아 둔 시세가 없는 종목은 카드에 가격이 없었다 — 저장된 주가를 언제 것인지와 함께 보인다', () => {
     const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8').replace(/\r\n/g, '\n')
     const card = src.slice(src.indexOf('id="briefing-section-value"'), src.indexOf('조회 실패를 \'수집 중\'으로 보이지 않는다'))

@@ -253,6 +253,9 @@
                     <span class="rec-current-price">{{ Number(rec.valuePrice).toLocaleString('ko-KR') }}원</span>
                     <span class="rec-price-basis">{{ rec.valuePriceBasis }}</span>
                   </template>
+                  <!-- 20·60거래일 등락(2026-12-30) — 싼 목록에서도 이미 크게 오른 종목은 그렇게 보이게 -->
+                  <span v-for="m in valueMoves(rec)" :key="m.label" class="rec-price-basis rec-move">{{ m.label }}
+                    <b class="rec-net" :class="m.sign">{{ m.text }}</b></span>
                   <span v-if="rec.changeRate != null" class="rec-change"
                         :class="signClass(rec.changeRate)">
                     {{ signedPercentOrDash(rec.changeRate) }}
@@ -693,7 +696,7 @@ import {
 import { botSummarySignal, investorReason, withUnifiedChange, signalCodes } from '../utils/phaseSignals'
 import {
   topNetSum, supplyBasisLabel, supplyTotalNote, consecutiveThroughLabel, VALUE_LIST_BASIS, VALUE_LIST_RULES, valueMultiplesLine,
-  VALUE_SIZE_CHOICES, normalizeValueSize, valueTradedLine, valueNetLine, valueNetNote, valueDividendNote, dividendDeadlineLine, quarterResultNote,
+  VALUE_SIZE_CHOICES, normalizeValueSize, valueTradedLine, valueNetLine, valueMoves, valueNetNote, valueDividendNote, dividendDeadlineLine, quarterResultNote,
   isThinTraded, signClass, signedPercentOrDash
 } from '../utils/marketDataLabels'
 
@@ -1236,6 +1239,7 @@ export default {
     dividendDeadlineLine,
     valueTradedLine,
     valueNetLine,
+    valueMoves,
     cardTags,
     isWarnTag,
     // ---- 차트 신호 universe 로드: watchlist 우선, 비었으면 거래량 상위 fallback ----

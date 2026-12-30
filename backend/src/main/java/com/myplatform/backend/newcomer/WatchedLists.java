@@ -31,7 +31,7 @@ class WatchedLists {
             return ranked(list.getItems(), RecommendationService.RecommendationDto::getStockCode,
                     RecommendationService.RecommendationDto::getStockName,
                     d -> parts(number("PER", d.getValuePer(), 1, "배"), number("PBR", d.getValuePbr(), 2, "배"),
-                            capText(d.getValueMarketCapEok())));
+                            capText(d.getValueMarketCapEok()), moveText(d.getReturn20d())));
         });
     }
 
@@ -96,6 +96,11 @@ class WatchedLists {
     private static String number(String label, BigDecimal value, int digits, String unit) {
         return value == null || value.signum() == 0 ? null
                 : label + " " + value.setScale(digits, RoundingMode.HALF_UP).toPlainString() + unit;
+    }
+
+    /** '20거래일 +56.7%' — 주도주 줄과 같은 말. 싼 목록에 새로 든 까닭이 이익인지 주가 하락인지 가늠할 수 있게(2026-12-30). */
+    static String moveText(BigDecimal pct) {
+        return pct == null ? null : "20거래일 " + (pct.signum() > 0 ? "+" : "") + pct.setScale(1, RoundingMode.HALF_UP).toPlainString() + "%";
     }
 
     /** 시가총액(억 원) — 1조 이상이면 '2.3조', 아니면 '1,457억'. */
