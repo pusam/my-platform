@@ -213,6 +213,9 @@ img, video, canvas, svg {
   min-height: var(--header-min-height);
   position: sticky;
   top: var(--gnb-height);
+  /* 위 자리(top)만큼 내려 붙는데 원래 자리는 화면 여백 바로 아래라, 그 차이만큼 아래 내용의 윗부분을 덮었다
+     (홈의 '유저 대시보드' 탭 윗변이 잘려 보였다, 2026-12-30). 원래 자리도 같이 내린다 — 차이 = top − 화면 여백. */
+  margin-top: calc(var(--gnb-height) - var(--spacing-lg));
   z-index: 100;
 }
 
@@ -745,6 +748,7 @@ tbody tr:hover {
   .common-header {
     flex-wrap: wrap;
     gap: 12px;
+    margin-top: calc(var(--gnb-height) - var(--spacing-sm));
     padding: 12px 16px;
   }
 
@@ -836,6 +840,7 @@ tbody tr:hover {
   }
 
   .common-header {
+    margin-top: calc(var(--gnb-height) - 10px);
     padding: 12px;
   }
 
