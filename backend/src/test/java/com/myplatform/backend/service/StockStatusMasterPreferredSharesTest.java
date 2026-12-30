@@ -139,7 +139,7 @@ class StockStatusMasterPreferredSharesTest {
         StockPriceHistoryRepository history = mock(StockPriceHistoryRepository.class);
         when(history.findCodesWithAllZeroVolumeSince(any(), anyLong())).thenReturn(List.of());
         service = new StockStatusService(restTemplate, mock(TelegramNotificationService.class),
-                mock(SectorStockConfig.class), history, mock(StockPriceRepository.class));
+                mock(SectorStockConfig.class), history, mock(StockPriceRepository.class), mock(StockMasterService.class));
     }
 
     /** 코스피 {@code companies} 개 회사 — 앞 칸 회사마다 우선주 1종을 붙인다. 코스닥은 일반 종목만. */

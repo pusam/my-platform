@@ -42,18 +42,19 @@ public interface StockMasterRepository extends JpaRepository<StockMaster, String
      *   1) 종목코드 prefix 매치 (정확)
      *   2) 종목명 prefix 매치 (정확)
      *   3) 종목명 부분 매치 (퍼지)
-     * 활성 종목만, 종목명 길이 짧은 순 (관련도 우선).
+     * 활성 종목만, 종목명 길이 짧은 순 (관련도 우선). 회사명으로 쳐도 찾는다('현대자동차' → 현대차, '케이티' → KT).
      */
     @Query(value = """
         SELECT * FROM stock_master
         WHERE is_active = 1
           AND (stock_code LIKE CONCAT(:kw, '%')
                OR stock_name LIKE CONCAT(:kw, '%')
-               OR stock_name LIKE CONCAT('%', :kw, '%'))
+               OR stock_name LIKE CONCAT('%', :kw, '%')
+               OR company_name LIKE CONCAT('%', :kw, '%'))
         ORDER BY
           CASE
             WHEN stock_code LIKE CONCAT(:kw, '%') THEN 0
-            WHEN stock_name LIKE CONCAT(:kw, '%') THEN 1
+            WHEN stock_name LIKE CONCAT(:kw, '%') OR company_name LIKE CONCAT(:kw, '%') THEN 1
             ELSE 2
           END,
           CHAR_LENGTH(stock_name) ASC
@@ -63,10 +64,11 @@ public interface StockMasterRepository extends JpaRepository<StockMaster, String
 
     @Modifying
     @Query(value = """
-        INSERT INTO stock_master (stock_code, stock_name, market, sector, listed_date, is_active, source, updated_at)
-        VALUES (:stockCode, :stockName, :market, :sector, :listedDate, 1, :source, NOW())
+        INSERT INTO stock_master (stock_code, stock_name, company_name, market, sector, listed_date, is_active, source, updated_at)
+        VALUES (:stockCode, :stockName, :companyName, :market, :sector, :listedDate, 1, :source, NOW())
         ON DUPLICATE KEY UPDATE
             stock_name  = CASE WHEN source = 'MANUAL' THEN stock_name ELSE VALUES(stock_name) END,
+            company_name = COALESCE(VALUES(company_name), company_name),
             market      = COALESCE(VALUES(market), market),
             sector      = COALESCE(VALUES(sector), sector),
             listed_date = COALESCE(VALUES(listed_date), listed_date),
@@ -76,10 +78,17 @@ public interface StockMasterRepository extends JpaRepository<StockMaster, String
         """, nativeQuery = true)
     void upsert(@Param("stockCode") String stockCode,
                 @Param("stockName") String stockName,
+                @Param("companyName") String companyName,
                 @Param("market") String market,
                 @Param("sector") String sector,
                 @Param("listedDate") java.time.LocalDate listedDate,
                 @Param("source") String source);
+
+    /** 종목명만 고친다 — 손으로 넣은 행(MANUAL)은 그대로 둔다. 고친 행 수를 돌려준다. */
+    @Modifying
+    @Query(value = "UPDATE stock_master SET stock_name = :stockName, updated_at = NOW() "
+            + "WHERE stock_code = :stockCode AND source <> 'MANUAL'", nativeQuery = true)
+    int rename(@Param("stockCode") String stockCode, @Param("stockName") String stockName);
 
     /**
      * KRX 시드가 만든 행만 지운다(2026-10-02 — 예전 코드 정규화 버그가 남긴 유령 행 정리용).

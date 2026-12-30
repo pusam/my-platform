@@ -242,7 +242,7 @@ public class KrxStockMasterSeeder {
             Elements cells = rows.get(r).select("td");
             if (cells.size() <= Math.max(iName, iCode)) continue;
 
-            String name = cells.get(iName).text().trim();
+            String name = cells.get(iName).text().trim();   // 회사명 — 종목명은 거래소 이름이 이긴다(StockMasterService.applyExchangeNames)
             String code = padCode(cells.get(iCode).text().trim());
             if (name.isEmpty() || code.isEmpty()) continue;
 

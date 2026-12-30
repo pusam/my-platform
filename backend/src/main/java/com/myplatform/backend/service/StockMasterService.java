@@ -1,5 +1,6 @@
 package com.myplatform.backend.service;
 
+import com.myplatform.backend.aspect.ScheduledJobRun;
 import com.myplatform.backend.entity.StockMaster;
 import com.myplatform.backend.repository.StockMasterRepository;
 import com.myplatform.backend.util.StockNameResolver;
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -38,6 +40,8 @@ public class StockMasterService {
     private final Map<String, String> nameCache = new ConcurrentHashMap<>();
     // stock_code -> 시장구분
     private final Map<String, String> marketCache = new ConcurrentHashMap<>();
+    /** 거래소 종목명(KIS 종목마스터) — 서버가 뜰 때와 평일 08:30 에 새로 받는다. 비어 있으면 아직 못 받은 것이다. */
+    private volatile Map<String, String> exchangeNames = Map.of();
 
     // KIS 응답 → lazy upsert 결과별 카운터 (메트릭으로 자동 노출).
     private Counter lazyUpsertNew;     // 캐시에 없던 신규 종목
@@ -147,14 +151,48 @@ public class StockMasterService {
         }
     }
 
+    /** 한꺼번에 이보다 많은 이름이 바뀌면 파일 형식이 바뀐 것으로 본다 — 처음 맞춘 날(2026-12-30) 바뀐 이름이 2,676종목 중 45개였다. */
+    static final int MAX_RENAMES = 300;
+
+    /**
+     * 종목명은 거래소 이름이다(2026-12-30) — '현대차'·'KT&G'·'LS ELECTRIC'. 매일 06:20 시드가 KIND 의 회사명('현대자동차'·'케이티앤지')으로
+     * 덮던 동안 같은 종목이 화면·알림마다 두 이름으로 나왔고, 검색창에 '현대차'를 치면 현대차증권만 나왔다. 회사명은 검색용으로 따로
+     * 둔다({@link StockMaster#getCompanyName}). 종목표에 없는 코드(ETF·ELW)는 넣지 않는다.
+     *
+     * @return 고친 종목 수
+     */
+    @Transactional
+    public int applyExchangeNames(Map<String, String> names) {
+        Map<String, String> renames = new HashMap<>();
+        names.forEach((code, name) -> {
+            String now = nameCache.get(code);
+            if (now != null && !now.equals(name)) renames.put(code, name);
+        });
+        if (renames.size() > MAX_RENAMES) {
+            log.warn("[종목명] 거래소 이름 {}개가 한꺼번에 달라 쓰지 않는다(파일 형식 변경 의심) — 예: {}", renames.size(),
+                    renames.entrySet().stream().limit(3).toList());
+            ScheduledJobRun.markFailed("거래소 종목명 — " + renames.size() + "개가 한꺼번에 달라 쓰지 않았다");
+            return 0;
+        }
+        exchangeNames = Map.copyOf(names);
+        List<String> done = new java.util.ArrayList<>();
+        renames.forEach((code, name) -> {
+            if (repository.rename(code, name) == 0) return;   // 손으로 넣은 이름
+            done.add(nameCache.put(code, name) + "→" + name);
+        });
+        if (!done.isEmpty()) log.info("[종목명] 거래소 이름으로 {}개 고침: {}", done.size(), done.stream().limit(10).toList());
+        return done.size();
+    }
+
     /** KRX 시드용 — full row upsert (단건). */
     @Transactional
     public void upsertFromKrx(String stockCode, String stockName, String market,
                               String sector, LocalDate listedDate) {
         if (stockCode == null) return;
-        String name = sanitizeName(stockName);
-        if (name == null) return;
-        repository.upsert(stockCode, name, market, sanitizeName(sector), listedDate, "KRX");
+        String company = sanitizeName(stockName);
+        if (company == null) return;
+        String name = exchangeNames.getOrDefault(stockCode, company);
+        repository.upsert(stockCode, name, company, market, sanitizeName(sector), listedDate, "KRX");
         nameCache.put(stockCode, name);
         if (market != null) marketCache.put(stockCode, market);
     }
@@ -165,10 +203,11 @@ public class StockMasterService {
         int n = 0;
         for (KrxRow r : rows) {
             if (r.stockCode() == null) continue;
-            String name = sanitizeName(r.stockName());
-            if (name == null) continue;
+            String company = sanitizeName(r.stockName());
+            if (company == null) continue;
+            String name = exchangeNames.getOrDefault(r.stockCode(), company);
             try {
-                repository.upsert(r.stockCode(), name, r.market(),
+                repository.upsert(r.stockCode(), name, company, r.market(),
                         sanitizeName(r.sector()), r.listedDate(), "KRX");
                 nameCache.put(r.stockCode(), name);
                 if (r.market() != null) marketCache.put(r.stockCode(), r.market());
@@ -195,7 +234,7 @@ public class StockMasterService {
         return n;
     }
 
-    /** KRX 시드 row carrier. */
+    /** KRX 시드 row carrier — {@code stockName} 은 KIND 의 회사명이다('현대자동차'). */
     public static record KrxRow(String stockCode, String stockName, String market,
                                 String sector, LocalDate listedDate) {}
 

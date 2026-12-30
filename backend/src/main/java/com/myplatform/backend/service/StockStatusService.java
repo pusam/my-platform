@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.math.BigDecimal;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -75,6 +76,7 @@ public class StockStatusService {
     private final com.myplatform.backend.config.SectorStockConfig sectorStockConfig;
     private final com.myplatform.backend.repository.StockPriceHistoryRepository priceHistoryRepository;
     private final com.myplatform.backend.repository.StockPriceRepository stockPriceRepository;
+    private final StockMasterService stockMasterService;
 
     // 정상 거래 가능 종목 코드 셋 (KIS 종목마스터 기준)
     private final Set<String> activeStockCodes = ConcurrentHashMap.newKeySet();
@@ -418,17 +420,18 @@ public class StockStatusService {
         Set<String> newActiveCodes = ConcurrentHashMap.newKeySet();
         Set<String> newMasterHalts = new HashSet<>();
         Map<String, ListedShares> newPreferredShares = new HashMap<>();
+        Map<String, String> newNames = new HashMap<>();
 
         try {
             // KOSPI 종목 수집
-            Set<String> kospiCodes = fetchMarketStockList(MARKET_KOSPI, KOSPI_LAYOUT, newMasterHalts, newPreferredShares);
+            Set<String> kospiCodes = fetchMarketStockList(MARKET_KOSPI, KOSPI_LAYOUT, newMasterHalts, newPreferredShares, newNames);
             log.info("[종목상태] KOSPI 종목 {}건 수집", kospiCodes.size());
 
             // 1초 딜레이 (연속 다운로드 부하 완화)
             Thread.sleep(1000);
 
             // KOSDAQ 종목 수집
-            Set<String> kosdaqCodes = fetchMarketStockList(MARKET_KOSDAQ, KOSDAQ_LAYOUT, newMasterHalts, newPreferredShares);
+            Set<String> kosdaqCodes = fetchMarketStockList(MARKET_KOSDAQ, KOSDAQ_LAYOUT, newMasterHalts, newPreferredShares, newNames);
             log.info("[종목상태] KOSDAQ 종목 {}건 수집", kosdaqCodes.size());
 
             // ⚠ 시장별 게이트(2026-08-21 리뷰 B-5) — 아래 합산 <100 게이트는 "한 시장만 실패"를 원리적으로
@@ -465,6 +468,12 @@ public class StockStatusService {
         applyMasterHalts(newMasterHalts, newActiveCodes.size());
         applyMasterPreferredShares(newPreferredShares);
         refreshVolumeHalts();
+        try {
+            stockMasterService.applyExchangeNames(newNames);
+        } catch (Exception e) {
+            log.warn("[종목상태] 거래소 종목명 적용 실패 — 이전 이름을 그대로 쓴다: {}", e.getMessage());
+            ScheduledJobRun.markFailed("거래소 종목명", e);
+        }
     }
 
     /** 우선주 주식 수 교체 — 회사 수가 이상하면 칸 위치가 바뀐 것으로 보고 이전 값을 유지한다(틀린 분모로 EPS 를 만드는 게 더 나쁘다). */
@@ -561,9 +570,10 @@ public class StockStatusService {
      * @param layout   그 시장 파일의 끝 구역 형식
      * @param haltsOut 거래정지·정리매매 코드를 더할 곳
      * @param preferredOut 우선주가 상장된 회사의 주식 수를 더할 곳
+     * @param namesOut 거래소 종목명을 더할 곳
      */
     private Set<String> fetchMarketStockList(String market, MasterLayout layout, Set<String> haltsOut,
-                                             Map<String, ListedShares> preferredOut) {
+                                             Map<String, ListedShares> preferredOut, Map<String, String> namesOut) {
         String url = String.format(KIS_MASTER_URL, market);
         try {
             HttpHeaders headers = new HttpHeaders();
@@ -588,9 +598,10 @@ public class StockStatusService {
             haltsOut.addAll(readZippedMasterHalts(zip, layout));
             try {
                 preferredOut.putAll(readZippedMasterPreferredShares(zip, layout));
+                namesOut.putAll(readZippedMasterNames(zip, layout));
             } catch (Exception e) {
-                // 주식 수를 못 읽었다고 상장 목록을 버리지 않는다 — 이 메서드의 실패는 동기화 전체를 취소한다
-                log.warn("[종목상태] KIS 마스터 {} 우선주 칸 읽기 실패 — {}", market, e.getMessage());
+                // 주식 수·이름을 못 읽었다고 상장 목록을 버리지 않는다 — 이 메서드의 실패는 동기화 전체를 취소한다
+                log.warn("[종목상태] KIS 마스터 {} 우선주·이름 칸 읽기 실패 — {}", market, e.getMessage());
             }
             return codes;
         } catch (Exception e) {
@@ -623,6 +634,42 @@ public class StockStatusService {
             }
         }
         return Collections.emptySet();
+    }
+
+    /** zip 안 첫 파일 엔트리를 종목코드별 거래소 종목명으로. <b>순수 함수(테스트 대상)</b>. */
+    static Map<String, String> readZippedMasterNames(byte[] zipBytes, MasterLayout layout) throws IOException {
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                if (entry.isDirectory()) continue;
+                return parseMasterNames(zis, layout);
+            }
+        }
+        return Collections.emptyMap();
+    }
+
+    /** 단축코드(9바이트)와 표준코드(12바이트) 다음이 한글 종목명이다 — 공식 샘플의 {@code rf1[21:]}. */
+    private static final int NAME_OFFSET = 21;
+
+    /**
+     * KIS 종목마스터(.mst) → 종목코드별 거래소 종목명. <b>순수 함수(테스트 대상)</b>.
+     *
+     * <p>이름은 EUC-KR 이라 바이트로 자른 뒤 푼다(2026-12-30 실측: 3,984개가 전부 온전히 풀린다). 괄호가 든 이름은 넣지 않는다 —
+     * '인제니아테라퓨틱스(Reg.S)' 하나뿐이고, 그 이름으로는 뉴스를 찾을 수 없다. 스트림을 닫지 않는다.
+     */
+    static Map<String, String> parseMasterNames(InputStream mstStream, MasterLayout layout) throws IOException {
+        Map<String, String> names = new HashMap<>();
+        BufferedReader reader = new BufferedReader(new InputStreamReader(mstStream, StandardCharsets.ISO_8859_1));
+        String line;
+        while ((line = reader.readLine()) != null) {
+            if (line.length() <= layout.tailWidth() + NAME_OFFSET) continue;
+            String code = line.substring(0, 9).trim();
+            if (!isShortCode(code)) continue;
+            String name = new String(line.substring(NAME_OFFSET, line.length() - layout.tailWidth())
+                    .getBytes(StandardCharsets.ISO_8859_1), Charset.forName("EUC-KR")).trim();
+            if (!name.isEmpty() && name.indexOf('(') < 0 && name.indexOf('\uFFFD') < 0) names.put(code, name);
+        }
+        return names;
     }
 
     /** zip 안 첫 파일 엔트리를 우선주가 상장된 회사의 주식 수로. <b>순수 함수(테스트 대상)</b>. */
@@ -719,7 +766,7 @@ public class StockStatusService {
      * <p>레코드는 고정폭이고 <b>앞 9바이트가 단축코드</b>(좌측정렬·공백패딩)다. 뒤쪽 필드는
      * 한글 종목명이 EUC-KR 가변 바이트라 바이트 오프셋으로 셀 수 없지만, 여기서 쓰는 앞 9바이트는
      * 전부 ASCII 라 <b>인코딩과 무관하게</b> 읽힌다 — 그래서 ISO-8859-1(바이트 1:1 매핑)로 읽는다.
-     * 나중에 종목명을 쓰게 되면 그때는 EUC-KR 디코딩이 필요하다.
+     * 종목명은 {@link #parseMasterNames} 가 EUC-KR 로 푼다.
      *
      * <p><b>6자리 영숫자를 전부 받는다</b>(숫자만이 아니다). 실측(2026-08-31) 4,390개 단축코드 중
      * 순수 숫자 3,553 · <b>영문 섞인 6자리 381</b>(0000D0 같은 종류주식·신주인수권) · ELW 등 456.

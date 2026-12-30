@@ -43,7 +43,7 @@ class StockStatusVolumeHaltTest {
     @BeforeEach
     void setUp() {
         service = new StockStatusService(restTemplate, telegramService, sectorStockConfig,
-                priceHistoryRepository, stockPriceRepository);
+                priceHistoryRepository, stockPriceRepository, org.mockito.Mockito.mock(StockMasterService.class));
     }
 
     /** 마지막 봉이 거래량 0 인 종목 + 정지 증거 봉 수 — 액면변경 판정 모집단. */

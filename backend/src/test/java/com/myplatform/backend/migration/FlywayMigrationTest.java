@@ -336,6 +336,13 @@ class FlywayMigrationTest {
         assertThat(scalarString("SELECT GROUP_CONCAT(CONCAT(rcept_no, '=', stock_code) ORDER BY rcept_no) FROM preliminary_result"))
                 .as("V86 틀린 회사로 읽은 행만 지운다").isEqualTo("R2=034730,R3=066570");
 
+        // --- 검증 32 (V87): 종목표의 회사명 칸 — 시드가 만든 행(KRX)만 지금 이름으로 채운다, 매일 도는 시드의 저장문도 이 표에서 돈다 ---
+        validateEntityClassesAgainstSchema(com.myplatform.backend.entity.StockMaster.class);
+        assertThat(scalarString("SELECT GROUP_CONCAT(CONCAT(stock_code, '=', stock_name, '/', IFNULL(company_name, 'null')) ORDER BY stock_code) "
+                + "FROM stock_master WHERE stock_code IN ('005380', '005385')"))
+                .as("V87 회사명 채우기").isEqualTo("005380=현대자동차/현대자동차,005385=현대차우/null");
+        verifyStockMasterSeedOnMariaDb();
+
         // --- 검증 19 (V68): 끊긴 KIS 분기로 만든 값만 비운다 — 그날엔 최신이던 행·정상 종목·네이버 행은 그대로 ---
         assertThat(scalarLong("SELECT COUNT(*) FROM stock_financial_data WHERE stock_code = 'S00001' AND report_date = '2026-11-04' "
                 + "AND revenue IS NULL AND operating_profit IS NULL AND net_income IS NULL AND operating_margin IS NULL "
@@ -423,6 +430,35 @@ class FlywayMigrationTest {
                 .as("V76 실행을 지우면 종목 행도 지워진다(ON DELETE CASCADE)").isZero();
     }
 
+    /**
+     * 검증 32 — 시드·검색의 SQL 을 실제 MariaDB 로 돌린다(단위 테스트는 H2). 시드는 행마다 실패를 삼키므로 문장이 틀리면 종목표가 조용히 멈춘다.
+     */
+    private void verifyStockMasterSeedOnMariaDb() throws Exception {
+        var jdbc = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(
+                new DriverManagerDataSource(MARIADB.getJdbcUrl(), MARIADB.getUsername(), MARIADB.getPassword()));
+        Map<String, String> sql = new java.util.HashMap<>();
+        for (var m : com.myplatform.backend.repository.StockMasterRepository.class.getDeclaredMethods()) {
+            var q = m.getAnnotation(org.springframework.data.jpa.repository.Query.class);
+            if (q != null) sql.put(m.getName(), q.value());
+        }
+        Map<String, Object> seed = new java.util.HashMap<>(Map.of("stockCode", "005380", "stockName", "현대차", "companyName", "현대자동차",
+                "market", "KOSPI", "sector", "자동차", "source", "KRX"));
+        seed.put("listedDate", null);
+        jdbc.update(sql.get("upsert"), seed);
+        seed.put("stockCode", "030200");
+        seed.put("stockName", "KT");
+        seed.put("companyName", "케이티");
+        jdbc.update(sql.get("upsert"), seed);
+        assertThat(jdbc.update(sql.get("rename"), Map.of("stockCode", "005385", "stockName", "현대차1우"))).isEqualTo(1);
+
+        assertThat(jdbc.query(sql.get("search"), Map.of("kw", "현대차", "limit", 5), (rs, i) -> rs.getString("stock_name")))
+                .containsExactly("현대차", "현대차1우");
+        assertThat(jdbc.query(sql.get("search"), Map.of("kw", "현대자동차", "limit", 5), (rs, i) -> rs.getString("stock_name")))
+                .containsExactly("현대차");
+        assertThat(jdbc.query(sql.get("search"), Map.of("kw", "kt", "limit", 5), (rs, i) -> rs.getString("company_name")))
+                .containsExactly("케이티");
+    }
+
     /** V86 검증용 — 회사코드는 LG전자인데 SK 로 적힌 공시(R1), 맞는 공시(R2), 코드가 빈 공시(R3), 회사 표에 없는 회사(R4). */
     private void seedMisattributedDisclosuresForV86() throws Exception {
         try (Connection conn = DriverManager.getConnection(
@@ -435,6 +471,8 @@ class FlywayMigrationTest {
                     + "('00181712', 'SK', '034730', '영업(잠정)실적', 'R2', '20260206', 'PRELIMINARY'), "
                     + "('00401731', 'LG전자', NULL, '영업(잠정)실적', 'R3', '20260428', 'PRELIMINARY'), "
                     + "('77777777', '모르는회사', '999990', '영업(잠정)실적', 'R4', '20260301', 'PRELIMINARY')");
+            stmt.execute("INSERT INTO stock_master (stock_code, stock_name, market, source) VALUES "   // V87 — KIND 회사명이 종목명을 덮은 행과 KIS 가 준 우선주
+                    + "('005380', '현대자동차', 'KOSPI', 'KRX'), ('005385', '현대차우', NULL, 'KIS')");
             stmt.execute("INSERT INTO preliminary_result (rcept_no, stock_code, announced_on, status, collected_at) VALUES "
                     + "('R1', '034730', '2026-01-09', 'MISMATCH', NOW()), ('R2', '034730', '2026-02-06', 'OK', NOW()), "
                     + "('R3', '066570', '2026-04-28', 'OK', NOW())");

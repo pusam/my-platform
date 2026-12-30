@@ -44,7 +44,7 @@ class StockStatusHaltGateLoadedTest {
     @BeforeEach
     void setUp() {
         service = new StockStatusService(restTemplate, telegramService, sectorStockConfig,
-                priceHistoryRepository, stockPriceRepository);
+                priceHistoryRepository, stockPriceRepository, org.mockito.Mockito.mock(StockMasterService.class));
     }
 
     @Test

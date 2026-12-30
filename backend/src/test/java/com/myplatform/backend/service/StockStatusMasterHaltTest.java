@@ -7,6 +7,7 @@ import com.myplatform.backend.repository.StockPriceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -19,16 +20,19 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -139,6 +143,7 @@ class StockStatusMasterHaltTest {
 
     private RestTemplate restTemplate;
     private StockPriceHistoryRepository history;
+    private final StockMasterService stockMasterService = mock(StockMasterService.class);
     private StockStatusService service;
 
     @BeforeEach
@@ -147,7 +152,36 @@ class StockStatusMasterHaltTest {
         history = mock(StockPriceHistoryRepository.class);
         when(history.findCodesWithAllZeroVolumeSince(any(), anyLong())).thenReturn(List.of());
         service = new StockStatusService(restTemplate, mock(TelegramNotificationService.class),
-                mock(SectorStockConfig.class), history, mock(StockPriceRepository.class));
+                mock(SectorStockConfig.class), history, mock(StockPriceRepository.class), stockMasterService);
+    }
+
+    @Test
+    @DisplayName("거래소 종목명도 같은 파일에서 읽는다 — '현대차'·'KT&G'·'LS ELECTRIC'(파일의 이름 칸은 빈칸으로 40바이트를 채운다)")
+    void namesComeFromTheSameFile() throws IOException {
+        byte[] mst = file(line("005380", "현대차" + " ".repeat(34), KOSPI_NORMAL), line("033780", "KT&G" + " ".repeat(36), KOSPI_NORMAL),
+                line("010120", "LS ELECTRIC" + " ".repeat(29), KOSPI_HALTED),
+                line("950260", "인제니아테라퓨틱스(Reg.S)" + " ".repeat(15), KOSPI_NORMAL),   // 괄호가 든 이름은 뉴스 검색도 안 된다 — 회사명을 그대로 쓴다
+                line("F70001012", "ELW" + " ".repeat(37), KOSPI_NORMAL), "너무 짧은 줄\r\n".getBytes(EUC_KR));
+
+        assertThat(StockStatusService.readZippedMasterNames(zip(mst), StockStatusService.KOSPI_LAYOUT))
+                .containsOnly(entry("005380", "현대차"), entry("033780", "KT&G"), entry("010120", "LS ELECTRIC"));
+    }
+
+    @Test
+    @DisplayName("동기화할 때마다 두 시장의 이름을 종목표에 넘긴다 — 그 일이 실패해도 거래정지 게이트는 그대로 선다")
+    @SuppressWarnings("unchecked")
+    void namesAreHandedOver() throws IOException {
+        stubMasters(60, 1);
+        when(stockMasterService.applyExchangeNames(any())).thenThrow(new IllegalStateException("DB 연결 없음"));
+
+        service.syncListedStocks();
+
+        ArgumentCaptor<Map<String, String>> names = ArgumentCaptor.forClass(Map.class);
+        verify(stockMasterService).applyExchangeNames(names.capture());
+        assertThat(names.getValue()).hasSize(120).containsEntry("100000", "회사").containsEntry("300059", "회사");
+        assertThat(service.isActive("100000")).as("거래정지").isFalse();
+        assertThat(service.isActive("100001")).isTrue();
+        assertThat(service.isActive("999999")).as("목록에 없는 코드").isFalse();
     }
 
     /** 코스피·코스닥 각 {@code count} 종목 — 앞 {@code haltedEach} 종목만 거래정지. */
