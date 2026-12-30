@@ -7,7 +7,7 @@
         <div class="header-icon-box">✨</div>
         <div>
           <h2 class="header-title">{{ title }}</h2>
-          <p class="header-sub">영업이익률 + ROE + 저PER 복합 랭킹 · AI 매력 점수 기반 추천</p>
+          <p class="header-sub">영업이익률·ROE·저PER 순위를 합친 순서 · 고리 안 숫자는 이 목록 안의 순위(1위 100)</p>
         </div>
       </div>
       <div class="search-box">
@@ -232,6 +232,9 @@
 </template>
 
 <script>
+import ScoreRing from './ScoreRing.vue'
+import SortArrow from './SortArrow.vue'
+
 // ═══════════════════════════════════════════════════════════════════
 //  getBadges(stock) — 스마트 뱃지 자동 생성 (외부에서도 import 가능)
 // ═══════════════════════════════════════════════════════════════════
@@ -293,49 +296,6 @@ function getGrade(score) {
   if (score >= 80) return { key: 'a', grade: 'A', color: '#fbbf24', ring: '#f59e0b' }
   if (score >= 60) return { key: 'b', grade: 'B', color: '#38bdf8', ring: '#0ea5e9' }
   return { key: 'c', grade: 'C', color: '#94a3b8', ring: '#64748b' }
-}
-
-// ═══════════════════════════════════════════════════════════════════
-//  인라인 서브 컴포넌트: ScoreRing, SortArrow
-// ═══════════════════════════════════════════════════════════════════
-const ScoreRing = {
-  props: {
-    score: { type: Number, default: 0 },
-    grade: { type: Object, required: true },
-    size: { type: Number, default: 52 }
-  },
-  computed: {
-    r() { return (this.size - 8) / 2 },
-    c() { return 2 * Math.PI * this.r },
-    offset() { return this.c - (this.score / 100) * this.c }
-  },
-  template: `
-    <div class="score-ring" :style="{ width: size + 'px', height: size + 'px' }">
-      <svg :width="size" :height="size" class="score-ring-svg">
-        <circle :cx="size/2" :cy="size/2" :r="r"
-                fill="none" stroke-width="3.5" stroke="rgba(0,0,0,0.08)" />
-        <circle :cx="size/2" :cy="size/2" :r="r"
-                fill="none" stroke-width="3.5" stroke-linecap="round"
-                :stroke="grade.ring"
-                :stroke-dasharray="c" :stroke-dashoffset="offset"
-                class="score-ring-progress" />
-      </svg>
-      <div class="score-ring-label">
-        <span class="score-ring-grade" :style="{ color: grade.color }">{{ grade.grade }}</span>
-        <span class="score-ring-num">{{ score }}</span>
-      </div>
-    </div>
-  `
-}
-
-const SortArrow = {
-  props: {
-    active: Boolean,
-    dir: String
-  },
-  template: `
-    <span :class="['sort-arrow', { active }]">{{ active ? (dir === 'asc' ? '▲' : '▼') : '▽' }}</span>
-  `
 }
 
 export default {
@@ -717,38 +677,6 @@ export default {
 /* ═══════════════════════════════════════════════════════════════════
    4. Score Ring
    ═══════════════════════════════════════════════════════════════════ */
-.score-ring {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.score-ring-svg {
-  position: absolute;
-  transform: rotate(-90deg);
-}
-.score-ring-progress {
-  transition: stroke-dashoffset 0.7s ease-out;
-}
-.score-ring-label {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  line-height: 1;
-  z-index: 1;
-}
-.score-ring-grade {
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.5px;
-}
-.score-ring-num {
-  font-size: 11px;
-  color: var(--text-muted, #9494bd);
-  margin-top: 1px;
-  font-variant-numeric: tabular-nums;
-}
 
 /* ═══════════════════════════════════════════════════════════════════
    5. 메인 테이블 - 고대비
@@ -862,12 +790,6 @@ export default {
 .dim           { color: var(--text-muted, #9494bd); font-weight: 500; }
 
 /* 소트 화살표 */
-.sort-arrow {
-  font-size: 11px;
-  color: #D1D5DB;
-  margin-left: 2px;
-}
-.sort-arrow.active { color: #7C3AED; }
 
 /* ═══════════════════════════════════════════════════════════════════
    6. 확장 디테일 패널

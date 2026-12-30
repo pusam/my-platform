@@ -34,6 +34,15 @@ describe('MagicFormulaSmartTable — getBadges (순수 export)', () => {
 })
 
 describe('MagicFormulaSmartTable — 정렬/필터', () => {
+  it('점수 고리와 정렬 화살표가 보인다', async () => {
+    const w = mount(MagicFormulaSmartTable, { props: { stocks: STOCKS } })
+    expect(w.find('.header-sub').text()).not.toContain('AI')       // 점수는 목록 안 순위를 바꾼 값이다
+    expect(w.findAll('.top-picks .score-ring-num').map((e) => e.text())).toEqual(['100', '50', '0'])
+    expect(w.find('.col-rank .sort-arrow').text()).toBe('▲')       // 기본 정렬 = 순위 오름차순
+    expect(w.find('.col-price .sort-arrow').exists()).toBe(false)
+    expect(w.findAll('.sort-arrow').filter((e) => e.text() === '▽')).toHaveLength(6)
+  })
+
   it('smartScore = 순위 기반 환산 (1위=100, 꼴찌=0)', () => {
     const w = mount(MagicFormulaSmartTable, { props: { stocks: STOCKS } })
     const scores = w.vm.enriched.map(s => s.smartScore)
