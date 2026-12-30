@@ -101,7 +101,7 @@ public class StockDetailService {
         //    stockPriceService.getStockPrice() 사용 → priceCache + stock_price DB 공유.
         //    (기존: KIS 직접 호출로 목록과 다른 소스를 봐서 같은 종목이 화면마다 다른 가격/등락률)
         //    등락률 0·부호 보정도 StockPriceService 에 일원화되어 있음.
-        String stockName = stockCode;  // 기본값 (종목코드)
+        String stockName = nameWithoutQuote(stockCode);
         StockPriceDto priceDto = null;
         try {
             priceDto = stockPriceService.getStockPrice(stockCode);
@@ -117,7 +117,7 @@ public class StockDetailService {
                     stockName, priceDto.getCurrentPrice(), priceDto.getDataSource());
         } else {
             log.warn("[StockDetail] 현재가 조회 실패: {} - 종목명 별도 조회", stockCode);
-            try {
+            if (stockName.equals(stockCode)) try {
                 List<StockPriceDto> searchResult = stockPriceService.searchStocks(stockCode);
                 if (searchResult != null && !searchResult.isEmpty()) {
                     stockName = searchResult.get(0).getStockName();
@@ -329,7 +329,7 @@ public class StockDetailService {
         // ★ 모든 Future 결과 수집
         try {
             // 시세 처리 — 공용 StockPriceDto (목록과 동일 소스)
-            String stockName = stockCode;
+            String stockName = nameWithoutQuote(stockCode);
             StockPriceDto priceDto = priceFuture.get(15, TimeUnit.SECONDS);
             if (priceDto != null && priceDto.getCurrentPrice() != null) {
                 builder.price(convertDtoToPriceInfo(priceDto));
@@ -375,7 +375,7 @@ public class StockDetailService {
         Map<String, Object> result = new HashMap<>();
 
         // 종목명 확보 (AI 프롬프트용) + 시세 — 공용 경로(목록과 동일 소스)
-        String stockName = stockCode;
+        String stockName = nameWithoutQuote(stockCode);
         PriceInfo priceInfo = null;
         try {
             StockPriceDto priceDto = stockPriceService.getStockPrice(stockCode);
@@ -459,6 +459,12 @@ public class StockDetailService {
     }
 
     // ========== 캐시 적용 메서드들 (cacheService를 통해서만 노출) ==========
+
+    /** 시세가 이름을 주지 못할 때의 이름(2026-12-30) — 종목마스터, 거기도 없으면 코드. 예전엔 시세 조회가 실패하면 이름 자리에 코드가 떴다. */
+    private String nameWithoutQuote(String stockCode) {
+        String name = stockPriceService.masterName(stockCode);
+        return name == null || name.isBlank() ? stockCode : name;
+    }
 
     // 캐시는 cacheService.getCachedRiskInfo 래퍼가 담당 (self-invocation 방지)
     private RiskInfo fetchRiskInfo(String stockName, String stockCode) {
@@ -600,6 +606,9 @@ public class StockDetailService {
      * 리스크 정보 변환 (뉴스 중복 제거 + 리스크 키워드 태그)
      */
     private RiskInfo parseRiskInfo(RiskAnalysisDto risk) {
+        // 공시를 확인하지 못했으면 '안전'이 아니라 모름이다(2026-12-30, §4c) — 뉴스로 찾은 주의·위험은 그대로 말한다. 예전엔 리스크 카드만
+        // disclosuresChecked 를 보고 요약 줄·게이지는 '안전'이라 했다.
+        boolean unknown = Boolean.FALSE.equals(risk.getDisclosuresChecked()) && risk.getStatus() == RiskAnalysisDto.RiskStatus.SAFE;
         // ★ 뉴스 중복 제거 (제목 기준 distinct)
         List<RiskAnalysisDto.NewsItem> dedupedNews = null;
         if (risk.getRelatedNews() != null) {
@@ -618,7 +627,7 @@ public class StockDetailService {
 
         return RiskInfo.builder()
                 .riskScore(risk.getRiskScore())
-                .riskStatus(risk.getStatus() != null ? risk.getStatus().name() : "UNKNOWN")
+                .riskStatus(risk.getStatus() != null && !unknown ? risk.getStatus().name() : "UNKNOWN")
                 .riskReason(risk.getReason())
                 .dangerDisclosureCount(risk.getDangerousDisclosures() != null ?
                         risk.getDangerousDisclosures().size() : 0)
@@ -1832,7 +1841,7 @@ public class StockDetailService {
         if (dto.getRisk() != null) {
             RiskInfo r = dto.getRisk();
             sb.append(String.format("리스크상태: %s, 관련뉴스: %s건\n",
-                    r.getRiskStatus(), r.getNewsCount()));
+                    "UNKNOWN".equals(r.getRiskStatus()) ? "확인하지 못함(공시 조회 실패)" : r.getRiskStatus(), r.getNewsCount()));
             // 뉴스 헤드라인 + 요약문 추가 (최대 5개)
             if (r.getNews() != null && !r.getNews().isEmpty()) {
                 int count = 0;

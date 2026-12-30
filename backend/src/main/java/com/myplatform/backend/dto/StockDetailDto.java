@@ -173,7 +173,7 @@ public class StockDetailDto {
     @AllArgsConstructor
     public static class RiskInfo {
         private Integer riskScore;            // 리스크 점수 (0~100)
-        private String riskStatus;            // SAFE, WARNING, DANGER
+        private String riskStatus;            // SAFE, WARNING, DANGER, UNKNOWN(공시를 확인하지 못했고 다른 위험도 못 찾음)
         private String riskReason;            // 리스크 사유
         private Integer dangerDisclosureCount; // 위험 공시 수
         private Integer newsCount;            // 관련 뉴스 수

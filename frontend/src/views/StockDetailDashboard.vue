@@ -1467,7 +1467,7 @@ const truncate = (str, len) => {
 
 // 안전 점수 상태 텍스트 (리스크 반전)
 const getSafetyStatusText = (status) => {
-  const map = { 'SAFE': '안전', 'WARNING': '주의', 'DANGER': '위험' };
+  const map = { 'SAFE': '안전', 'WARNING': '주의', 'DANGER': '위험', 'UNKNOWN': '확인 불가' };
   return map[status] || '-';
 };
 

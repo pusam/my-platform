@@ -671,6 +671,9 @@ public class StockAnalysisService {
         return "SELL".equals(t.getTradeType()) ? v.abs().negate() : v.abs();
     }
 
+    /** 새 봉을 못 받았을 때 저장 봉을 며칠 묵은 것까지 쓰는가(거래일) — 넘으면 기술적 판단을 하지 않는다. */
+    private static final int MAX_STALE_BAR_DAYS = 5;
+
     /**
      * 3. 기술적 분석
      * - TechnicalIndicatorService 활용
@@ -772,6 +775,14 @@ public class StockAnalysisService {
                 log.info("종목 {} 일봉 데이터 DB 저장 완료 - {} 건", stockCode, closePrices.size());
             } else {
                 log.warn("종목 {} KIS API 일봉 조회 최종 실패", stockCode);
+                if (enoughBars && historyData.get(0).getTradeDate().isBefore(marketCalendar.minusTradingDays(lastTradingDay, MAX_STALE_BAR_DAYS))) {
+                    // 몇 달 묵은 봉으로는 지금을 말하지 않는다(2026-12-30) — 후보가 아닌 종목은 저장 봉이 6월에 끝나 있기도 하다
+                    return TechnicalAnalysisDto.builder()
+                            .score(50)
+                            .assessment("최근 봉 없음 (" + historyData.get(0).getTradeDate() + " 까지)")
+                            .signalDescription("최근 일봉을 받지 못했습니다 — 저장된 봉이 " + historyData.get(0).getTradeDate() + " 까지라 기술적 판단을 하지 않습니다")
+                            .build();
+                }
                 if (enoughBars) {
                     // 며칠 지난 봉이라도 '데이터 부족'보다 낫다 — 화면이 기준 날짜(basisDate)를 함께 말한다
                     closePrices = closesOf(historyData);

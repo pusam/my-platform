@@ -142,6 +142,23 @@ class StockAnalysisTechnicalBasisTest {
     }
 
     @Test
+    @DisplayName("재현(12/30): 새 봉을 못 받자 6월 봉으로 계산해 '강력 매수 95'가 나왔다 — 5거래일 넘게 묵은 봉으로는 말하지 않는다")
+    void doesNotJudgeOnMonthsOldBars() {
+        MarketCalendarService calendar = new MarketCalendarService();
+        LocalDate lastTradingDay = calendar.minusTradingDays(LocalDate.now(), 1);
+
+        LocalDate tooOld = calendar.minusTradingDays(lastTradingDay, 6);
+        StockDiagnosisDto.TechnicalAnalysisDto stale = analyze(calendar, stored(calendar, tooOld, 100), null);
+        assertThat(stale.getMiddleBand()).isNull();
+        assertThat(stale.getBuySignalStrength()).isNull();
+        assertThat(stale.getScore()).isEqualTo(50);
+        assertThat(stale.getAssessment()).contains("최근 봉 없음", tooOld.toString());
+
+        LocalDate edge = calendar.minusTradingDays(lastTradingDay, 5);
+        assertThat(analyze(calendar, stored(calendar, edge, 100), null).getMiddleBand()).isEqualByComparingTo("100");
+    }
+
+    @Test
     @DisplayName("차트 해설의 이격 문장은 오늘 시세 기준이라고 말한다")
     void narrativeSaysTodayBasis() {
         ChartNarrativeBuilder.Narrative n = ChartNarrativeBuilder.build(

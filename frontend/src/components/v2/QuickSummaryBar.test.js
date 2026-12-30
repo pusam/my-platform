@@ -162,9 +162,9 @@ describe('QuickSummaryBar — 리스크 칸은 리스크 점검 결과', () => {
     expect(risk.find('.qs-badge').classes()).toContain('qs-danger')
   })
 
-  it('재현: 리스크 점검을 아직 못 받았으면(또는 UNKNOWN) 진단 점수로 SAFE 를 만들지 않는다 — "-"', () => {
+  it('재현: 리스크 점검을 아직 못 받았으면 진단 점수로 SAFE 를 만들지 않는다 — "-", 공시를 확인하지 못했으면(UNKNOWN) "확인 불가"', () => {
     expect(mountBar().findAll('.qs-item')[4].find('.qs-badge').text()).toBe('-')
-    expect(mountBar({ riskInfo: { riskStatus: 'UNKNOWN' } }).findAll('.qs-item')[4].find('.qs-badge').text()).toBe('-')
+    expect(mountBar({ riskInfo: { riskStatus: 'UNKNOWN' } }).findAll('.qs-item')[4].find('.qs-badge').text()).toBe('확인 불가')
   })
 
   it('WARNING 은 WARNING', () => {

@@ -141,8 +141,9 @@ const streakLabel = (v) => (v != null && Number(v) >= 2 ? `${Number(v)}일 연�
 const getQsForeignStreak = () => streakLabel(props.diagnosisData?.supplyDemand?.foreignBuyStreak);
 const getQsInstStreak = () => streakLabel(props.diagnosisData?.supplyDemand?.institutionBuyStreak);
 // 리스크 칸은 리스크 점검 결과(riskInfo.riskStatus) 그대로(2026-10-19). 예전엔 펀더멘털 진단 종합점수(≥70 SAFE)로 만들어,
-// 아래 리스크 카드가 '위험 — 매수 주의'인데 요약 줄은 SAFE 일 수 있었다. 아직 못 받았거나 UNKNOWN 이면 '-'(짐작하지 않는다).
-const RISK_STATUS = { SAFE: ['qs-safe', '안전'], WARNING: ['qs-warning', '주의'], DANGER: ['qs-danger', '위험'] };
+// 아래 리스크 카드가 '위험 — 매수 주의'인데 요약 줄은 SAFE 일 수 있었다. 아직 못 받았으면 '-'(짐작하지 않는다), 공시를 확인하지
+// 못했으면(UNKNOWN) '확인 불가'(2026-12-30 — 예전엔 서버가 이때도 SAFE 를 줘 '안전'이었다).
+const RISK_STATUS = { SAFE: ['qs-safe', '안전'], WARNING: ['qs-warning', '주의'], DANGER: ['qs-danger', '위험'], UNKNOWN: ['qs-neutral', '확인 불가'] };
 const getQsRiskClass = () => RISK_STATUS[props.riskInfo?.riskStatus]?.[0] ?? 'qs-neutral';
 const getQsRiskLabel = () => RISK_STATUS[props.riskInfo?.riskStatus]?.[1] ?? '-';
 </script>

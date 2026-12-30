@@ -310,6 +310,11 @@ public class StockPriceService {
         return result;
     }
 
+    /** 종목마스터의 이름 — 시세를 못 받아 이름을 모를 때 쓴다(2026-12-30). 바깥을 부르지 않는다. 없으면 null. */
+    public String masterName(String stockCode) {
+        return stockMasterService.getName(stockCode);
+    }
+
     /**
      * [빠른 조회] 캐시/DB에서만 시세 조회 (API 호출 안 함)
      * - 턴어라운드 등 빠른 응답이 필요한 API에서 사용

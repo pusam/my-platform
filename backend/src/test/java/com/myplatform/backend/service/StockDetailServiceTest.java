@@ -797,6 +797,48 @@ class StockDetailServiceTest {
     }
 
     @Nested
+    @DisplayName("조회가 실패했을 때 — 이름과 리스크(2026-12-30)")
+    class WhenLookupsFail {
+
+        @Test
+        @DisplayName("재현: 시세를 못 받으면 이름 자리에 종목코드가 떴다 — 종목마스터의 이름을 쓴다(시세·리스크 조회 모두)")
+        void usesMasterNameWhenQuoteFails() {
+            when(stockPriceService.getStockPrice(TEST_STOCK_CODE)).thenReturn(null);
+            when(stockPriceService.masterName(TEST_STOCK_CODE)).thenReturn(TEST_STOCK_NAME);
+
+            assertThat(stockDetailService.getStockDetailQuick(TEST_STOCK_CODE).getStockName()).isEqualTo(TEST_STOCK_NAME);
+
+            stockDetailService.getStockDetailHeavy(TEST_STOCK_CODE);
+            org.mockito.Mockito.verify(riskService).analyzeRisk(TEST_STOCK_NAME, TEST_STOCK_CODE);
+        }
+
+        @Test
+        @DisplayName("마스터에도 없으면 코드 그대로")
+        void fallsBackToCode() {
+            when(stockPriceService.getStockPrice(TEST_STOCK_CODE)).thenReturn(null);
+            assertThat(stockDetailService.getStockDetailQuick(TEST_STOCK_CODE).getStockName()).isEqualTo(TEST_STOCK_CODE);
+        }
+
+        private String statusOf(RiskAnalysisDto.RiskStatus status, Boolean disclosuresChecked) {
+            RiskAnalysisDto risk = new RiskAnalysisDto();
+            risk.setStatus(status);
+            risk.setRiskScore(10);
+            risk.setDisclosuresChecked(disclosuresChecked);
+            RiskInfo info = org.springframework.test.util.ReflectionTestUtils.invokeMethod(stockDetailService, "parseRiskInfo", risk);
+            return info.getRiskStatus();
+        }
+
+        @Test
+        @DisplayName("재현: 공시를 확인하지 못했는데 요약 줄이 '리스크 안전'이라 했다 — 확인 못 한 SAFE 는 UNKNOWN, 뉴스로 찾은 주의·위험은 그대로")
+        void uncheckedDisclosuresAreNotSafe() {
+            assertThat(statusOf(RiskAnalysisDto.RiskStatus.SAFE, false)).isEqualTo("UNKNOWN");
+            assertThat(statusOf(RiskAnalysisDto.RiskStatus.SAFE, true)).isEqualTo("SAFE");
+            assertThat(statusOf(RiskAnalysisDto.RiskStatus.WARNING, false)).isEqualTo("WARNING");
+            assertThat(statusOf(RiskAnalysisDto.RiskStatus.DANGER, false)).isEqualTo("DANGER");
+        }
+    }
+
+    @Nested
     @DisplayName("지어낸 재무·Peer 값 제거 — 2026-10-03 화면 점검")
     class NoFabricatedFinancials {
 
