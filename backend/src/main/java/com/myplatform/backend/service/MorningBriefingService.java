@@ -75,9 +75,13 @@ public class MorningBriefingService {
         log.info("=== 모닝 브리핑 생성 시작 ===");
 
         StringBuilder sb = new StringBuilder();
-        String today = LocalDate.now().format(DATE_FORMATTER);
+        LocalDate day = now().toLocalDate();
+        String today = day.format(DATE_FORMATTER);
 
         sb.append(String.format("<b>\uD83C\uDF05 모닝 브리핑 (%s)</b>\n\n", today));
+
+        // 늦게 여는 날·다음 평일이 휴장인 날만 한 줄(§4c.55)
+        if (marketCalendar != null) sb.append(marketCalendar.sessionNotice(day));
 
         // 0. 목록 회사의 실적 일정 — 오늘(회사 예고) · 그 주 첫 거래일엔 이번 주. 없는 날은 줄이 없다
         appendExpectedResults(sb);

@@ -40,6 +40,18 @@ class MarketCalendarShiftedSessionTest {
     }
 
     @Test
+    @DisplayName("재현(2026-12-30): 07:30 브리핑은 늦게 여는 날도, 다음 평일이 휴장인 날도 말하지 않았다 — 보통 날은 줄이 없다")
+    void noticeForTheMorningBriefing() {
+        assertThat(calendar.sessionNotice(NEW_YEAR_OPEN)).isEqualTo("⏰ 오늘은 장이 10:00에 엽니다 (평소 09:00)\n\n");
+        assertThat(calendar.sessionNotice(CSAT)).isEqualTo("⏰ 오늘은 장이 10:00에 열고 16:30에 닫습니다 (평소 09:00~15:30)\n\n");
+        assertThat(calendar.sessionNotice(LAST_OF_2026)).isEqualTo("📅 휴장 12/31(목)·1/1(금) — 다음 거래일 1/4(월), 10:00 개장\n\n");
+        assertThat(calendar.sessionNotice(LocalDate.of(2027, 2, 5))).as("설 — 토·일은 적지 않는다")
+                .isEqualTo("📅 휴장 2/8(월)·2/9(화) — 다음 거래일 2/10(수)\n\n");
+        assertThat(calendar.sessionNotice(DAY_BEFORE)).as("보통 날").isEmpty();
+        assertThat(calendar.sessionNotice(LocalDate.of(2027, 1, 8))).as("보통 금요일").isEmpty();
+    }
+
+    @Test
     @DisplayName("정규장 판정이 그날 시각을 따른다")
     void regularSessionFollowsTheDay() {
         assertThat(calendar.isRegularSession(CSAT, LocalTime.of(9, 30))).isFalse();

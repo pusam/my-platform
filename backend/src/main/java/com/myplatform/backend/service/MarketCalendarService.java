@@ -306,6 +306,32 @@ public class MarketCalendarService {
         return d;
     }
 
+    /**
+     * 아침 브리핑이 날짜 아래에 적는 장 안내(2026-12-30) — 여닫는 시각이 평소와 다른 날, 다음 평일이 휴장인 날. 보통 날은 빈 글.
+     * 표시에만 쓴다.
+     */
+    public String sessionNotice(LocalDate today) {
+        StringBuilder notice = new StringBuilder();
+        if (closesLate(today)) {
+            notice.append(String.format("⏰ 오늘은 장이 %s에 열고 %s에 닫습니다 (평소 09:00~15:30)\n\n",
+                    marketOpenOf(today), marketCloseOf(today).minusMinutes(10)));   // 표의 닫는 시각은 종가 버퍼 10분을 품는다
+        } else if (!marketOpenOf(today).equals(MARKET_OPEN)) {
+            notice.append(String.format("⏰ 오늘은 장이 %s에 엽니다 (평소 09:00)\n\n", marketOpenOf(today)));
+        }
+        LocalDate next = plusTradingDays(today, 1);
+        String closed = today.plusDays(1).datesUntil(next).filter(d -> d.getDayOfWeek().getValue() <= 5)
+                .map(MarketCalendarService::dayLabel).collect(java.util.stream.Collectors.joining("·"));
+        if (!closed.isEmpty()) {
+            notice.append(String.format("📅 휴장 %s — 다음 거래일 %s%s\n\n", closed, dayLabel(next),
+                    marketOpenOf(next).equals(MARKET_OPEN) ? "" : ", " + marketOpenOf(next) + " 개장"));
+        }
+        return notice.toString();
+    }
+
+    private static String dayLabel(LocalDate d) {
+        return String.format("%d/%d(%s)", d.getMonthValue(), d.getDayOfMonth(), "월화수목금토일".charAt(d.getDayOfWeek().getValue() - 1));
+    }
+
     /** 오늘이 평일이고, 컨테이너 시작 시점이 cron 시각 이후라 catch-up 이 의미있는지.
      *  - 평일 + 개장 1시간 전~정오 사이 시작이면 morning 작업 catch-up 가치 있음.
      *  - 너무 늦게(오후·저녁) 시작했으면 morning 작업 catch-up 은 노이즈. */

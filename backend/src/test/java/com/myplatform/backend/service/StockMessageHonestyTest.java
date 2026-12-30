@@ -93,6 +93,23 @@ class StockMessageHonestyTest {
     }
 
     @Test
+    @DisplayName("재현(2026-12-30): 1/4 은 10시에 여는데 07:30 브리핑이 말하지 않았다 — 날짜 바로 아래에 적는다")
+    void briefingTellsTheLateOpening() {
+        MorningBriefingService service = new MorningBriefingService(mock(InvestorTradeService.class), mock(WatchlistService.class),
+                mock(MarketTimingService.class), mock(QuantScreenerService.class), telegram, mock(RecommendationSnapshotRepository.class), mock(StockCatalystService.class)) {
+            @Override
+            java.time.LocalDateTime now() {
+                return LocalDate.of(2027, 1, 4).atTime(7, 30);
+            }
+        };
+        service.marketCalendar = new MarketCalendarService();
+
+        service.sendMorningBriefing();
+
+        assertThat(sentMessage()).startsWith("<b>🌅 모닝 브리핑 (2027-01-04)</b>\n\n⏰ 오늘은 장이 10:00에 엽니다 (평소 09:00)\n\n📊 <b>시장 상태</b>");
+    }
+
+    @Test
     @DisplayName("재현: AI TOP PICK 도 위험 공시를 가격 아래에 말한다")
     void aiTopPickCarriesTheNote() {
         AiStockAnalysisService service = mock(AiStockAnalysisService.class, CALLS_REAL_METHODS);
