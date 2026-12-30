@@ -1256,9 +1256,49 @@ public class RecommendationService {
         Top5Response response = buildValueResponse(items, dataTime, realtime);
         if (valueTradedValueService == null) return response;
         for (RecommendationDto d : response.getItems()) d.setAvgTradedValueEok(valueTradedValueService.avgEok(d.getStockCode()));
+        attachStoredPrices(response.getItems());
         response.applyLiquidity(liquidityFloorService == null ? null : liquidityFloorService.floorOrNull(), null);
         response.applyTradedCoverage(valueTradedValueService.coverage(minCapEok));
         return response;
+    }
+
+    /** 저장된 주가를 며칠 전 행까지 찾을지 — 가장 긴 연휴를 넘긴다. 그보다 묵은 값은 싣지 않는다. */
+    private static final int STORED_PRICE_DAYS = 10;
+
+    /**
+     * 받아 둔 시세가 없는 카드에 재무 수집 때의 주가를 싣는다(2026-12-30) — 이 목록의 종목은 대개 아무도 시세를 부르지 않는 회사라(운영:
+     * 한국앤컴퍼니의 마지막 시세가 8/28) 카드에 가격이 없었다. PER·PBR 을 나눈 바로 그 주가다. 현재가 칸({@code currentPrice})에 넣지 않고
+     * 언제 것인지와 함께 따로 싣는다 — 저장된 값을 현재가라 하지 않는다. KIS 를 부르지 않는다(시세 단일 경로 §1). 표시 전용.
+     */
+    private void attachStoredPrices(List<RecommendationDto> items) {
+        List<String> codes = items.stream().filter(d -> d.getCurrentPrice() == null).map(RecommendationDto::getStockCode).toList();
+        if (codes.isEmpty()) return;
+        Map<String, StockFinancialData> newest = new HashMap<>();
+        try {
+            // 종목마다 새 날짜부터 온다 — 주가가 있는 첫 행만 남긴다
+            for (StockFinancialData f : financialDataRepository.findDailyRowsOf(codes, java.time.LocalDate.now().minusDays(STORED_PRICE_DAYS))) {
+                if (f.getCurrentPrice() != null && f.getCurrentPrice().signum() > 0) newest.putIfAbsent(f.getStockCode(), f);
+            }
+        } catch (Exception e) {
+            log.warn("[저평가TOP10] 저장된 주가 조회 실패 — 가격 없이 보인다: {}", e.getMessage());
+            return;
+        }
+        for (RecommendationDto d : items) {
+            StockFinancialData f = newest.get(d.getStockCode());
+            if (d.getCurrentPrice() != null || f == null) continue;
+            d.setValuePrice(f.getCurrentPrice());
+            d.setValuePriceBasis(storedPriceBasis(f.getReportDate(), f.getUpdatedAt(), marketCalendar.marketCloseOf(f.getReportDate())));
+        }
+    }
+
+    /**
+     * 저장된 주가가 언제 것인지 — 재무 수집은 아침(08:30)과 장 마감 뒤(15:38) 두 번 돈다. 마감 뒤에 적혔으면 '오후', 아니면 '아침'.
+     * 마감 10분 전부터 마감 뒤로 본다({@link com.myplatform.backend.listperformance.DailyCloseLoader} 와 같은 기준). 적힌 시각을 모르면 날짜만.
+     */
+    static String storedPriceBasis(java.time.LocalDate day, LocalDateTime writtenAt, java.time.LocalTime marketClose) {
+        String date = day.getMonthValue() + "/" + day.getDayOfMonth();
+        if (writtenAt == null) return date;
+        return date + (writtenAt.isBefore(day.atTime(marketClose).minusMinutes(10)) ? " 아침" : " 오후");
     }
 
     private Top5Response buildValueResponse(List<RecommendationDto> items, String dataTime, boolean realtime) {
@@ -3578,6 +3618,9 @@ public class RecommendationService {
         // 순서는 PER → PBR 로 정해지는데 카드엔 그 값이 없어 왜 1위인지 알 수 없었다. 표시 전용.
         private BigDecimal valuePer;
         private BigDecimal valuePbr;
+        // 저평가 TOP 10 전용 — 받아 둔 시세가 없을 때 재무 수집 때의 주가와 그 시점('12/30 아침')(2026-12-30). 현재가가 아니다. 표시 전용.
+        private BigDecimal valuePrice;
+        private String valuePriceBasis;
         // 저평가 TOP 10 전용 — 시가총액(억 원, 보통주). 모르면 null(2026-11-19). 작은 회사인지 큰 회사인지 카드에서 보이게. 표시 전용.
         private BigDecimal valueMarketCapEok;
         // 성장주 TOP 10 전용 — 3 항목 점수 분해 (UI 막대 그래프용). 그 외 트랙은 null.

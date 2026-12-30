@@ -248,6 +248,11 @@
                 </div>
                 <div class="rec-price-area">
                   <span v-if="rec.currentPrice" class="rec-current-price">{{ Number(rec.currentPrice).toLocaleString('ko-KR') }}원</span>
+                  <!-- 받아 둔 시세가 없으면 재무 수집 때의 주가를 언제 것인지와 함께(2026-12-30) — 현재가가 아니다 -->
+                  <template v-else-if="rec.valuePrice">
+                    <span class="rec-current-price">{{ Number(rec.valuePrice).toLocaleString('ko-KR') }}원</span>
+                    <span class="rec-price-basis">{{ rec.valuePriceBasis }}</span>
+                  </template>
                   <span v-if="rec.changeRate != null" class="rec-change"
                         :class="signClass(rec.changeRate)">
                     {{ signedPercentOrDash(rec.changeRate) }}
@@ -2440,6 +2445,7 @@ export default {
 .rec-price-area { grid-area: 2 / 4 / 3 / 5; align-self: start; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .rec-current-price { font-size: 12px; color: rgba(255,255,255,0.7); font-weight: 500; }
 .rec-change { font-size: 12px; font-weight: 600; display: block; text-align: right; }
+.rec-price-basis { font-size: 11px; color: var(--text-muted, #8a95a3); white-space: nowrap; }
 
 /* ===== 수급 현황 패널 ===== */
 .supply-summary { display: flex; gap: 12px; margin-bottom: 10px; }

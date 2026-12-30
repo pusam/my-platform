@@ -77,6 +77,8 @@ describe('SectionLeaders', () => {
     const first = rows[0].text()
     expect(first).toContain('SK하이닉스')
     expect(first).toContain('800조')        // 시가총액 8,000,000억
+    expect(first).toContain('1,098,000원')  // 재현(2026-12-30): 자료에 종가가 있는데 화면엔 가격이 없었다
+    expect(text).toContain('이름 옆 값은 기준일 종가')
     expect(first).toContain('4.9조')        // 20일 평균 거래대금 49,484억
     expect(first).toContain('-10.2%')
     expect(first).toContain('-26.8%')

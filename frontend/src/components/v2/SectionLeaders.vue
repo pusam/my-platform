@@ -29,6 +29,7 @@
             <span class="c-name">
               <span class="leaders-name">{{ it.stockName }}</span>
               <span v-if="it.market" class="leaders-market">{{ it.market }}</span>
+              <span v-if="it.closePrice" class="leaders-price">{{ Number(it.closePrice).toLocaleString('ko-KR') }}원</span>
             </span>
             <span class="c-num c-cap" data-label="시총">{{ eokLabel(it.marketCapEok) }}</span>
             <span class="c-num c-per" data-label="PER · PBR">{{ leadersMultiplesCell(it) }}</span>
@@ -41,7 +42,7 @@
         </li>
       </ol>
       <p class="leaders-foot">
-        순위를 매긴 {{ rankedCount }}종목 중 위 {{ items.length }}개(우선주·ETF 제외, 거래대금은 KRX 정규장) · PER 은 최근 4분기 이익, PBR 은 최근 분기 자본으로 나눈 값(재무 수집 때 주가,
+        이름 옆 값은 기준일 {{ closeFinal ? '종가' : '저녁 시세' }} · 순위를 매긴 {{ rankedCount }}종목 중 위 {{ items.length }}개(우선주·ETF 제외, 거래대금은 KRX 정규장) · PER 은 최근 4분기 이익, PBR 은 최근 분기 자본으로 나눈 값(재무 수집 때 주가,
         일부는 최근 결산 기준) · 등락은 기준일 종가를 20·60거래일 전 종가와 견준 값(수정주가) ·
         하루 거래는 20거래일 평균 · {{ netHeader }} 값은 수급 확정치 표의 순매수 합이며 표에 없는 종목은 '-' 입니다<template v-if="quarterNote"> · {{ quarterNote }}</template><template v-if="!closeFinal"> ·
         기준일 값은 저녁 시세이고 다음 거래일 아침에 정규장 종가로 다시 계산합니다</template>
@@ -266,6 +267,12 @@ export default {
   flex-shrink: 0;
   font-size: 11px;
   color: var(--text-muted, #8a95a3);
+}
+.leaders-price {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.75);
+  font-variant-numeric: tabular-nums;
 }
 .c-num {
   text-align: right;

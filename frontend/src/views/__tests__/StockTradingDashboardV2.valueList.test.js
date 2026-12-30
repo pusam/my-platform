@@ -71,6 +71,12 @@ describe('발굴 탭 💎저평가 목록', () => {
     expect(ctx.valueTop10).toHaveLength(1)
   })
 
+  it('재현(12/30): 받아 둔 시세가 없는 종목은 카드에 가격이 없었다 — 저장된 주가를 언제 것인지와 함께 보인다', () => {
+    const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8').replace(/\r\n/g, '\n')
+    const card = src.slice(src.indexOf('id="briefing-section-value"'), src.indexOf('조회 실패를 \'수집 중\'으로 보이지 않는다'))
+    expect(card).toMatch(/v-if="rec\.currentPrice"[\s\S]*v-else-if="rec\.valuePrice"[\s\S]*rec\.valuePriceBasis/)
+  })
+
   it('재현(11/10): 상위가 전부 만점이라 순서는 PER → PBR 인데 카드엔 그 값이 없었다 — 카드가 PER·PBR 을 보인다', () => {
     const src = readFileSync(join(process.cwd(), 'src/views/StockTradingDashboardV2.vue'), 'utf8')
     expect(src).toContain('{{ valueMultiplesLine(rec, valueDividend) }}')
