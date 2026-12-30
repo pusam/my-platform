@@ -2,15 +2,10 @@ server:
   port: 8080
   # nginx 가 X-Forwarded-Proto/For 를 보내도록 설정돼 있으므로 신뢰한다.
   # 이 설정이 있어야 isSecure(), HSTS, 정확한 클라이언트 IP가 동작한다.
-  forward-headers-strategy: native
-  # 에러 응답에 stacktrace / 내부 메시지 / 바인딩 에러 노출 금지 (정보 누출 방지)
-  error:
-    include-stacktrace: never
-    include-message: never
-    include-binding-errors: never
-    include-exception: false
-    whitelabel:
-      enabled: false
+  request:
+    header:
+      forwarded:
+        strategy: web-server
   # 헤더 사이즈 제한 (Slowloris/Header bomb 완화)
   max-http-request-header-size: 16KB
   servlet:
@@ -24,6 +19,15 @@ spring:
   config:
     activate:
       on-profile: prod
+  # 에러 응답에 stacktrace / 내부 메시지 / 바인딩 에러 노출 금지 (정보 누출 방지)
+  web:
+    error:
+      include-stacktrace: never
+      include-message: never
+      include-binding-errors: never
+      include-exception: false
+      whitelabel:
+        enabled: false
   jpa:
     hibernate:
       # Flyway 로 스키마 관리 정상화 + V16 고아 테이블 정리 완료 후 validate 로 복귀.
