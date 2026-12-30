@@ -335,6 +335,9 @@ class FlywayMigrationTest {
                 .isEqualTo("R1=066570,R2=034730,R3=null,R4=999990");
         assertThat(scalarString("SELECT GROUP_CONCAT(CONCAT(rcept_no, '=', stock_code) ORDER BY rcept_no) FROM preliminary_result"))
                 .as("V86 틀린 회사로 읽은 행만 지운다").isEqualTo("R2=034730,R3=066570");
+        assertThat(scalarString("SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index) FROM information_schema.statistics "
+                + "WHERE table_schema = DATABASE() AND table_name = 'dart_company' AND index_name = 'idx_dart_company_corp_code'"))
+                .as("V86 회사코드 인덱스 — 없으면 운영 자료에서 정정 한 번에 23초가 걸린다").isEqualTo("corp_code");
 
         // --- 검증 32 (V87): 종목표의 회사명 칸 — 시드가 만든 행(KRX)만 지금 이름으로 채운다, 매일 도는 시드의 저장문도 이 표에서 돈다 ---
         validateEntityClassesAgainstSchema(com.myplatform.backend.entity.StockMaster.class);
