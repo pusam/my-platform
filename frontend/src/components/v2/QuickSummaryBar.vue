@@ -83,9 +83,10 @@ const props = defineProps({
 });
 
 // RSI·20일선은 마감이 확정된 봉까지로 계산한다(장중엔 직전 거래일 종가) — 기준을 칸에 적는다(2026-10-07)
-const basisLabel = computed(() => closeBasisLabel(props.diagnosisData?.technicalAnalysis?.basisDate));
+const technical = computed(() => props.diagnosisData?.technicalAnalysis);
+const basisLabel = computed(() => closeBasisLabel(technical.value?.basisDate, technical.value?.basisFinal));
 const basisTitle = computed(() =>
-  closeBasisTitle(props.diagnosisData?.technicalAnalysis?.basisDate, todayKstIso()));
+  closeBasisTitle(technical.value?.basisDate, todayKstIso(), technical.value?.basisFinal));
 
 const volumeLabel = computed(() => relativeVolumeLabel(props.volumeRatio, todayKstIso()));
 

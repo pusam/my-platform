@@ -146,6 +146,12 @@ describe('QuickSummaryBar 기준 종가', () => {
     expect(items[0].attributes('title')).toContain('10/06 종가 기준')
     expect(items[1].attributes('title')).toContain('차트 해설은 오늘 시세 기준')
   })
+  it('재현(12/30): 다음 거래일 아침까지는 저녁 값이다 — 종가라 하지 않는다', () => {
+    const w = mountBar({ diagnosisData: { ...diagnosis, technicalAnalysis: { rsi14: 55, disparity20: 4.5, basisDate: '2026-12-30', basisFinal: false } } })
+    const items = w.findAll('.qs-item')
+    expect(items[1].find('.qs-basis').text()).toBe('12/30 저녁 시세')
+    expect(items[0].attributes('title')).toContain('12/30 저녁 시세 기준')
+  })
   it('기준 날짜를 모르면 줄을 숨긴다', () => {
     const items = mountBar().findAll('.qs-item')
     expect(items[1].find('.qs-basis').exists()).toBe(false)

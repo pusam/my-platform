@@ -438,7 +438,7 @@ public class RecommendationService {
     private void markCloseFinal(List<RecommendationDto> items, LocalDateTime now) {
         for (RecommendationDto dto : items) {
             java.time.LocalDate day = dto.getChangeRateBasisDate();
-            dto.setCloseFinal(day == null ? null : !now.isBefore(SignalD3EvaluationService.barFinalAt(day, marketCalendar)));
+            dto.setCloseFinal(SignalD3EvaluationService.isBarFinal(day, now, marketCalendar));
         }
     }
 

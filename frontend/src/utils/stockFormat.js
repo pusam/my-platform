@@ -88,11 +88,11 @@ export function closeBasisLabel(basisDate, closeFinal) {
  * @param {string|null|undefined} basisDate 'YYYY-MM-DD'
  * @param {string} todayIso 오늘(KST) 'YYYY-MM-DD'
  */
-export function closeBasisTitle(basisDate, todayIso) {
-  const label = closeBasisLabel(basisDate)
+export function closeBasisTitle(basisDate, todayIso, closeFinal) {
+  const label = closeBasisLabel(basisDate, closeFinal)
   if (!label) return null
   if (basisDate.slice(0, 10) === todayIso) {
-    return `${label} 기준 — 오늘 장 마감 종가까지 들어 있습니다(차트 해설은 실시간 시세 기준)`
+    return `${label} 기준 — 오늘 ${closeFinal === false ? '움직임' : '장 마감 종가'}까지 들어 있습니다(차트 해설은 실시간 시세 기준)`
   }
   return `${label} 기준 — 오늘 움직임은 들어 있지 않습니다(차트 해설은 오늘 시세 기준)`
 }

@@ -426,6 +426,11 @@ public class SignalD3EvaluationService {
         return afterClose.isAfter(nextMorning) ? afterClose : nextMorning;
     }
 
+    /** 그 날의 봉이 굳었나 — 날을 모르면 null. false 면 화면은 '종가'가 아니라 '저녁 시세'라 적는다(2026-12-30). */
+    public static Boolean isBarFinal(LocalDate tradingDay, LocalDateTime now, MarketCalendarService calendar) {
+        return tradingDay == null ? null : !now.isBefore(barFinalAt(tradingDay, calendar));
+    }
+
     /** D+3 종가가 굳기 전에 잰 OK 행 — 최근 {@link #RECHECK_DAYS}일 시그널만. 회차(실행 시각)마다 달력으로 판단해 그 회차 행만 읽는다. */
     private List<SignalOutcome> evaluatedTooEarly(LocalDate today) {
         LocalDate from = today.minusDays(RECHECK_DAYS);

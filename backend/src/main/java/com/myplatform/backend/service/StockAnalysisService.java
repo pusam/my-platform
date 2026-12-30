@@ -847,6 +847,7 @@ public class StockAnalysisService {
                 // 지표 바의 "20일선" 칸이 읽는 값 — 이 줄이 없어 어느 종목에서나 '-' 였다(2026-08-28)
                 .disparity20(indicators.getDisparity20())
                 .basisDate(basisDate)
+                .basisFinal(SignalD3EvaluationService.isBarFinal(basisDate, java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")), marketCalendar))
                 .rsi14(indicators.getRsi14())
                 .rsiStatus(rsiStatus)
                 .isRsiOversold(isRsiOversold)

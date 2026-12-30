@@ -147,6 +147,9 @@ public class StockDiagnosisDto {
          */
         private java.time.LocalDate basisDate;
 
+        /** 그 종가가 굳었나 — false 면 아직 저녁 값이라 화면이 '저녁 시세'라 적는다(2026-12-30, §4c.32). 날을 모르면 null. */
+        private Boolean basisFinal;
+
         // RSI
         private BigDecimal rsi14;               // RSI (14일)
         private String rsiStatus;               // "과열", "침체", "중립"

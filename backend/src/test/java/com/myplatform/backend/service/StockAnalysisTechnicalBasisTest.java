@@ -159,6 +159,20 @@ class StockAnalysisTechnicalBasisTest {
     }
 
     @Test
+    @DisplayName("재현(12/30): 연휴 앞 저녁에 받은 봉을 나흘 동안 '종가'라 한다 — 굳었는지를 날짜와 함께 준다")
+    void saysWhetherTheBarIsFinal() {
+        MarketCalendarService calendar = new MarketCalendarService();
+        LocalDate day = LocalDate.of(2026, 12, 30);   // 다음 거래일은 1/4(월)
+        assertThat(SignalD3EvaluationService.isBarFinal(day, day.atTime(21, 0), calendar)).isFalse();
+        assertThat(SignalD3EvaluationService.isBarFinal(day, LocalDate.of(2027, 1, 4).atTime(7, 59), calendar)).isFalse();
+        assertThat(SignalD3EvaluationService.isBarFinal(day, LocalDate.of(2027, 1, 4).atTime(8, 0), calendar)).isTrue();
+        assertThat(SignalD3EvaluationService.isBarFinal(null, day.atStartOfDay(), calendar)).isNull();
+
+        LocalDate older = calendar.minusTradingDays(LocalDate.now(), 3);
+        assertThat(analyze(calendar, stored(calendar, older, 100), List.of()).getBasisFinal()).as("사흘 전 봉은 굳었다").isTrue();
+    }
+
+    @Test
     @DisplayName("차트 해설의 이격 문장은 오늘 시세 기준이라고 말한다")
     void narrativeSaysTodayBasis() {
         ChartNarrativeBuilder.Narrative n = ChartNarrativeBuilder.build(
