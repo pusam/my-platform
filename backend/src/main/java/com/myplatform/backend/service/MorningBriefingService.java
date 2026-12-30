@@ -161,7 +161,7 @@ public class MorningBriefingService {
     /**
      * 시장 상태 요약 섹션
      */
-    private void appendMarketStatus(StringBuilder sb) {
+    void appendMarketStatus(StringBuilder sb) {
         try {
             MarketTimingDto timing = marketTimingService.getCurrentMarketTiming();
             sb.append("\uD83D\uDCCA <b>시장 상태</b>\n");
@@ -181,6 +181,11 @@ public class MorningBriefingService {
                 sb.append(String.format("ADR 판단 보류\n💬 %s\n", timing.getDiagnosis().trim()));
             } else {
                 sb.append("데이터 없음\n");
+            }
+            // 화면의 '오래됨' 배지와 같은 판정(거래일, MarketTimingService.breadthStale) — 묵은 ADR 을 오늘 아침 상태로 읽지 않게(2026-12-30)
+            if (timing != null && Boolean.TRUE.equals(timing.getDataStale()) && timing.getAnalysisDate() != null) {
+                sb.append(String.format("⚠ 최신 집계가 아닙니다 — %s까지의 등락 집계입니다(수집 정체 의심)\n",
+                        timing.getAnalysisDate().format(MONTH_DAY)));
             }
             sb.append("\n");
         } catch (Exception e) {
